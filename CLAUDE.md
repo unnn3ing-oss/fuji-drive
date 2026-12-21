@@ -1,0 +1,62 @@
+# Fuji Drive 開發交接
+
+先讀 [README](README.md) 和 [開發計畫](docs/ROADMAP.md)。本檔記錄 v0.3.0 的設計與限制，不需取得舊對話或原開發機即可接手。
+
+## 協作方式
+
+- 使用者以繁體中文溝通，習慣從實際遊戲截圖回報問題。先在相同視角重現，保留前後對照並測試其他視角。
+- 目標是 MacBook 和一般內顯筆電可直接遊玩的日本自駕、步行、攝影遊戲。維持免費、無帳號、靜態託管。不要引入需要私鑰才能啟動的服務。
+- 使用者希望每批經測試、推送、合併、公開部署後親自試玩，等確認再做下一階段。這次交接點為 v0.3.0，後續版本屬提案。優先處理已回報問題。
+- 公開站為 https://unnn3ing-oss.github.io/fuji-drive/ 。GitHub main 是正式來源。請用分支和 PR，避免把暫存測試、權杖或地圖抓取快取提交進版控。
+
+## 從乾淨環境開始
+
+使用 Node 24 與 npm。遊戲使用版本庫內 public/ 的地理資料，不必先執行 Python。
+
+```sh
+npm ci
+npm run dev
+```
+
+正式建置與測試可用以下流程。第一個終端機執行建置與預覽。
+
+```sh
+npm run build
+npx vite preview --port 4173 --strictPort
+```
+
+第二個終端機執行測試。Linux 缺少瀏覽器相依套件時，請參考 CI 的 playwright install --with-deps chromium。
+
+```sh
+npx playwright install chromium
+CHROMIUM="$(node -p "require('playwright').chromium.executablePath()")" URL=http://localhost:4173/ npm test
+```
+
+單獨執行 `node tools/check.mjs` 可快速驗證地形、道路、電線、橋面和 AI。瀏覽器測試預設強制 WebGL 2。要查 WebGPU，用真實硬體開啟一般網址並按 F3，確認實際後端。軟體渲染的 FPS 無法用於選型。Chrome 需 localhost 或 HTTPS。不要雙擊 index.html 啟動。
+
+## 導覽
+
+| 程式 | 接手時要注意 |
+|---|---|
+| src/main.ts | 遊戲迴圈、輸入、音量、狀態、鏡面相機、光照與攝影。固定 60 Hz 模擬，畫面可降解析度，切到背景或開對話框暫停。 |
+| src/car.ts、src/cockpit.ts | Rapier 射線懸吊、車體、共用車艙、儀表與鏡座。車頭朝局部 −Z，右側為 +X。避免重複的前柱或寬度超過車門的內裝。兩側鏡需留在 A 柱底部，不能用長外伸桿補視角。 |
+| src/world.ts、src/roadside.ts、src/coast.ts | 封閉環線、道路與標線、植被與房屋分區、北岸設施。橫臂和線段共用接點。道路封口需要額外 UV 行。 |
+| src/bridge.ts、src/traffic.ts | 開放式橋面、護欄、號誌與雙向環湖車流。車輛索引按環線每約 3 m 一點換算，變更取樣密度需一起修改速度與停車距離。橋面不可首尾相接。 |
+| src/worker.ts、src/terrain.ts | 背景讀取 world.json 和 dem.bin。地圖 X 向東，Y 向上，Z 向南，單位為公尺。標高為 801 × 801 小端序 uint16。 |
+| src/photo.ts | PNG 下載和 IndexedDB。本機照片依網頁來源隔離，localhost 與 GitHub Pages 不共用。 |
+| src/bench.ts、src/comparison.ts | 獨立合成效能測試。Babylon.js 是比較用途，實際遊戲走 Three.js。 |
+
+## 驗收與部署
+
+1. 確認版本號同步更新 package.json、package-lock.json、index.html 和 test.mjs 的版本檢查。維持 Vite 相對基底，避免部署到 /fuji-drive/ 後找不到資料。
+2. 從大石公園開往長崎公園，觀察 40 路牌、柱後背板、空中線纜、鋪面接縫。按 Q、Z、J、H，檢查方向燈、雨刷歸位與車燈。拖曳看車底、側邊和後座，切 V、下車繞兩側看 A 柱和鏡座。
+3. 點河口湖大橋，確認沒有瞬移回環線，開過橋頭檢查號誌及左側通行。確認 AI 遇到紅燈、停車玩家會減速。再測 P → E → L → C → Enter 拍照，G → C → E 回車。確認音量、靜音和重新整理後的數值。
+4. 執行上述測試，檢查 git diff。PR 合併後 .github/workflows/pages.yml 會自動重新建置、測試、部署。CI 目前只在 main 推送或手動觸發，PR 合併前必須自行執行測試。
+5. 查 GitHub Actions 對應合併 SHA 的執行結果，再確認公開首頁標題、JS、world.json、dem.bin 和貼圖。部署失敗先看 Actions 記錄，修復或用新 PR revert，不要強推 main。回報試玩網址、已驗證內容及未測限制。
+
+## 尚未解決的風險
+
+- 地形在湖岸人工整平，橋梁使用平面碰撞，未還原橋拱和路面坡度。道路中心線和連通性來自 OSM，路寬、停車位置、號誌、速限、電桿與建物為示意，不能用於導航。更新 OSM 時需確認橋梁 way 26186130 和湖泊 relation 2313174 仍有效。
+- AI 沿環線行進，尚不轉入橋面。固定號誌週期與簡化跟車沒有完整路權、換道或事故處理。玩家離道路中心過遠會回到附近道路。建物、樹木和多數路邊設施尚無碰撞。步行無完整角色碰撞。
+- 實機 Safari、Firefox、MacBook 長時間幀率、手把與 4K 相片仍需驗證。相簿無匯出全部或雲端備份。音效為合成引擎音。新裝置預設靜音，音量存 localStorage 的 fuji-volume。
+- 資料授權見 public/ATTRIBUTIONS.md，地理資料和素材不套用程式碼 MIT 授權。未採用 PLATEAU 城市模型，後續先重查富士河口湖町資料覆蓋與授權。
