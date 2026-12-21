@@ -1,3 +1,4 @@
+import { installTraffic } from "./bridge";
 import { cloudLayer } from "./coast";
 import {
   pass,
@@ -50,8 +51,10 @@ async function start() {
   document.body.append(renderer.domElement);
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera(64, 1, 0.06, 48000);
-  const road: any = build(scene, map, dem),
-    v = await vehicle(scene, road);
+  const road: any = build(scene, map, dem);
+  const traffic = installTraffic(scene, road, road.closest(vec(-384, 0, -321)));
+  road.flow = traffic.flow;
+  const v = await vehicle(scene, road);
   const normalWater = road.water.material,
     shiny = new T.MeshBasicNodeMaterial();
   const reflection = reflector({ resolutionScale: 0.4, bounces: false });
@@ -113,18 +116,52 @@ async function start() {
   lighting();
   $("#light").onchange = lighting;
   let audio: AudioContext, engine: OscillatorNode, volume: GainNode;
-  $("#sound").onclick = async () => {
+  const level = $("#level") as HTMLInputElement;
+  try {
+    level.value = localStorage.getItem("fuji-volume") ?? "50";
+  } catch {}
+  let previous = level.valueAsNumber || 50;
+  let muted = true;
+  function refresh() {
+    $("#percent").textContent = level.value + "%";
+    $("#sound").textContent =
+      muted || level.valueAsNumber === 0 ? "音效" : "靜音";
+    if (audio)
+      volume.gain.setTargetAtTime(
+        muted
+          ? 0
+          : level.valueAsNumber * 0.0005 * (mode === "drive" ? 1 : 0.16),
+        audio.currentTime,
+        0.03,
+      );
+    try {
+      localStorage.setItem("fuji-volume", level.value);
+    } catch {}
+  }
+  function activate() {
     if (!audio) {
       audio = new AudioContext();
       engine = audio.createOscillator();
       volume = audio.createGain();
       engine.type = "triangle";
-      volume.gain.value = 0.025;
+      volume.gain.value = 0;
       engine.connect(volume).connect(audio.destination);
       engine.start();
-    } else if (audio.state === "running") await audio.suspend();
-    else await audio.resume();
-    $("#sound").textContent = audio.state === "running" ? "靜音" : "音效";
+    }
+    if (audio.state === "suspended") void audio.resume();
+  }
+  refresh();
+  level.oninput = () => {
+    activate();
+    muted = level.valueAsNumber === 0;
+    if (!muted) previous = level.valueAsNumber;
+    refresh();
+  };
+  $("#sound").onclick = () => {
+    activate();
+    if (level.valueAsNumber === 0) level.valueAsNumber = previous;
+    muted = !muted;
+    refresh();
   };
   let indicator = 0,
     lights = false,
@@ -160,8 +197,13 @@ async function start() {
     $("#spots").append(button);
     return road.closest(vec(+x, 0, +z));
   });
+  const bridgeStop = document.createElement("button");
+  bridgeStop.textContent = "河口湖大橋";
+  bridgeStop.onclick = () => jump(-1);
+  $("#spots").append(bridgeStop);
   function jump(i) {
-    v.reset(ids[i]);
+    if (i < 0) v.reset(100, true);
+    else v.reset(ids[i]);
     mode = "drive";
     gear = "D";
     yaw = pitch = 0;
@@ -200,6 +242,8 @@ async function start() {
   window.onkeydown = (e) => {
     if (dialog.open || e.repeat) return;
     const k = e.key.toLowerCase();
+    if ((k === "enter" && mode === "photo") || (k === " " && mode === "drive"))
+      e.preventDefault();
     if (mode === "drive") {
       if (k === "q" || k === "z") {
         const next = k === "q" ? -1 : 1;
@@ -368,13 +412,19 @@ async function start() {
         : undefined;
     v.accessories(t, indicator, lights, wiper, dt, gear, rpm());
     while (acc >= 1 / 60) {
+      traffic.flow.advance(
+        1 / 60,
+        mode === "drive" ? [v.car.position] : [v.car.position, walk],
+      );
       v.step(mode === "drive" ? keys : new Set(), gear, pad);
       acc -= 1 / 60;
     }
     if (audio) {
       engine.frequency.setTargetAtTime(rpm() / 16, audio.currentTime, 0.1);
       volume.gain.setTargetAtTime(
-        mode === "drive" ? 0.025 : 0.004,
+        muted
+          ? 0
+          : level.valueAsNumber * 0.0005 * (mode === "drive" ? 1 : 0.16),
         audio.currentTime,
         0.15,
       );
@@ -388,7 +438,7 @@ async function start() {
     );
     if (drive) {
       camera.position
-        .copy(chase ? vec(0, 2.6, 6) : vec(0.37, 0.68, 0.1))
+        .copy(chase ? vec(0, 2.6, 6) : vec(0.37, 0.68, 0.26))
         .applyQuaternion(v.car.quaternion)
         .add(v.car.position);
       camera.quaternion.copy(v.car.quaternion).multiply(rot);
@@ -404,8 +454,9 @@ async function start() {
           .applyAxisAngle(vec(0, 1), yaw);
         const p = walk.clone().addScaledVector(d, dt * 4);
         if (
-          !road.inLake(p.x, p.z) &&
-          p.distanceTo(road.at(road.closest(p))) < 250 &&
+          ((!road.inLake(p.x, p.z) &&
+            p.distanceTo(road.at(road.closest(p))) < 250) ||
+            p.distanceTo(road.bridge.pts[road.bridgeIndex(p)]) < 3.7) &&
           p.distanceTo(v.car.position) > 1.5
         )
           walk.copy(p);
@@ -415,7 +466,15 @@ async function start() {
     }
     camera.fov = photo
       ? T.MathUtils.radToDeg(2 * Math.atan(18 / (camera.aspect * focal)))
-      : 64;
+      : seated
+        ? Math.max(
+            64,
+            Math.min(
+              84,
+              T.MathUtils.radToDeg(2 * Math.atan(1.4 / camera.aspect)),
+            ),
+          )
+        : 64;
     camera.updateProjectionMatrix();
     renderer.toneMapping = T.ACESFilmicToneMapping;
     renderer.toneMappingExposure = photo ? Math.pow(2, ev) : 1;
@@ -423,13 +482,14 @@ async function start() {
     clouds.position.copy(camera.position);
     clouds.rotation.y = t * 0.000002;
     if (frame % 12 === 0) tiles = road.update(camera.position, range);
+    traffic.update(camera.position);
     camera.visible = false;
     if (seated && (mirrorIndex < 3 || t - lastMirror >= 21)) {
       lastMirror = t;
       v.car.visible = false;
-      const { target, cam, s } = mirrors[mirrorIndex++ % 3];
+      const { target, cam, s, mount } = mirrors[mirrorIndex++ % 3];
       cam.position.copy(
-        vec(s * 1.035, s === 0 ? 0.92 : 0.6, s === 0 ? 1.58 : -0.73)
+        (s === 0 ? vec(0, 0.92, 1.58) : mount.position.clone())
           .applyQuaternion(v.car.quaternion)
           .add(v.car.position),
       );
@@ -476,7 +536,14 @@ async function start() {
     if (frame % 4 === 1 || fps < 15) {
       const near = ids.map((i) => camera.position.distanceTo(road.at(i))),
         idx = near.indexOf(Math.min(...near));
-      $("h1").textContent = near[idx] < 350 ? stops[idx][0] : "河口湖畔";
+      $("h1").textContent =
+        camera.position.distanceTo(
+          road.bridge.pts[road.bridgeIndex(camera.position)],
+        ) < 12
+          ? "河口湖大橋"
+          : near[idx] < 350
+            ? stops[idx][0]
+            : "河口湖畔";
       $("main").className = photo ? "photo" : seated ? "seated" : "";
       $("#dash").innerHTML = drive
         ? (lights ? "☀ " : "") +

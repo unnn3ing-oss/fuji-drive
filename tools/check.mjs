@@ -52,3 +52,53 @@ for (const coord of ["getX", "getY"]) {
   const delta = uv[coord](uv.count - row) - uv[coord](0);
   assert(Math.abs(delta - Math.round(delta)) < 1e-4);
 }
+
+import { trafficModel, signalPhase } from "../src/traffic.ts";
+import { CatmullRomCurve3 } from "three/webgpu";
+const { bridge } = JSON.parse(readFileSync("public/world.json", "utf8"));
+const span = new CatmullRomCurve3(bridge.map(([x, z]) => new Vector3(x, 0, z)));
+assert(span.getLength() > 960 && span.getLength() < 1020);
+for (const p of [bridge[0], bridge.at(-1)])
+  assert(road.some(([x, z]) => x === p[0] && z === p[1]));
+const path = span.getSpacedPoints(330);
+const open = pavement(
+  path,
+  path.map((p, i) =>
+    span
+      .getTangentAt(i / 330)
+      .applyAxisAngle(new Vector3(0, 1, 0), Math.PI / 2),
+  ),
+  false,
+);
+assert.equal(open.attributes.position.count, path.length * row);
+assert(
+  open.attributes.uv.array.every(Number.isFinite),
+  "bridge texture coordinates must be finite",
+);
+for (let i = 0; i < 64; i++)
+  assert(signalPhase(i) !== "green" || signalPhase(i, true) !== "green");
+const ring = new CatmullRomCurve3(
+  road.map(([x, z]) => new Vector3(x, 0, z)),
+  true,
+);
+ring.arcLengthDivisions = 16000;
+const pts = ring.getSpacedPoints(Math.round(ring.getLength() / 3));
+pts.pop();
+const lane = {
+  pts,
+  side: pts.map((_, i) =>
+    ring
+      .getTangentAt(i / pts.length)
+      .applyAxisAngle(new Vector3(0, 1, 0), Math.PI / 2),
+  ),
+};
+const flow = trafficModel(lane, [400], 0);
+const driver = flow.cars[1];
+driver.index = 340;
+for (let i = 0; i < 60 * 25; i++) flow.advance(1 / 60, []);
+assert(
+  driver.index < 400 && driver.index > 395 && driver.speed < 0.1,
+  "stop before the red signal",
+);
+for (let i = 0; i < 60 * 12; i++) flow.advance(1 / 60, []);
+assert(driver.index > 400, "depart after green");

@@ -43,28 +43,28 @@ export function asphaltMaterial() {
   });
 }
 
-export function pavement(pts: T.Vector3[], side: T.Vector3[]) {
+export function pavement(pts: T.Vector3[], side: T.Vector3[], closed = true) {
   const positions = [],
     uv = [],
     colors = [],
     indices = [];
   const widths = [-3.7, -2.55, -1.7, -0.85, 0, 0.85, 1.7, 2.55, 3.7];
   const length = [0];
-  for (let i = 0; i < pts.length; i++)
+  for (let i = 0; i < pts.length - (closed ? 0 : 1); i++)
     length.push(length[i] + pts[i].distanceTo(pts[(i + 1) % pts.length]));
-  const total = length[pts.length];
+  const total = length[length.length - 1];
   // A slight diagonal keeps the same fissure from tracking along the lane.
   const angle = 0.37;
   const across = Math.round((total * Math.sin(angle)) / 3),
     along = Math.round((total * Math.cos(angle)) / 3);
-  for (let i = 0; i <= pts.length; i++) {
+  for (let i = 0; i < length.length; i++) {
     const k = i % pts.length;
     // A duplicate closing row keeps the last triangles from interpolating
     // backwards through thousands of repeats.
     const t = length[i] / total;
     for (const [j, w] of widths.entries()) {
       const p = pts[k].clone().addScaledVector(side[k], w);
-      positions.push(p.x, 0, p.z);
+      positions.push(p.x, p.y, p.z);
       uv.push(
         (w * Math.cos(angle)) / 3 + t * across,
         t * along - (w * Math.sin(angle)) / 3,

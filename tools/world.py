@@ -61,6 +61,7 @@ for t, ns in ways.values():
             )
 g = g.subgraph(max(nx.connected_components(g), key=len))
 g = g.copy()
+full = g.copy()
 cuts = []
 for a, b in list(g.edges):
     x, z = nodes[a]
@@ -87,6 +88,20 @@ for t, ns in ways.values():
         "河口湖大橋",
     ]:
         print(t["name"], nodes[ns[0]])
+# Join the OSM 707 bridge span to the ring using the shortest available approaches.
+ring = min(opts)[1]
+span = ways["26186130"][1]
+full.remove_edges_from(zip(span, span[1:]))
+
+
+def approach(endpoint):
+    return nx.multi_source_dijkstra(full, ring, target=endpoint, weight="weight")[1]
+
+
+path = approach(span[0])[:-1] + span + approach(span[-1])[-2::-1]
+bridge = [nodes[n] for n in path]
+print(LineString(bridge).length, LineString(bridge).intersection(LineString(road)))
 json.dump(
-    dict(road=road, lake=list(lake.coords), homes=homes), open("public/world.json", "w")
+    dict(road=road, lake=list(lake.coords), homes=homes, bridge=bridge),
+    open("public/world.json", "w"),
 )

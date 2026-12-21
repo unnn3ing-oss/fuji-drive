@@ -1,3 +1,4 @@
+import { bridgeRoad } from "./bridge";
 import { poleFrame, cableSpan, pavement, asphaltMaterial } from "./roadside";
 import { lakeside, grassTexture, windows } from "./coast";
 import * as T from "three/webgpu";
@@ -45,7 +46,13 @@ export function build(scene, map, dem) {
         .normalize()
         .applyAxisAngle(vec(0, 1), Math.PI / 2),
     );
-  scene.add(new T.Mesh(pavement(pts, side), asphaltMaterial()));
+  const asphalt = asphaltMaterial();
+  scene.add(new T.Mesh(pavement(pts, side), asphalt));
+  const bridge = bridgeRoad(scene, map.bridge, asphalt);
+  const junction = (p) =>
+    p.distanceToSquared(bridge.pts[0]) < 100 ||
+    p.distanceToSquared(bridge.pts.at(-1)) < 100;
+  const nearBridge = (p) => bridge.pts.some((v) => v.distanceToSquared(p) < 49);
   function strip(a, b, y, color, dash = false) {
     const uv = [],
       pos = [],
@@ -58,7 +65,8 @@ export function build(scene, map, dem) {
       }
       let j = i * 2,
         k = (j + 2) % (2 * n);
-      if (!dash || i % 3 === 0) idx.push(j, k, j + 1, k, k + 1, j + 1);
+      if ((y < 0 || !junction(pts[i])) && (!dash || i % 3 === 0))
+        idx.push(j, k, j + 1, k, k + 1, j + 1);
     }
     const g = new T.BufferGeometry();
     g.setAttribute("position", new T.Float32BufferAttribute(pos, 3));
@@ -148,15 +156,22 @@ export function build(scene, map, dem) {
         roadCells.add(
           [Math.floor(p.x / 6) + a, Math.floor(p.z / 6) + b].join(),
         );
+    if (junction(p)) continue;
     if (i % 4 === 0) {
       const t = p.clone().addScaledVector(side[i], 9 + random() * 18);
-      tree(t.x, t.z);
+      if (!nearBridge(t)) tree(t.x, t.z);
     }
     if (i % 2 === 0) {
       const r = p.clone().addScaledVector(side[i], -4);
-      add(4, r.x, 0.28, r.z, 0.14, 0.8, 0.14);
+      if (!nearBridge(r)) add(4, r.x, 0.28, r.z, 0.14, 0.8, 0.14);
     }
   }
+  for (const p of bridge.pts)
+    for (let x = -2; x <= 2; x++)
+      for (let z = -2; z <= 2; z++)
+        roadCells.add(
+          [Math.floor(p.x / 6) + x, Math.floor(p.z / 6) + z].join(),
+        );
   const safe = (x, z) =>
     !roadCells.has([Math.floor(x / 6), Math.floor(z / 6)].join());
   for (let [x, z] of map.homes)
@@ -267,7 +282,20 @@ export function build(scene, map, dem) {
     return inside;
   }
   return {
-    barriers: coast.barriers,
+    barriers: [...coast.barriers, ...bridge.barriers],
+    bridge,
+    bridgeIndex(p) {
+      let id = 0,
+        best = Infinity;
+      bridge.pts.forEach((v, i) => {
+        const d = v.distanceToSquared(p);
+        if (d < best) {
+          id = i;
+          best = d;
+        }
+      });
+      return id;
+    },
     inLake,
     pts,
     side,
