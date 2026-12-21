@@ -199,8 +199,8 @@ export function wipers(cabin: T.Group) {
 export function mirrors(cabin: T.Group) {
   return [-1, 0, 1].map((s) => {
     const center = s === 0,
-      w = center ? 0.306 : s < 0 ? 0.292 : 0.24,
-      h = center ? 0.09 : s < 0 ? 0.165 : 0.136;
+      w = center ? 0.306 : 0.24,
+      h = center ? 0.09 : 0.136;
     const target = new T.RenderTarget(center ? 384 : 256, center ? 112 : 144);
     const cam = new T.PerspectiveCamera(center ? 25 : 41, w / h, 0.1, 48000);
     const mount = new T.Group();
@@ -208,13 +208,13 @@ export function mirrors(cabin: T.Group) {
     mount.position.set(
       center ? 0.115 : s * 1.012,
       center ? 0.915 : 0.57,
-      center ? -0.575 : s < 0 ? -1.54 : -0.69,
+      center ? -0.575 : -0.88,
     );
     mount.rotation.y = center ? 0.12 : -s * 0.37;
     rounded(mount, w + 0.033, h + 0.033, 0.062, 0, 0, -0.034, 0.026, black);
     if (center) box(cabin, 0.026, 0.12, 0.038, 0.115, 0.986, -0.607, black);
     else {
-      const a = new T.Vector3(s * 0.842, 0.378, -0.925),
+      const a = new T.Vector3(s * 0.842, 0.408, -0.982),
         b = mount.position
           .clone()
           .add(new T.Vector3(-s * 0.04, -h / 2 - 0.018, -0.035));

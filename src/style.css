@@ -208,3 +208,28 @@ main.seated #dash {
     padding: 6px 12px;
   }
 }
+#mix {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: #102435dc;
+  border-radius: 12px;
+  pointer-events: auto;
+  padding-right: 9px;
+}
+#level {
+  width: clamp(55px, 6vw, 105px);
+  accent-color: #ffb17c;
+  cursor: pointer;
+}
+#percent {
+  font: 12px monospace;
+  width: 4ch;
+  text-align: right;
+}
+@media (max-width: 1150px) {
+  #settings {
+    top: 70px;
+    flex-wrap: wrap;
+  }
+}

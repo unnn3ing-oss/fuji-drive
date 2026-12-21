@@ -32,8 +32,16 @@ try {
     );
     console.log(await page.locator("pre").innerText());
     await press("F3");
-    assert.match(await page.locator("header").innerText(), /v0\.2\.2/);
+    assert.match(await page.locator("header").innerText(), /v0\.3\.0/);
     await page.screenshot({ path: "/tmp/drive.png" });
+    await page.locator("#level").fill("24");
+    assert.equal(await page.locator("#percent").textContent(), "24%");
+    assert.equal(
+      await page.evaluate(() => localStorage.getItem("fuji-volume")),
+      "24",
+    );
+    await page.locator("#sound").click();
+    assert.equal(await page.locator("#sound").textContent(), "音效");
     await press("h");
     await press("j");
     await page.waitForFunction(() =>
@@ -62,6 +70,17 @@ try {
     );
     await page.keyboard.up("w");
     console.log(await page.locator("#dash").textContent());
+    await page.getByRole("button", { name: "河口湖大橋" }).click();
+    await page.waitForFunction(
+      () => document.querySelector("h1").textContent === "河口湖大橋",
+    );
+    await press("v");
+    await page.keyboard.down("w");
+    await page.waitForFunction(() =>
+      /[1-9]\d* km/.test(document.querySelector("#dash").textContent),
+    );
+    await page.keyboard.up("w");
+    await page.screenshot({ path: "/tmp/bridge.png" });
   }
   assert.deepEqual(errors, []);
 } finally {

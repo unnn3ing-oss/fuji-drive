@@ -82,14 +82,30 @@ export async function vehicle(scene, road) {
   headlight.position.set(0, 0.2, -2.15);
   headlight.target.position.set(0, -0.65, -12);
   car.add(headlight, headlight.target);
+  const movers = road.flow.cars.map((ai) => {
+    const actor = world.createRigidBody(
+      R.RigidBodyDesc.kinematicPositionBased().setTranslation(
+        ai.pos.x,
+        0.61,
+        ai.pos.z,
+      ),
+    );
+    world.createCollider(R.ColliderDesc.cuboid(0.83, 0.5, 2), actor);
+    return actor;
+  });
   let steer = 0;
-  function reset(i) {
-    const p = road.at(i).clone().addScaledVector(road.side[i], 1.62);
+  function reset(i, onBridge = false) {
+    const route = onBridge ? road.bridge : road;
+    const pos = (j) =>
+      route.pts[
+        onBridge ? Math.min(route.pts.length - 1, j) : j % route.pts.length
+      ];
+    if (onBridge) i = Math.min(i, route.pts.length - 3);
+    const p = pos(i).clone().addScaledVector(route.side[i], 1.62);
     p.y = 0.65;
-    const d = road
-      .at(i + 2)
+    const d = pos(i + 2)
       .clone()
-      .sub(road.at(i));
+      .sub(pos(i));
     const q = new T.Quaternion().setFromAxisAngle(
       vec(0, 1, 0),
       Math.atan2(-d.x, -d.z),
@@ -150,12 +166,27 @@ export async function vehicle(scene, road) {
       }
       v.setWheelBrake(i, gear === "P" || keys.has(" ") ? 500 : 65 * brake);
     }
-    v.updateVehicle(1 / 60, R.QueryFilterFlags.EXCLUDE_DYNAMIC);
+    movers.forEach((actor, i) => {
+      const { pos, forward } = road.flow.cars[i];
+      actor.setNextKinematicTranslation(vec(pos.x, 0.61, pos.z));
+      actor.setNextKinematicRotation(
+        new T.Quaternion().setFromAxisAngle(
+          vec(0, 1, 0),
+          Math.atan2(-forward.x, -forward.z),
+        ),
+      );
+    });
+    v.updateVehicle(1 / 60, R.QueryFilterFlags.ONLY_FIXED);
     world.step();
     car.position.copy(body.translation());
     car.quaternion.copy(body.rotation());
     const id = road.closest(car.position);
-    if (car.position.distanceTo(road.at(id)) > 6) reset(id);
+    const ringDistance = car.position.distanceTo(road.at(id));
+    if (ringDistance > 6) {
+      const j = road.bridgeIndex(car.position),
+        d = car.position.distanceTo(road.bridge.pts[j]);
+      if (d > 6) d < ringDistance ? reset(j, true) : reset(id);
+    }
   }
   return { rearViews, accessories, car, shell, cabin, step, speed, reset };
 }
