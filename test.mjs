@@ -32,7 +32,16 @@ try {
     );
     console.log(await page.locator("pre").innerText());
     await press("F3");
+    assert.match(await page.locator("header").innerText(), /v0\.2/);
     await page.screenshot({ path: "/tmp/drive.png" });
+    await press("h");
+    await press("j");
+    await page.waitForFunction(() =>
+      document.querySelector("#dash").textContent.includes("☀"),
+    );
+    assert.match(await page.locator("#dash").innerText(), /rpm/);
+    await press("h");
+    await press("j");
     await press("p");
     await press("e");
     await press("c");
