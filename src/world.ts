@@ -1,3 +1,4 @@
+import { lakeside, surface, windows } from "./coast";
 import * as T from "three/webgpu";
 import { terrain } from "./terrain";
 export const vec = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
@@ -19,9 +20,11 @@ export function build(scene, map, dem) {
   );
   water.position.y = -0.36;
   scene.add(water);
+  const grass = surface(true);
+  grass.repeat.set(760, 530);
   const land = new T.Mesh(
     new T.PlaneGeometry(11000, 7700).rotateX(-Math.PI / 2),
-    new T.MeshBasicMaterial({ color: 0x84945b }),
+    new T.MeshBasicMaterial({ map: grass }),
   );
   land.position.y = -0.5;
   scene.add(land);
@@ -41,12 +44,15 @@ export function build(scene, map, dem) {
         .normalize()
         .applyAxisAngle(vec(0, 1), Math.PI / 2),
     );
+  const asphalt = surface();
   function strip(a, b, y, color, dash = false) {
-    const pos = [],
+    const uv = [],
+      pos = [],
       idx = [];
     for (let i = 0; i < n; i++) {
       for (const w of [a, b]) {
         const p = pts[i].clone().addScaledVector(side[i], w);
+        uv.push((w + 3.7) / 7.4, i / 3);
         pos.push(p.x, y, p.z);
       }
       let j = i * 2,
@@ -56,14 +62,24 @@ export function build(scene, map, dem) {
     const g = new T.BufferGeometry();
     g.setAttribute("position", new T.Float32BufferAttribute(pos, 3));
     g.setIndex(idx);
+    g.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
     scene.add(
-      new T.Mesh(g, new T.MeshBasicMaterial({ color, side: T.DoubleSide })),
+      new T.Mesh(
+        g,
+        new T.MeshBasicMaterial({
+          ...(y === 0 ? { map: asphalt } : { color }),
+          side: T.DoubleSide,
+        }),
+      ),
     );
   }
   strip(-5.5, 5.5, -0.04, 0x99978c);
   strip(-3.7, 3.7, 0, 0x51555b);
   strip(-0.07, 0.07, 0.022, 0xffcd76, true);
   for (let s of [-1, 1]) strip(s * 3.23, s * 3.36, 0.02, 0xfaf8ea);
+  const start = closest(vec(-384, 0, -321)),
+    end = closest(vec(685, 0, -180));
+  const coast = lakeside(scene, pts, side, start, end);
   let seed = 72;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const chunks = new Map<string, any>(),
@@ -74,7 +90,7 @@ export function build(scene, map, dem) {
       chunks.set(key, {
         x: Math.floor(x / 512) * 512 + 256,
         z: Math.floor(z / 512) * 512 + 256,
-        lists: [[], [], [], [], [], []],
+        lists: [[], [], [], [], [], [], []],
       });
     chunks
       .get(key)
@@ -83,7 +99,12 @@ export function build(scene, map, dem) {
   function tree(x, z) {
     const s = 4 + random() * 7;
     add(0, x, 1, z, 0.3, 4, 0.3);
-    add(1, x, s * 0.55, z, s * 0.33, s, s * 0.33);
+    if (random() < 0.48) {
+      add(6, x, s * 0.59, z, s * 0.33, s * 0.42, s * 0.36);
+    } else {
+      add(1, x, s * 0.48, z, s * 0.32, s * 0.66, s * 0.32);
+      add(1, x, s * 0.77, z, s * 0.23, s * 0.55, s * 0.23);
+    }
   }
   const roadCells = new Set<string>();
   for (let i = 0; i < n; i++) {
@@ -117,7 +138,7 @@ export function build(scene, map, dem) {
     ) {
       let h = 3 + Math.floor(random() * 3) * 2;
       add(2, x, h / 2 - 0.5, z, 9, h, 7);
-      add(3, x, h - 0.25, z, 10, 0.8, 8);
+      add(3, x, h - 0.25, z, 10, 2.1, 8);
       add(5, x, h * 0.5, z, 9.1, 1, 7.1);
     }
   for (let i = 0; i < 10000; i++) {
@@ -155,15 +176,22 @@ export function build(scene, map, dem) {
     }
   petals.count = flowers;
   scene.add(petals);
-  const geo = [
+  const geo: T.BufferGeometry[] = [
     new T.BoxGeometry(),
     new T.ConeGeometry(1, 1, 7),
     ...Array.from({ length: 4 }, () => new T.BoxGeometry()),
   ];
-  const mat = [0x594d42, 0x295d41, 0xe4d9c4, 0x4e5863, 0xf9faf5, 0x53636e].map(
-    (color) => new T.MeshLambertMaterial({ color }),
-  );
+  const ridge = geo[3].attributes.position;
+  for (let i = 0; i < ridge.count; i++) if (ridge.getY(i) > 0) ridge.setZ(i, 0);
+  geo[3].computeVertexNormals();
+  geo.push(new T.IcosahedronGeometry(1, 0));
+  const mat = [
+    0x594d42, 0x295d41, 0xe4d9c4, 0x4e5863, 0xf9faf5, 0xffffff, 0x527e38,
+  ].map((color) => new T.MeshLambertMaterial({ color }));
+  mat[5].map = windows();
   function update(p, range) {
+    coast.group.visible = p.x > -1600 && p.x < 1900 && p.z < 900;
+    petals.visible = p.distanceToSquared(pts[start]) < 700 * 700;
     let count = 0;
     for (const c of chunks.values()) {
       const distance = Math.hypot(c.x - p.x, c.z - p.z);
@@ -209,5 +237,15 @@ export function build(scene, map, dem) {
     }
     return inside;
   }
-  return { inLake, pts, side, at, closest, update, water, curve };
+  return {
+    barriers: coast.barriers,
+    inLake,
+    pts,
+    side,
+    at,
+    closest,
+    update,
+    water,
+    curve,
+  };
 }

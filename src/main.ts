@@ -1,3 +1,4 @@
+import { cloudLayer } from "./coast";
 import {
   pass,
   reflector,
@@ -87,6 +88,8 @@ async function start() {
     }),
   );
   scene.add(sky);
+  const clouds = cloudLayer();
+  scene.add(clouds);
   function lighting() {
     const i = $("#light").selectedIndex,
       base = [0xe4f1fa, 0xffd5b5, 0xffaa81][i],
@@ -123,6 +126,9 @@ async function start() {
     else await audio.resume();
     $("#sound").textContent = audio.state === "running" ? "靜音" : "音效";
   };
+  let indicator = 0,
+    lights = false,
+    wiper = false;
   let gear = "D",
     mode = "drive",
     chase = false,
@@ -183,7 +189,7 @@ async function start() {
   $("#close").onclick = () => dialog.close();
   $("#help").onclick = () =>
     show(
-      '<h2>湖畔自駕</h2>W 加速　S 煞車　A / D 轉向　空白鍵 手煞車<br>P 停車　R 倒車　N 空檔　Shift+D 前進<br>拖曳環顧　V 切換視角　T 回正　E 上下車（先停穩入 P 檔）<br>步行 WASD　C 攝影　L 湖畔　G 回車旁　F 面向富士山　B 景深　[ ] 對焦　滾輪變焦　＋ / − 曝光　Enter 拍照　Shift+Enter 4K<br>F3 效能　Esc 暫停　點景點快速移動<br><a href="?bench=three">Three.js 測試</a>　<a href="?bench=babylon">Babylon.js 測試</a>',
+      '<h2>湖畔自駕</h2>W 加速　S 煞車　A / D 轉向　空白鍵 手煞車<br>P 停車　R 倒車　N 空檔　Shift+D 前進<br>拖曳環顧　V 切換視角　T 回正　E 上下車（先停穩入 P 檔）<br>步行 WASD　C 攝影　L 湖畔　G 回車旁　F 面向富士山　B 景深　[ ] 對焦　滾輪變焦　＋ / − 曝光　Enter 拍照　Shift+Enter 4K<br>Q / Z 左右方向燈　H 車燈　J 雨刷　手把左搖桿、RT 油門、LT 煞車<br>F3 效能　Esc 暫停　點景點快速移動<br><a href="?bench=three">Three.js 測試</a>　<a href="?bench=babylon">Babylon.js 測試</a>',
     );
   $("#album").onclick = () => {
     show("讀取中…");
@@ -194,6 +200,14 @@ async function start() {
   window.onkeydown = (e) => {
     if (dialog.open || e.repeat) return;
     const k = e.key.toLowerCase();
+    if (mode === "drive") {
+      if (k === "q" || k === "z") {
+        const next = k === "q" ? -1 : 1;
+        indicator = indicator === next ? 0 : next;
+      }
+      if (k === "h") lights = !lights;
+      if (k === "j") wiper = !wiper;
+    }
     if (k === "f3") {
       e.preventDefault();
       $("pre").hidden = !$("pre").hidden;
@@ -330,12 +344,22 @@ async function start() {
     return { target, cam, m, s };
   });
   scene.add(camera);
-  let last = 0,
+  let lastMirror = 0,
+    last = 0,
     acc = 0,
     count = 0,
     stamp = 0,
     fps = 0,
     ms = 0;
+  function rpm() {
+    const speed = v.speed() * 3.6;
+    return (
+      Math.round(
+        (850 + (speed % 24) * 100 + Math.min(4, Math.floor(speed / 24)) * 240) /
+          50,
+      ) * 50
+    );
+  }
   function tick(t) {
     if (busy || document.hidden || dialog.open) {
       last = t;
@@ -346,16 +370,19 @@ async function start() {
     const dt = Math.min(0.1, (t - last) / 1000);
     last = t;
     acc += dt;
+    const pad =
+      mode === "drive"
+        ? Array.from(navigator.getGamepads?.() ?? []).find(
+            (p) => p?.mapping === "standard",
+          )
+        : undefined;
+    v.accessories(t, indicator, lights, wiper);
     while (acc >= 1 / 60) {
-      v.step(mode === "drive" ? keys : new Set(), gear);
+      v.step(mode === "drive" ? keys : new Set(), gear, pad);
       acc -= 1 / 60;
     }
     if (audio) {
-      engine.frequency.setTargetAtTime(
-        42 + v.speed() * 3.4,
-        audio.currentTime,
-        0.1,
-      );
+      engine.frequency.setTargetAtTime(rpm() / 16, audio.currentTime, 0.1);
       volume.gain.setTargetAtTime(
         mode === "drive" ? 0.025 : 0.004,
         audio.currentTime,
@@ -403,9 +430,12 @@ async function start() {
     renderer.toneMapping = T.ACESFilmicToneMapping;
     renderer.toneMappingExposure = photo ? Math.pow(2, ev) : 1;
     sky.position.copy(camera.position);
+    clouds.position.copy(camera.position);
+    clouds.rotation.y = t * 0.000002;
     if (frame % 12 === 0) tiles = road.update(camera.position, range);
     camera.visible = false;
-    if (v.cabin.visible) {
+    if (v.cabin.visible && t - lastMirror > 1000 / 45) {
+      lastMirror = t;
       v.cabin.visible = false;
       const { target, cam, s } = mirrors[frame % 3];
       cam.position.copy(
@@ -457,7 +487,16 @@ async function start() {
       $("h1").textContent = near[idx] < 350 ? stops[idx][0] : "河口湖畔";
       $("main").className = photo ? "photo" : "";
       $("#dash").innerHTML = drive
-        ? "<b>" + gear + "</b>　" + Math.round(v.speed() * 3.6) + " km/h"
+        ? (lights ? "☀ " : "") +
+          (indicator && t % 900 < 450 ? (indicator < 0 ? "◀ " : "▶ ") : "") +
+          "<b>" +
+          gear +
+          "</b>　" +
+          Math.round(v.speed() * 3.6) +
+          " km/h" +
+          "<br><small>" +
+          rpm() +
+          " rpm</small>"
         : photo
           ? Math.round(focal) +
             " mm　EV " +
