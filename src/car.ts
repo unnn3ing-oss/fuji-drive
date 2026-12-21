@@ -1,0 +1,121 @@
+import R from "@dimforge/rapier3d-compat";
+import * as T from "three/webgpu";
+import { vec, box } from "./world";
+export async function vehicle(scene, road) {
+  await R.init();
+  const world = new R.World(vec(0, -9.81, 0));
+  world.createCollider(
+    R.ColliderDesc.cuboid(6500, 0.2, 5000).setTranslation(0, -0.2, 0),
+  );
+  const body = world.createRigidBody(
+    R.RigidBodyDesc.dynamic()
+      .setLinearDamping(0.13)
+      .setAngularDamping(1)
+      .setCanSleep(false),
+  );
+  world.createCollider(
+    R.ColliderDesc.cuboid(0.86, 0.32, 2).setMass(1250),
+    body,
+  );
+  const v = world.createVehicleController(body);
+  v.indexUpAxis = 1;
+  v.setIndexForwardAxis = 2;
+  const car = new T.Group(),
+    shell = new T.Group();
+  scene.add(car);
+  car.add(shell);
+  box(shell, 1.76, 0.68, 4.15, 0, 0, 0, 0xe26a3c);
+  box(shell, 1.59, 0.66, 2.42, 0, 0.62, 0.14, 0x253746);
+  box(shell, 1.63, 0.08, 2.45, 0, 0.98, 0.14, 0xea7444);
+  for (let x of [-0.62, 0.62]) {
+    box(shell, 0.42, 0.14, 0.04, x, 0.14, 2.08, 0xb91c11);
+    box(shell, 0.4, 0.16, 0.04, x, 0.14, -2.08, 0xfff4c0);
+  }
+  for (let i = 0; i < 4; i++) {
+    let x = i % 2 ? 0.79 : -0.79,
+      z = i < 2 ? -1.3 : 1.3;
+    v.addWheel(vec(x, 0, z), vec(0, -1, 0), vec(-1, 0, 0), 0.35, 0.31);
+    v.setWheelSuspensionStiffness(i, 38);
+    v.setWheelSuspensionCompression(i, 4);
+    v.setWheelSuspensionRelaxation(i, 5);
+    const tire = new T.Mesh(
+      new T.CylinderGeometry(0.31, 0.31, 0.23, 16),
+      new T.MeshLambertMaterial({ color: 0x17191b }),
+    );
+    tire.rotation.z = Math.PI / 2;
+    tire.position.set(x, -0.29, z);
+    shell.add(tire);
+  }
+  const cabin = new T.Group();
+  car.add(cabin);
+  box(cabin, 1.9, 0.4, 0.65, 0, 0.15, -0.84, 0x1d2530);
+  box(cabin, 1.85, 0.05, 0.96, 0, 0.23, -1.55, 0xe36d41);
+  for (const s of [-1, 1])
+    box(cabin, 0.08, 0.9, 0.09, s * 0.83, 0.65, -0.88, 0x232632).rotation.x =
+      0.36;
+  const wheel = new T.Mesh(
+    new T.TorusGeometry(0.18, 0.023, 8, 32),
+    new T.MeshLambertMaterial({ color: 0x101722 }),
+  );
+  wheel.position.set(0.37, 0.31, -0.5);
+  cabin.add(wheel);
+  box(wheel, 0.34, 0.05, 0.04, 0, 0, 0, 0x303743);
+  let steer = 0;
+  function reset(i) {
+    const p = road.at(i).clone().addScaledVector(road.side[i], 1.62);
+    p.y = 0.65;
+    const d = road
+      .at(i + 2)
+      .clone()
+      .sub(road.at(i));
+    const q = new T.Quaternion().setFromAxisAngle(
+      vec(0, 1, 0),
+      Math.atan2(-d.x, -d.z),
+    );
+    body.setTranslation(p, true);
+    body.setRotation(q, true);
+    body.setLinvel(vec(), true);
+    body.setAngvel(vec(), true);
+    car.position.copy(p);
+    car.quaternion.copy(q);
+    steer = 0;
+  }
+  function speed() {
+    const a = body.linvel();
+    return Math.hypot(a.x, a.z);
+  }
+  function step(keys, gear) {
+    const velocity = speed();
+    steer +=
+      (((+keys.has("a") - +keys.has("d")) * 0.58) / (1 + velocity * 0.14) -
+        steer) *
+      0.12;
+    wheel.rotation.z = steer * 3;
+    for (let i = 0; i < 4; i++) {
+      if (i < 2) {
+        v.setWheelSteering(i, steer);
+        v.setWheelEngineForce(
+          i,
+          keys.has("w") && velocity < 26
+            ? gear === "D"
+              ? -2800
+              : gear === "R"
+                ? 1500
+                : 0
+            : 0,
+        );
+      }
+      v.setWheelBrake(
+        i,
+        gear === "P" || keys.has(" ") ? 500 : keys.has("s") ? 65 : 0,
+      );
+    }
+    v.updateVehicle(1 / 60, R.QueryFilterFlags.EXCLUDE_DYNAMIC);
+    world.step();
+    car.position.copy(body.translation());
+    car.quaternion.copy(body.rotation());
+    const id = road.closest(car.position);
+    if (car.position.distanceTo(road.at(id)) > 6) reset(id);
+  }
+  return { car, shell, cabin, step, speed, reset };
+}

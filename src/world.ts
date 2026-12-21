@@ -1,0 +1,213 @@
+import * as T from "three/webgpu";
+import { terrain } from "./terrain";
+export const vec = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
+export function box(parent, w, h, d, x, y, z, color) {
+  const m = new T.Mesh(
+    new T.BoxGeometry(w, h, d),
+    new T.MeshLambertMaterial({ color }),
+  );
+  m.position.set(x, y, z);
+  parent.add(m);
+  return m;
+}
+export function build(scene, map, dem) {
+  scene.add(terrain(new Uint16Array(dem)));
+  const lake = new T.Shape(map.lake.map(([x, z]) => new T.Vector2(x, -z)));
+  const water = new T.Mesh(
+    new T.ShapeGeometry(lake).rotateX(-Math.PI / 2),
+    new T.MeshPhongMaterial({ color: 0x448ba0, shininess: 65 }),
+  );
+  water.position.y = -0.36;
+  scene.add(water);
+  const land = new T.Mesh(
+    new T.PlaneGeometry(11000, 7700).rotateX(-Math.PI / 2),
+    new T.MeshBasicMaterial({ color: 0x84945b }),
+  );
+  land.position.y = -0.5;
+  scene.add(land);
+  const curve = new T.CatmullRomCurve3(
+    map.road.map(([x, z]) => vec(x, 0, z)),
+    true,
+  );
+  curve.arcLengthDivisions = 16000;
+  const pts = curve.getSpacedPoints(Math.round(curve.getLength() / 3));
+  pts.pop();
+  const n = pts.length,
+    at = (i) => pts[(i + n) % n],
+    side = pts.map((p, i) =>
+      at(i + 1)
+        .clone()
+        .sub(at(i - 1))
+        .normalize()
+        .applyAxisAngle(vec(0, 1), Math.PI / 2),
+    );
+  function strip(a, b, y, color, dash = false) {
+    const pos = [],
+      idx = [];
+    for (let i = 0; i < n; i++) {
+      for (const w of [a, b]) {
+        const p = pts[i].clone().addScaledVector(side[i], w);
+        pos.push(p.x, y, p.z);
+      }
+      let j = i * 2,
+        k = (j + 2) % (2 * n);
+      if (!dash || i % 3 === 0) idx.push(j, k, j + 1, k, k + 1, j + 1);
+    }
+    const g = new T.BufferGeometry();
+    g.setAttribute("position", new T.Float32BufferAttribute(pos, 3));
+    g.setIndex(idx);
+    scene.add(
+      new T.Mesh(g, new T.MeshBasicMaterial({ color, side: T.DoubleSide })),
+    );
+  }
+  strip(-5.5, 5.5, -0.04, 0x99978c);
+  strip(-3.7, 3.7, 0, 0x51555b);
+  strip(-0.07, 0.07, 0.022, 0xffcd76, true);
+  for (let s of [-1, 1]) strip(s * 3.23, s * 3.36, 0.02, 0xfaf8ea);
+  let seed = 72;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const chunks = new Map<string, any>(),
+    matrix = new T.Matrix4();
+  function add(k, x, y, z, w, h, d) {
+    const key = Math.floor(x / 512) + "," + Math.floor(z / 512);
+    if (!chunks.has(key))
+      chunks.set(key, {
+        x: Math.floor(x / 512) * 512 + 256,
+        z: Math.floor(z / 512) * 512 + 256,
+        lists: [[], [], [], [], [], []],
+      });
+    chunks
+      .get(key)
+      .lists[k].push(matrix.makeScale(w, h, d).setPosition(x, y, z).clone());
+  }
+  function tree(x, z) {
+    const s = 4 + random() * 7;
+    add(0, x, 1, z, 0.3, 4, 0.3);
+    add(1, x, s * 0.55, z, s * 0.33, s, s * 0.33);
+  }
+  const roadCells = new Set<string>();
+  for (let i = 0; i < n; i++) {
+    const p = pts[i];
+    for (let a = -2; a <= 2; a++)
+      for (let b = -2; b <= 2; b++)
+        roadCells.add(
+          [Math.floor(p.x / 6) + a, Math.floor(p.z / 6) + b].join(),
+        );
+    if (i % 12 === 0) {
+      const l = p.clone().addScaledVector(side[i], 5);
+      add(0, l.x, 4, l.z, 0.22, 9, 0.22);
+      add(0, l.x, 8, l.z, 2, 0.15, 0.18);
+    }
+    if (i % 4 === 0) {
+      const t = p.clone().addScaledVector(side[i], 9 + random() * 18);
+      tree(t.x, t.z);
+    }
+    if (i % 2 === 0) {
+      const r = p.clone().addScaledVector(side[i], -4);
+      add(4, r.x, 0.28, r.z, 0.14, 0.8, 0.14);
+    }
+  }
+  const safe = (x, z) =>
+    !roadCells.has([Math.floor(x / 6), Math.floor(z / 6)].join());
+  for (let [x, z] of map.homes)
+    if (
+      safe(x, z) &&
+      Math.abs(z) < 2600 &&
+      !(x > -490 && x < -320 && z > -400 && z < -210)
+    ) {
+      let h = 3 + Math.floor(random() * 3) * 2;
+      add(2, x, h / 2 - 0.5, z, 9, h, 7);
+      add(3, x, h - 0.25, z, 10, 0.8, 8);
+      add(5, x, h * 0.5, z, 9.1, 1, 7.1);
+    }
+  for (let i = 0; i < 10000; i++) {
+    let x = random() * 9000 - 4500,
+      z = random() * 6300 - 3000;
+    if (safe(x, z) && (z < -750 || z > 2300 || x < -3200 || x > 2350))
+      tree(x, z);
+  }
+  // Flower rows at Oishi Park, staggered to leave a walking path.
+  const petals = new T.InstancedMesh(
+    new T.IcosahedronGeometry(1, 0),
+    new T.MeshLambertMaterial({ color: 0xffffff }),
+    4000,
+  );
+  let flowers = 0;
+  for (let row = 0; row < 36; row++)
+    for (let i = 0; i < 108; i++) {
+      const x = -467 + row * 3 + random() * 0.9,
+        z = -366 + i + random() * 0.5;
+      if (inLake(x, z) || !safe(x, z) || Math.abs(x + 424) < 2) continue;
+      petals.setMatrixAt(
+        flowers,
+        matrix
+          .makeScale(0.91, 0.65 + random() * 0.35, 0.93)
+          .setPosition(x, -0.15, z),
+      );
+      petals.setColorAt(
+        flowers++,
+        new T.Color().setHSL(
+          0.705 + random() * 0.05,
+          0.45,
+          0.44 + random() * 0.24,
+        ),
+      );
+    }
+  petals.count = flowers;
+  scene.add(petals);
+  const geo = [
+    new T.BoxGeometry(),
+    new T.ConeGeometry(1, 1, 7),
+    ...Array.from({ length: 4 }, () => new T.BoxGeometry()),
+  ];
+  const mat = [0x594d42, 0x295d41, 0xe4d9c4, 0x4e5863, 0xf9faf5, 0x53636e].map(
+    (color) => new T.MeshLambertMaterial({ color }),
+  );
+  function update(p, range) {
+    let count = 0;
+    for (const c of chunks.values()) {
+      const distance = Math.hypot(c.x - p.x, c.z - p.z);
+      if (distance > range + 512 && c.group) {
+        scene.remove(c.group);
+        c.group.children.forEach((m) => m.dispose());
+        c.group = null;
+      }
+      if (distance > range) continue;
+      count++;
+      if (!c.group) {
+        c.group = new T.Group();
+        scene.add(c.group);
+        c.lists.forEach((list, i) => {
+          if (!list.length) return;
+          const mesh = new T.InstancedMesh(geo[i], mat[i], list.length);
+          list.forEach((m, j) => mesh.setMatrixAt(j, m));
+          c.group.add(mesh);
+        });
+      }
+    }
+    return count;
+  }
+  function closest(p) {
+    let best = Infinity,
+      id = 0;
+    pts.forEach((v, i) => {
+      const d = v.distanceToSquared(p);
+      if (d < best) {
+        best = d;
+        id = i;
+      }
+    });
+    return id;
+  }
+  function inLake(x, z) {
+    let inside = false;
+    for (let i = 1; i < map.lake.length; i++) {
+      const [a, b] = map.lake[i - 1],
+        [c, d] = map.lake[i];
+      if (b > z !== d > z && x < ((c - a) * (z - b)) / (d - b) + a)
+        inside = !inside;
+    }
+    return inside;
+  }
+  return { inLake, pts, side, at, closest, update, water, curve };
+}

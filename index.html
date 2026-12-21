@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>Fuji Drive · 河口湖</title>
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <svg viewBox="0 0 62 38" width="52">
+          <circle cx="42" cy="13" r="12" fill="#ff8659" />
+          <path
+            fill="white"
+            d="M0 34L22 7H34L61 34H53L34 17L29 21L23 17L8 34Z"
+          /></svg
+        >FUJI DRIVE <small>河口湖</small>
+      </header>
+      <div id="settings">
+        <select id="light">
+          <option>日中</option>
+          <option>清晨</option>
+          <option>夕暮</option></select
+        ><select id="quality">
+          <option>Auto</option>
+          <option>Economy</option>
+          <option>Balanced</option>
+          <option>High</option>
+          <option>Ultra</option></select
+        ><select id="fps">
+          <option>60 FPS</option>
+          <option>45 FPS</option>
+          <option>30 FPS</option></select
+        ><button id="sound">音效</button><button id="album">相簿</button
+        ><button id="help">操作 ?</button>
+      </div>
+      <section id="place">
+        <label>山 梨 県　/　富 士 河 口 湖 町</label>
+        <h1>湖畔自駕</h1>
+        <div id="spots"></div>
+      </section>
+      <div id="dash"></div>
+      <div id="hint"></div>
+      <pre hidden></pre>
+      <footer>
+        ©
+        <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>
+        contributors · 地形資料加工自日本國土地理院
+      </footer>
+    </main>
+    <dialog>
+      <button id="close">關閉 ×</button>
+      <article></article>
+    </dialog>
+    <div id="loading">FUJI DRIVE　·　正在載入河口湖</div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

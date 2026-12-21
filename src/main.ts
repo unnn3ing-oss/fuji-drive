@@ -1,0 +1,480 @@
+import {
+  pass,
+  reflector,
+  uniform,
+  color,
+  mix,
+  sin,
+  positionWorld,
+  time,
+  vec2,
+} from "three/tsl";
+import { dof } from "three/addons/tsl/display/DepthOfFieldNode.js";
+import * as T from "three/webgpu";
+import { build, vec } from "./world";
+import { vehicle } from "./car";
+import { db, download, album } from "./photo";
+const $ = (s: string): any => document.querySelector(s);
+const param = new URLSearchParams(location.search);
+async function start() {
+  const worker = new Worker(new URL("./worker.ts", import.meta.url), {
+    type: "module",
+  });
+  const data = new Promise<any>((resolve, reject) => {
+    worker.onmessage = (e) =>
+      e.data.error ? reject(e.data.error) : resolve(e.data);
+    worker.onerror = reject;
+    worker.postMessage(new URL(".", location.href).href);
+  });
+  const { map, dem } = await data;
+  worker.terminate();
+  if (param.has("bench")) return (await import("./bench")).run(map, dem, param);
+  const adapter = param.has("gl")
+    ? null
+    : await navigator.gpu?.requestAdapter().catch(() => null);
+  const software =
+    adapter?.info?.isFallbackAdapter ||
+    /swiftshader|llvmpipe/i.test(adapter?.info?.description || "");
+  const renderer = new T.WebGPURenderer({
+    forceWebGL: !adapter || software,
+    antialias: true,
+  });
+  renderer.onDeviceLost = () => {
+    if (!param.has("gl")) {
+      param.set("gl", "1");
+      location.replace("?" + param);
+    } else alert("繪圖裝置中斷，請重新載入遊戲。");
+  };
+  await renderer.init();
+  document.body.append(renderer.domElement);
+  const scene = new T.Scene(),
+    camera = new T.PerspectiveCamera(64, 1, 0.06, 48000);
+  const road: any = build(scene, map, dem),
+    v = await vehicle(scene, road);
+  const normalWater = road.water.material,
+    shiny = new T.MeshBasicNodeMaterial();
+  const reflection = reflector({ resolutionScale: 0.4, bounces: false });
+  reflection.target.rotation.x = -Math.PI / 2;
+  road.water.add(reflection.target);
+  const wave = sin(positionWorld.z.mul(2).add(time)).mul(0.0018);
+  reflection.uvNode = reflection.uvNode.add(vec2(0, wave));
+  shiny.colorNode = mix(color(0x29718c), reflection.rgb, 0.62);
+  const focus = uniform(12),
+    pipeline = new T.RenderPipeline(renderer),
+    view = pass(scene, camera);
+  pipeline.outputNode = dof(
+    view.getTextureNode("output"),
+    view.getViewZNode(),
+    focus,
+    8,
+    2,
+  );
+  let depth = false;
+  function render() {
+    if (depth && mode === "photo") pipeline.render();
+    else renderer.render(scene, camera);
+  }
+  const ambient = new T.HemisphereLight(0xfff9eb, 0xb4bbd0, 1.65),
+    sun = new T.DirectionalLight(0xffedd1, 2);
+  sun.position.set(-1, 1, 0.5);
+  scene.add(ambient, sun);
+  const sky = new T.Mesh(
+    new T.SphereGeometry(41000, 48, 64),
+    new T.MeshBasicMaterial({
+      side: T.BackSide,
+      vertexColors: true,
+      fog: false,
+    }),
+  );
+  scene.add(sky);
+  function lighting() {
+    const i = $("#light").selectedIndex,
+      base = [0xe4f1fa, 0xffd5b5, 0xffaa81][i],
+      top = [0x337ec4, 0x7594c8, 0x585785][i];
+    const a = sky.geometry.attributes.position,
+      c = [];
+    for (let j = 0; j < a.count; j++) {
+      const color = new T.Color(base).lerp(
+        new T.Color(top),
+        Math.min(1, Math.pow(Math.max(0, a.getY(j) / 41000) * 2, 0.55)),
+      );
+      c.push(...color.toArray());
+    }
+    sky.geometry.setAttribute("color", new T.Float32BufferAttribute(c, 3));
+    scene.fog = new T.FogExp2(base, 0.000032);
+    sun.color.set([0xffedd1, 0xffc3a0, 0xff8541][i]);
+    sun.position.x = [-1, 3, -3][i];
+    ambient.intensity = [1.65, 1.3, 0.91][i];
+    normalWater.color.set([0x498fa7, 0x899ea9, 0xb18279][i]);
+  }
+  lighting();
+  $("#light").onchange = lighting;
+  let audio: AudioContext, engine: OscillatorNode, volume: GainNode;
+  $("#sound").onclick = async () => {
+    if (!audio) {
+      audio = new AudioContext();
+      engine = audio.createOscillator();
+      volume = audio.createGain();
+      engine.type = "triangle";
+      volume.gain.value = 0.025;
+      engine.connect(volume).connect(audio.destination);
+      engine.start();
+    } else if (audio.state === "running") await audio.suspend();
+    else await audio.resume();
+    $("#sound").textContent = audio.state === "running" ? "靜音" : "音效";
+  };
+  let gear = "D",
+    mode = "drive",
+    chase = false,
+    yaw = 0,
+    pitch = 0,
+    focal = 40,
+    scale = 1,
+    cap = 900,
+    range = 1250,
+    frame = 0,
+    tiles = 0,
+    ev = 0,
+    busy = false;
+  const keys = new Set<string>(),
+    walk = vec(),
+    dialog = $("dialog");
+  const stops = [
+    ["大石公園", -384, -321],
+    ["長崎公園", 685, -180],
+    ["美術館", 1836, 69],
+    ["船津", 1650, 1770],
+    ["八木崎", 537, 1027],
+    ["勝山", -1870, 2020],
+  ];
+  const ids = stops.map(([name, x, z], i) => {
+    const button = document.createElement("button");
+    button.textContent = String(name);
+    button.onclick = () => jump(i);
+    $("#spots").append(button);
+    return road.closest(vec(+x, 0, +z));
+  });
+  function jump(i) {
+    v.reset(ids[i]);
+    mode = "drive";
+    gear = "D";
+    yaw = pitch = 0;
+    chase = false;
+  }
+  jump(0);
+  function size() {
+    cap = [900, 720, 900, 1080, 1440][$("#quality").selectedIndex];
+    range = cap * 1.4;
+    const h = Math.round(Math.min(innerHeight * devicePixelRatio, cap) * scale);
+    camera.aspect = innerWidth / innerHeight;
+    renderer.setSize(Math.round(h * camera.aspect), h, false);
+  }
+  size();
+  window.onresize = size;
+  $("#quality").onchange = () => {
+    scale = 1;
+    size();
+  };
+  function show(html) {
+    $("article").innerHTML = html;
+    dialog.showModal();
+    keys.clear();
+  }
+  $("#close").onclick = () => dialog.close();
+  $("#help").onclick = () =>
+    show(
+      '<h2>湖畔自駕</h2>W 加速　S 煞車　A / D 轉向　空白鍵 手煞車<br>P 停車　R 倒車　N 空檔　Shift+D 前進<br>拖曳環顧　V 切換視角　T 回正　E 上下車（先停穩入 P 檔）<br>步行 WASD　C 攝影　L 湖畔　G 回車旁　F 面向富士山　B 景深　[ ] 對焦　滾輪變焦　＋ / − 曝光　Enter 拍照　Shift+Enter 4K<br>F3 效能　Esc 暫停　點景點快速移動<br><a href="?bench=three">Three.js 測試</a>　<a href="?bench=babylon">Babylon.js 測試</a>',
+    );
+  $("#album").onclick = () => {
+    show("讀取中…");
+    album($("article")).catch(() => show("無法讀取相簿"));
+  };
+  window.onblur = () => keys.clear();
+  window.onkeyup = (e) => keys.delete(e.key.toLowerCase());
+  window.onkeydown = (e) => {
+    if (dialog.open || e.repeat) return;
+    const k = e.key.toLowerCase();
+    if (k === "f3") {
+      e.preventDefault();
+      $("pre").hidden = !$("pre").hidden;
+    }
+    if (k === "escape") {
+      $("#help").click();
+      return;
+    }
+    if (k === "l" && mode !== "drive") {
+      const nearest = map.lake.reduce((best, p) =>
+        Math.hypot(p[0] - v.car.position.x, p[1] - v.car.position.z) <
+        Math.hypot(best[0] - v.car.position.x, best[1] - v.car.position.z)
+          ? p
+          : best,
+      );
+      const shore = vec(nearest[0], 1.62, nearest[1]);
+      for (let j = 4; j < 80; j++) {
+        const p = shore.clone().lerp(v.car.position, j / 100);
+        if (!road.inLake(p.x, p.z)) {
+          walk.set(p.x, 1.62, p.z);
+          break;
+        }
+      }
+    }
+    if (k === "g" && mode !== "drive")
+      walk
+        .copy(
+          vec(1.6, 0, 0).applyQuaternion(v.car.quaternion).add(v.car.position),
+        )
+        .setY(1.62);
+    if ((k === "f" || k === "l") && mode !== "drive") {
+      yaw = Math.atan2(walk.x + 2025, walk.z - 17700);
+      pitch = 0.075;
+      return;
+    }
+    if (k === "t") {
+      yaw = pitch = 0;
+      return;
+    }
+    if (mode === "drive") {
+      if (
+        v.speed() < 0.4 &&
+        (["p", "r", "n"].includes(k) || (e.shiftKey && k === "d"))
+      ) {
+        gear = k.toUpperCase();
+        return;
+      }
+      if (k === "v") {
+        chase = !chase;
+        yaw = pitch = 0;
+      }
+      if (k === "e" && gear === "P" && v.speed() < 0.4) {
+        walk.copy(
+          vec(1.6, 0, 0).applyQuaternion(v.car.quaternion).add(v.car.position),
+        );
+        walk.y = 1.62;
+        yaw = new T.Euler().setFromQuaternion(v.car.quaternion, "YXZ").y;
+        pitch = 0;
+        mode = "walk";
+      }
+    } else if (
+      k === "e" &&
+      mode === "walk" &&
+      walk.distanceTo(v.car.position) < 4
+    ) {
+      mode = "drive";
+      yaw = pitch = 0;
+    } else if (k === "c") {
+      mode = mode === "walk" ? "photo" : "walk";
+    } else if (mode === "photo") {
+      if (k === "enter") snap(e.shiftKey);
+      if (k === "b") depth = !depth;
+      if (k === "[" || k === "]")
+        focus.value = T.MathUtils.clamp(
+          focus.value * (k === "[" ? 0.5 : 2),
+          1,
+          24000,
+        );
+      if (["=", "+", "-"].includes(k))
+        ev = T.MathUtils.clamp(ev + (k === "-" ? -0.33 : 0.33), -3, 3);
+    }
+    keys.add(k);
+  };
+  renderer.domElement.onpointermove = (e) => {
+    if (e.buttons === 1) {
+      yaw -= e.movementX * 0.004;
+      pitch = T.MathUtils.clamp(pitch - e.movementY * 0.004, -1.35, 1.35);
+    }
+  };
+  window.onwheel = (e) => {
+    if (mode === "photo")
+      focal = T.MathUtils.clamp(focal - e.deltaY * 0.08, 24, 200);
+  };
+  async function snap(large = false) {
+    if (busy) return;
+    busy = true;
+    try {
+      camera.aspect = 16 / 9;
+      camera.updateProjectionMatrix();
+      const width = large ? 3840 : 1920;
+      try {
+        renderer.setSize(width, (width * 9) / 16, false);
+        render();
+      } catch {
+        renderer.setSize(1920, 1080, false);
+        render();
+      }
+      const blob = await new Promise<Blob>((resolve, reject) =>
+        renderer.domElement.toBlob((b) => (b ? resolve(b) : reject())),
+      );
+      const name = "Fuji-" + Date.now() + "-" + Math.round(focal) + "mm.png";
+      download(blob, name);
+      const store = (await db())
+        .transaction("pictures", "readwrite")
+        .objectStore("pictures");
+      store.add({ name, blob, x: walk.x, z: walk.z, focal, ev });
+    } catch {
+      alert("無法儲存至本機相簿");
+    } finally {
+      busy = false;
+      size();
+    }
+  }
+  const mirrors = [-1, 0, 1].map((s) => {
+    const target = new T.RenderTarget(256, 96),
+      cam = new T.PerspectiveCamera(40, 256 / 96, 0.1, 48000);
+    const m = new T.Mesh(
+      new T.PlaneGeometry(0.32, 0.12),
+      new T.MeshBasicMaterial({ map: target.texture, side: T.DoubleSide }),
+    );
+    m.scale.set(-1, -1, 1);
+    m.position.set(s === 0 ? -0.27 : s * 0.63, s === 0 ? 0.27 : -0.1, -0.8);
+    camera.add(m);
+    return { target, cam, m, s };
+  });
+  scene.add(camera);
+  let last = 0,
+    acc = 0,
+    count = 0,
+    stamp = 0,
+    fps = 0,
+    ms = 0;
+  function tick(t) {
+    if (busy || document.hidden || dialog.open) {
+      last = t;
+      return;
+    }
+    const limit = parseInt($("#fps").value);
+    if (t - last < 1000 / limit - 1) return;
+    const dt = Math.min(0.1, (t - last) / 1000);
+    last = t;
+    acc += dt;
+    while (acc >= 1 / 60) {
+      v.step(mode === "drive" ? keys : new Set(), gear);
+      acc -= 1 / 60;
+    }
+    if (audio) {
+      engine.frequency.setTargetAtTime(
+        42 + v.speed() * 3.4,
+        audio.currentTime,
+        0.1,
+      );
+      volume.gain.setTargetAtTime(
+        mode === "drive" ? 0.025 : 0.004,
+        audio.currentTime,
+        0.15,
+      );
+    }
+    const drive = mode === "drive",
+      photo = mode === "photo";
+    v.shell.visible = !drive || chase;
+    v.cabin.visible = !v.shell.visible;
+    const rot = new T.Quaternion().setFromEuler(
+      new T.Euler(pitch, yaw, 0, "YXZ"),
+    );
+    if (drive) {
+      camera.position
+        .copy(chase ? vec(0, 2.6, 6) : vec(0.37, 0.68, 0.1))
+        .applyQuaternion(v.car.quaternion)
+        .add(v.car.position);
+      camera.quaternion.copy(v.car.quaternion).multiply(rot);
+      if (chase) camera.rotateX(-0.24);
+    } else {
+      if (!photo) {
+        const d = vec(
+          +keys.has("d") - +keys.has("a"),
+          0,
+          +keys.has("s") - +keys.has("w"),
+        )
+          .normalize()
+          .applyAxisAngle(vec(0, 1), yaw);
+        const p = walk.clone().addScaledVector(d, dt * 4);
+        if (
+          !road.inLake(p.x, p.z) &&
+          p.distanceTo(road.at(road.closest(p))) < 250 &&
+          p.distanceTo(v.car.position) > 1.5
+        )
+          walk.copy(p);
+      }
+      camera.position.copy(walk);
+      camera.quaternion.copy(rot);
+    }
+    camera.fov = photo
+      ? T.MathUtils.radToDeg(2 * Math.atan(18 / (camera.aspect * focal)))
+      : 64;
+    camera.updateProjectionMatrix();
+    renderer.toneMapping = T.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = photo ? Math.pow(2, ev) : 1;
+    sky.position.copy(camera.position);
+    if (frame % 12 === 0) tiles = road.update(camera.position, range);
+    camera.visible = false;
+    if (v.cabin.visible) {
+      v.cabin.visible = false;
+      const { target, cam, s } = mirrors[frame % 3];
+      cam.position.copy(
+        vec(s, 1, 1).applyQuaternion(v.car.quaternion).add(v.car.position),
+      );
+      cam.quaternion.copy(v.car.quaternion);
+      cam.rotateY(Math.PI + s * 0.27);
+      renderer.setRenderTarget(target);
+      renderer.render(scene, cam);
+      renderer.setRenderTarget(null);
+      v.cabin.visible = true;
+    }
+    camera.visible = v.cabin.visible;
+    road.water.material = photo || cap >= 1080 ? shiny : (normalWater as any);
+    render();
+    frame++;
+    count++;
+    if (t - stamp > 1500) {
+      ms = (t - stamp) / count;
+      fps = Math.round(1000 / ms);
+      count = 0;
+      stamp = t;
+      const before = scale;
+      if (!photo)
+        scale = T.MathUtils.clamp(
+          scale +
+            (fps < Math.min(limit, 30) * 0.92
+              ? -0.1
+              : fps >= Math.min(limit, 40) * 0.98
+                ? 0.05
+                : 0),
+          0.65,
+          1,
+        );
+      if (scale !== before) size();
+      const info = renderer.info.render;
+      $("pre").textContent = [
+        (renderer.backend as any).isWebGPUBackend ? "WebGPU" : "WebGL 2",
+        $("#quality").value,
+        fps + " FPS · " + ms.toFixed(1) + " ms",
+        info.drawCalls + " calls · " + info.triangles + " triangles",
+        tiles + " tiles · 60 Hz physics",
+        renderer.domElement.width + " × " + renderer.domElement.height,
+      ].join("\n");
+    }
+    if (frame % 4 === 1 || fps < 15) {
+      const near = ids.map((i) => camera.position.distanceTo(road.at(i))),
+        idx = near.indexOf(Math.min(...near));
+      $("h1").textContent = near[idx] < 350 ? stops[idx][0] : "河口湖畔";
+      $("main").className = photo ? "photo" : "";
+      $("#dash").innerHTML = drive
+        ? "<b>" + gear + "</b>　" + Math.round(v.speed() * 3.6) + " km/h"
+        : photo
+          ? Math.round(focal) +
+            " mm　EV " +
+            ev.toFixed(1) +
+            (depth ? "　" + focus.value + " m" : "")
+          : "步行探索";
+      $("#hint").textContent = drive
+        ? "W 加速　S 煞車　A D 轉向　V 視角　P 停車 → E 下車"
+        : photo
+          ? "L 湖畔　F 富士山　B 景深　滾輪變焦　± 曝光　Enter 拍照　C 返回"
+          : "WASD 步行　L 湖畔　G 回車旁　C 攝影　E 上車";
+    }
+    $("#loading")?.remove();
+  }
+  renderer.setAnimationLoop(tick);
+}
+start().catch((e) => {
+  console.error(e);
+  $("#loading").textContent = "啟動失敗 " + e;
+});
