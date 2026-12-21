@@ -44,14 +44,24 @@ export function frame(cabin: T.Group) {
     box(cabin, 0.08, 0.82, 0.1, x, 0.68, -0.88, trim).rotation.x = 0.36;
     box(cabin, 0.095, 0.79, 0.11, x, 0.66, 0.44, trim);
     box(cabin, 0.12, 0.8, 0.16, x, 0.66, 1.56, trim);
-    box(cabin, 0.095, 0.75, 0.155, x, 0.66, -0.94, trim);
+
     box(cabin, 0.1, 0.08, 2.45, x, 1, 0.43, trim);
     box(cabin, 0.108, 0.62, 2.7, x, 0.015, 0.29, 0xe26a3c);
     rounded(cabin, 0.085, 0.58, 2.6, x * 0.94, 0.02, 0.3, 0.035);
-    box(cabin, 0.14, 0.055, 2.67, x * 0.969, 0.31, 0.29, black);
+    box(cabin, 0.13, 0.055, 2.67, x * 0.969, 0.31, 0.29, black);
     rounded(cabin, 0.115, 0.065, 0.59, x * 0.88, 0.135, -0.08, 0.028, black);
     box(cabin, 0.018, 0.026, 0.21, x * 0.879, 0.236, -0.24, metal);
-    pane(2.53, 0.735, x, 0.657, 0.31, 0, Math.PI / 2);
+    // Match the leading edge of the side glass to the inclined A-pillar.
+    const sideWindow = new T.PlaneGeometry(2.6, 0.7);
+    const positions = sideWindow.attributes.position;
+    for (let i = 0; i < positions.count; i++) {
+      const y = 0.665 + positions.getY(i);
+      const z =
+        positions.getX(i) < 0 ? -0.88 + (y - 0.68) * Math.tan(0.36) : 1.59;
+      positions.setXYZ(i, x, y, z);
+    }
+    sideWindow.computeVertexNormals();
+    cabin.add(new T.Mesh(sideWindow, glass));
     rounded(cabin, 0.56, 0.17, 0.64, s * 0.37, 0.045, 0.17, 0.075);
     rounded(cabin, 0.54, 0.61, 0.16, s * 0.37, 0.375, 0.49, 0.075).rotation.x =
       0.12;

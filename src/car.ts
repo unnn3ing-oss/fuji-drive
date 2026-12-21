@@ -56,8 +56,8 @@ export async function vehicle(scene, road) {
   }
   const cabin = new T.Group();
   car.add(cabin);
-  box(cabin, 1.9, 0.4, 0.65, 0, 0.15, -0.84, 0x1d2530);
-  box(cabin, 1.85, 0.05, 0.96, 0, 0.23, -1.55, 0xe36d41);
+  box(cabin, 1.61, 0.4, 0.53, 0, 0.15, -0.78, 0x1d2530);
+  box(cabin, 1.72, 0.05, 0.96, 0, 0.23, -1.55, 0xe36d41);
   frame(cabin);
   const gauges = instruments(cabin),
     wipe = wipers(cabin),
@@ -71,7 +71,7 @@ export async function vehicle(scene, road) {
   cabin.add(wheel);
   box(wheel, 0.34, 0.05, 0.04, 0, 0, 0, 0x303743);
   box(wheel, 0.14, 0.1, 0.05, 0, 0, 0.02, 0x15191f);
-  box(cabin, 1.7, 0.025, 0.05, 0, 0.32, -0.51, 0x959595);
+  box(cabin, 1.57, 0.025, 0.05, 0, 0.32, -0.51, 0x959595);
   for (let i = 0; i < 6; i++)
     box(cabin, 0.32, 0.008, 0.04, -0.24, 0.28 - i * 0.017, -0.5, 0x0a1118);
   const lamps = [-1, 1].map((s) => {

@@ -32,7 +32,7 @@ try {
     );
     console.log(await page.locator("pre").innerText());
     await press("F3");
-    assert.match(await page.locator("header").innerText(), /v0\.2\.1/);
+    assert.match(await page.locator("header").innerText(), /v0\.2\.2/);
     await page.screenshot({ path: "/tmp/drive.png" });
     await press("h");
     await press("j");
