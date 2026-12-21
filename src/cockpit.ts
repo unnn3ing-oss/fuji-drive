@@ -207,7 +207,7 @@ export function mirrors(cabin: T.Group) {
       const a = new T.Vector3(s * 0.842, 0.378, -0.925),
         b = mount.position
           .clone()
-          .add(new T.Vector3(-s * 0.04, -0.074, -0.052));
+          .add(new T.Vector3(-s * 0.04, -h / 2 - 0.018, -0.035));
       const stem = box(cabin, 0.04, a.distanceTo(b), 0.04, 0, 0, 0, trim);
       stem.position.lerpVectors(a, b, 0.5);
       stem.quaternion.setFromUnitVectors(
