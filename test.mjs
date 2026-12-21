@@ -32,14 +32,14 @@ try {
     );
     console.log(await page.locator("pre").innerText());
     await press("F3");
-    assert.match(await page.locator("header").innerText(), /v0\.2/);
+    assert.match(await page.locator("header").innerText(), /v0\.2\.1/);
     await page.screenshot({ path: "/tmp/drive.png" });
     await press("h");
     await press("j");
     await page.waitForFunction(() =>
       document.querySelector("#dash").textContent.includes("☀"),
     );
-    assert.match(await page.locator("#dash").innerText(), /rpm/);
+    assert.match(await page.locator("#dash").textContent(), /rpm/);
     await press("h");
     await press("j");
     await press("p");
@@ -61,7 +61,7 @@ try {
       /[1-9]\d* km/.test(document.querySelector("#dash").textContent),
     );
     await page.keyboard.up("w");
-    console.log(await page.locator("#dash").innerText());
+    console.log(await page.locator("#dash").textContent());
   }
   assert.deepEqual(errors, []);
 } finally {

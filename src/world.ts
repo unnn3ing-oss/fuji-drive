@@ -1,4 +1,5 @@
-import { lakeside, surface, windows } from "./coast";
+import { poleFrame, cableSpan, pavement, asphaltMaterial } from "./roadside";
+import { lakeside, grassTexture, windows } from "./coast";
 import * as T from "three/webgpu";
 import { terrain } from "./terrain";
 export const vec = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
@@ -20,7 +21,7 @@ export function build(scene, map, dem) {
   );
   water.position.y = -0.36;
   scene.add(water);
-  const grass = surface(true);
+  const grass = grassTexture();
   grass.repeat.set(760, 530);
   const land = new T.Mesh(
     new T.PlaneGeometry(11000, 7700).rotateX(-Math.PI / 2),
@@ -44,7 +45,7 @@ export function build(scene, map, dem) {
         .normalize()
         .applyAxisAngle(vec(0, 1), Math.PI / 2),
     );
-  const asphalt = surface();
+  scene.add(new T.Mesh(pavement(pts, side), asphaltMaterial()));
   function strip(a, b, y, color, dash = false) {
     const uv = [],
       pos = [],
@@ -67,14 +68,14 @@ export function build(scene, map, dem) {
       new T.Mesh(
         g,
         new T.MeshBasicMaterial({
-          ...(y === 0 ? { map: asphalt } : { color }),
+          color,
           side: T.DoubleSide,
         }),
       ),
     );
   }
   strip(-5.5, 5.5, -0.04, 0x99978c);
-  strip(-3.7, 3.7, 0, 0x51555b);
+
   strip(-0.07, 0.07, 0.022, 0xffcd76, true);
   for (let s of [-1, 1]) strip(s * 3.23, s * 3.36, 0.02, 0xfaf8ea);
   const start = closest(vec(-384, 0, -321)),
@@ -92,9 +93,8 @@ export function build(scene, map, dem) {
         z: Math.floor(z / 512) * 512 + 256,
         lists: [[], [], [], [], [], [], []],
       });
-    chunks
-      .get(key)
-      .lists[k].push(matrix.makeScale(w, h, d).setPosition(x, y, z).clone());
+    const transform = matrix.makeScale(w, h, d).setPosition(x, y, z).clone();
+    chunks.get(key).lists[k].push(transform);
   }
   function tree(x, z) {
     const s = 4 + random() * 7;
@@ -106,6 +106,40 @@ export function build(scene, map, dem) {
       add(1, x, s * 0.77, z, s * 0.23, s * 0.55, s * 0.23);
     }
   }
+  const wire = [],
+    utility = [];
+  const frames = pts.flatMap((point, i) =>
+    i % 12 === 0 ? [poleFrame(point, side[i])] : [],
+  );
+  frames.forEach(({ center, arm, anchors }, i) => {
+    const { x, z } = center;
+    utility.push(
+      new T.Matrix4().makeScale(0.22, 9, 0.22).setPosition(x, 4, z),
+      arm,
+    );
+    anchors.forEach((p, j) => {
+      utility.push(
+        new T.Matrix4()
+          .makeScale(0.095, 0.19, 0.095)
+          .setPosition(p.x, p.y - 0.09, p.z),
+      );
+      const span = cableSpan(p, frames[(i + 1) % frames.length].anchors[j]);
+      for (let k = 1; k < span.length; k++)
+        wire.push(...span[k - 1].toArray(), ...span[k].toArray());
+    });
+  });
+  const poles = new T.InstancedMesh(
+    new T.BoxGeometry(),
+    new T.MeshLambertMaterial({ color: 0x584c3d }),
+    utility.length,
+  );
+  utility.forEach((m, i) => poles.setMatrixAt(i, m));
+  scene.add(poles);
+  const lines = new T.BufferGeometry();
+  lines.setAttribute("position", new T.Float32BufferAttribute(wire, 3));
+  scene.add(
+    new T.LineSegments(lines, new T.LineBasicMaterial({ color: 0x262933 })),
+  );
   const roadCells = new Set<string>();
   for (let i = 0; i < n; i++) {
     const p = pts[i];
@@ -114,11 +148,6 @@ export function build(scene, map, dem) {
         roadCells.add(
           [Math.floor(p.x / 6) + a, Math.floor(p.z / 6) + b].join(),
         );
-    if (i % 12 === 0) {
-      const l = p.clone().addScaledVector(side[i], 5);
-      add(0, l.x, 4, l.z, 0.22, 9, 0.22);
-      add(0, l.x, 8, l.z, 2, 0.15, 0.18);
-    }
     if (i % 4 === 0) {
       const t = p.clone().addScaledVector(side[i], 9 + random() * 18);
       tree(t.x, t.z);

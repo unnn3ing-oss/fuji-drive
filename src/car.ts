@@ -1,3 +1,4 @@
+import { frame, instruments, wipers, mirrors } from "./cockpit";
 import R from "@dimforge/rapier3d-compat";
 import * as T from "three/webgpu";
 import { vec, box } from "./world";
@@ -32,9 +33,8 @@ export async function vehicle(scene, road) {
     shell = new T.Group();
   scene.add(car);
   car.add(shell);
-  box(shell, 1.76, 0.68, 4.15, 0, 0, 0, 0xe26a3c);
-  box(shell, 1.59, 0.66, 2.42, 0, 0.62, 0.14, 0x253746);
-  box(shell, 1.63, 0.08, 2.45, 0, 0.98, 0.14, 0xea7444);
+  box(shell, 1.76, 0.68, 1.06, 0, 0, -1.55, 0xe26a3c);
+  box(shell, 1.76, 0.68, 0.52, 0, 0, 1.82, 0xe26a3c);
   for (let x of [-0.62, 0.62]) {
     box(shell, 0.42, 0.14, 0.04, x, 0.14, 2.08, 0xb91c11);
     box(shell, 0.4, 0.16, 0.04, x, 0.14, -2.08, 0xfff4c0);
@@ -58,14 +58,16 @@ export async function vehicle(scene, road) {
   car.add(cabin);
   box(cabin, 1.9, 0.4, 0.65, 0, 0.15, -0.84, 0x1d2530);
   box(cabin, 1.85, 0.05, 0.96, 0, 0.23, -1.55, 0xe36d41);
-  for (const s of [-1, 1])
-    box(cabin, 0.08, 0.9, 0.09, s * 0.83, 0.65, -0.88, 0x232632).rotation.x =
-      0.36;
+  frame(cabin);
+  const gauges = instruments(cabin),
+    wipe = wipers(cabin),
+    rearViews = mirrors(cabin);
   const wheel = new T.Mesh(
     new T.TorusGeometry(0.18, 0.023, 8, 32),
     new T.MeshLambertMaterial({ color: 0x101722 }),
   );
-  wheel.position.set(0.37, 0.31, -0.5);
+  wheel.position.set(0.37, 0.229, -0.478);
+  wheel.rotation.x = -0.16;
   cabin.add(wheel);
   box(wheel, 0.34, 0.05, 0.04, 0, 0, 0, 0x303743);
   box(wheel, 0.14, 0.1, 0.05, 0, 0, 0.02, 0x15191f);
@@ -76,11 +78,6 @@ export async function vehicle(scene, road) {
     const lens = box(shell, 0.1, 0.13, 0.05, s * 0.77, 0.14, 2.1, 0xff8a15);
     return lens.material;
   });
-  const wipe = box(cabin, 0.015, 0.62, 0.012, 0, 0.31, 0, 0x17191a);
-  const pivot = new T.Group();
-  cabin.add(pivot);
-  pivot.position.set(0.13, 0.35, -0.99);
-  pivot.add(wipe);
   const headlight = new T.SpotLight(0xfff2d6, 0, 48, 0.5, 0.55, 1.3);
   headlight.position.set(0, 0.2, -2.15);
   headlight.target.position.set(0, -0.65, -12);
@@ -109,8 +106,15 @@ export async function vehicle(scene, road) {
     const a = body.linvel();
     return Math.hypot(a.x, a.z);
   }
-  function accessories(t, indicator, lights, wiper) {
-    pivot.rotation.z = -1.54 + (wiper ? (1 - Math.cos(t * 0.005)) * 1.08 : 0);
+  function accessories(t, indicator, lights, wiper, dt, gear, rpm) {
+    wipe(dt, wiper);
+    gauges(
+      gear,
+      Math.round(speed() * 3.6),
+      rpm,
+      t % 900 < 450 ? indicator : 0,
+      lights,
+    );
     headlight.intensity = lights ? 95 : 0;
     lamps.forEach((m, i) =>
       m.emissive.set(indicator === i * 2 - 1 && t % 900 < 450 ? 0xff8000 : 0),
@@ -153,5 +157,5 @@ export async function vehicle(scene, road) {
     const id = road.closest(car.position);
     if (car.position.distanceTo(road.at(id)) > 6) reset(id);
   }
-  return { accessories, car, shell, cabin, step, speed, reset };
+  return { rearViews, accessories, car, shell, cabin, step, speed, reset };
 }
