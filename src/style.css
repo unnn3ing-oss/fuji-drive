@@ -188,3 +188,23 @@ main.photo {
     flex-wrap: wrap;
   }
 }
+main.seated #dash {
+  display: none;
+}
+@media (min-width: 901px) {
+  main.seated #spots {
+    gap: 3px;
+  }
+  main.seated #spots button {
+    font-size: 12px;
+    padding: 7px;
+  }
+  main.seated #place {
+    bottom: 10%;
+  }
+  main.seated #hint {
+    bottom: 2%;
+    font-size: 12px;
+    padding: 6px 12px;
+  }
+}

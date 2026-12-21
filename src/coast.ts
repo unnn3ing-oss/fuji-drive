@@ -15,7 +15,7 @@ function paint(
   map.anisotropy = 4;
   return map;
 }
-export function surface(grass = false) {
+export function grassTexture() {
   let seed = 934;
   const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   return paint(512, 512, (c) => {
@@ -28,24 +28,11 @@ export function surface(grass = false) {
         rand() * 23 -
         30 +
         6 * Math.sin(0.049 * x) * Math.cos(0.074 * y);
-      const shade = grain + (grass ? 0 : 7 * Math.cos((x * Math.PI) / 64));
-      const rgb = grass ? [116, 137, 78] : [79, 81, 84];
-      for (let k = 0; k < 3; k++) pixels.data[i * 4 + k] = rgb[k] + shade;
-      pixels.data[4 * i + 3] = 255;
+      const rgb = [116, 137, 78];
+      for (let k = 0; k < 3; k++) pixels.data[i * 4 + k] = rgb[k] + grain;
+      pixels.data[i * 4 + 3] = 255;
     }
     c.putImageData(pixels, 0, 0);
-    if (!grass) {
-      for (let j = 0; j < 5; j++) {
-        let x = rand() * 512,
-          y = rand() * 420;
-        c.beginPath();
-        c.moveTo(x, y);
-        for (let i = 0; i < 18; i++)
-          c.lineTo((x += rand() * 9 - 3), (y += rand() * 5));
-        c.strokeStyle = "#17192088";
-        c.stroke();
-      }
-    }
   });
 }
 export function windows() {
@@ -72,8 +59,7 @@ export function lakeside(
 ) {
   const group = new T.Group();
   scene.add(group);
-  const wire: number[] = [],
-    rails: T.Matrix4[] = [],
+  const rails: T.Matrix4[] = [],
     stripes: T.Matrix4[] = [],
     barriers = [];
   const shift = (i, w) => pts[i].clone().addScaledVector(side[i], w);
@@ -81,7 +67,9 @@ export function lakeside(
   const yaw = (i) =>
     Math.atan2(pts[i + 1].x - pts[i].x, pts[i + 1].z - pts[i].z);
   function board(i: number, text: string, sub: string, limit = false) {
-    const p = shift(i, 4.36);
+    // Keep the shoulder clear of the utility poles and the travel lane.
+    if (Math.min(i % 12, 12 - (i % 12)) < 2) i += 3;
+    const p = shift(i, limit ? 4.36 : 5.55);
     const map = paint(512, limit ? 512 : 192, (c) => {
       c.fillStyle = "white";
       if (limit) {
@@ -108,19 +96,30 @@ export function lakeside(
         c.fillText(sub, 25, 151);
       }
     });
-    const panel = new T.Mesh(
-      new T.PlaneGeometry(limit ? 0.85 : 3.2, limit ? 0.85 : 1.2),
-      new T.MeshBasicMaterial({ map, transparent: true, side: T.DoubleSide }),
+    const sign = new T.Group();
+    sign.name = limit ? "speed-limit" : "direction";
+    sign.position.copy(p);
+    sign.rotation.y = yaw(i) + Math.PI;
+    const height = limit ? 2.4 : 3.2;
+    const face = new T.Mesh(
+      limit ? new T.CircleGeometry(0.425, 64) : new T.PlaneGeometry(3.2, 1.2),
+      new T.MeshBasicMaterial({ map, alphaTest: 0.5 }),
     );
-    panel.position.copy(p).setY(limit ? 2.4 : 3.2);
-    panel.rotation.y = yaw(i) + Math.PI;
-    group.add(panel);
+    face.position.set(0, height, 0.105);
+    const backing = new T.Mesh(
+      limit
+        ? new T.CylinderGeometry(0.425, 0.425, 0.052, 64).rotateX(Math.PI / 2)
+        : new T.BoxGeometry(3.2, 1.2, 0.052),
+      new T.MeshLambertMaterial({ color: 0x91979a }),
+    );
+    backing.position.set(0, height, 0.075);
     const pole = new T.Mesh(
-      new T.CylinderGeometry(0.045, 0.065, 3.6, 8),
+      new T.CylinderGeometry(0.05, 0.065, height + 0.5, 12),
       white,
     );
-    pole.position.copy(p).setY(1.3);
-    group.add(pole);
+    pole.position.y = (height - 0.5) / 2;
+    sign.add(face, backing, pole);
+    group.add(sign);
   }
   board(start + 10, "長崎公園 ↑", "Nagasaki Park");
   board(end - 18, "河口湖美術館 ↑", "Kawaguchiko Museum");
@@ -134,17 +133,6 @@ export function lakeside(
             .scale(new T.Vector3(0.38, 0.008, 2.8))
             .setPosition(shift(i, j * 0.73).setY(0.03)),
         );
-    }
-    if (i % 12 === 0) {
-      for (const offset of [-0.8, 0, 0.8]) {
-        const a = shift(i, 5 + offset),
-          b = shift(i + 12, 5 + offset);
-        for (let j = 0; j < 10; j++)
-          for (const t of [j / 10, (j + 1) / 10]) {
-            const p = a.clone().lerp(b, t);
-            wire.push(p.x, 8.05 - 0.85 * Math.sin(t * Math.PI), p.z);
-          }
-      }
     }
     if ((i - start) % 78 < 9) continue;
     const a = shift(i, -4),
@@ -165,11 +153,6 @@ export function lakeside(
     list.forEach((m, i) => mesh.setMatrixAt(i, m));
     group.add(mesh);
   }
-  const lines = new T.BufferGeometry();
-  lines.setAttribute("position", new T.Float32BufferAttribute(wire, 3));
-  group.add(
-    new T.LineSegments(lines, new T.LineBasicMaterial({ color: 0x262933 })),
-  );
   return { barriers, group };
 }
 

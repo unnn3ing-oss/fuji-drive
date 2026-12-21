@@ -331,18 +331,8 @@ async function start() {
       size();
     }
   }
-  const mirrors = [-1, 0, 1].map((s) => {
-    const target = new T.RenderTarget(256, 96),
-      cam = new T.PerspectiveCamera(40, 256 / 96, 0.1, 48000);
-    const m = new T.Mesh(
-      new T.PlaneGeometry(0.32, 0.12),
-      new T.MeshBasicMaterial({ map: target.texture, side: T.DoubleSide }),
-    );
-    m.scale.set(-1, -1, 1);
-    m.position.set(s === 0 ? -0.27 : s * 0.63, s === 0 ? 0.27 : -0.1, -0.8);
-    camera.add(m);
-    return { target, cam, m, s };
-  });
+  const mirrors = v.rearViews;
+  let mirrorIndex = 0;
   scene.add(camera);
   let lastMirror = 0,
     last = 0,
@@ -376,7 +366,7 @@ async function start() {
             (p) => p?.mapping === "standard",
           )
         : undefined;
-    v.accessories(t, indicator, lights, wiper);
+    v.accessories(t, indicator, lights, wiper, dt, gear, rpm());
     while (acc >= 1 / 60) {
       v.step(mode === "drive" ? keys : new Set(), gear, pad);
       acc -= 1 / 60;
@@ -392,7 +382,7 @@ async function start() {
     const drive = mode === "drive",
       photo = mode === "photo";
     v.shell.visible = !drive || chase;
-    v.cabin.visible = !v.shell.visible;
+    const seated = drive && !chase;
     const rot = new T.Quaternion().setFromEuler(
       new T.Euler(pitch, yaw, 0, "YXZ"),
     );
@@ -402,7 +392,7 @@ async function start() {
         .applyQuaternion(v.car.quaternion)
         .add(v.car.position);
       camera.quaternion.copy(v.car.quaternion).multiply(rot);
-      if (chase) camera.rotateX(-0.24);
+      camera.rotateX(chase ? -0.24 : -0.062);
     } else {
       if (!photo) {
         const d = vec(
@@ -434,21 +424,23 @@ async function start() {
     clouds.rotation.y = t * 0.000002;
     if (frame % 12 === 0) tiles = road.update(camera.position, range);
     camera.visible = false;
-    if (v.cabin.visible && t - lastMirror > 1000 / 45) {
+    if (seated && (mirrorIndex < 3 || t - lastMirror >= 21)) {
       lastMirror = t;
-      v.cabin.visible = false;
-      const { target, cam, s } = mirrors[frame % 3];
+      v.car.visible = false;
+      const { target, cam, s } = mirrors[mirrorIndex++ % 3];
       cam.position.copy(
-        vec(s, 1, 1).applyQuaternion(v.car.quaternion).add(v.car.position),
+        vec(s * 1.035, s === 0 ? 0.92 : 0.6, s === 0 ? 1.58 : -0.73)
+          .applyQuaternion(v.car.quaternion)
+          .add(v.car.position),
       );
       cam.quaternion.copy(v.car.quaternion);
-      cam.rotateY(Math.PI + s * 0.27);
+      cam.rotateY(Math.PI + s * 0.26);
       renderer.setRenderTarget(target);
       renderer.render(scene, cam);
       renderer.setRenderTarget(null);
-      v.cabin.visible = true;
+      v.car.visible = true;
     }
-    camera.visible = v.cabin.visible;
+    camera.visible = true;
     road.water.material = photo || cap >= 1080 ? shiny : (normalWater as any);
     render();
     frame++;
@@ -485,7 +477,7 @@ async function start() {
       const near = ids.map((i) => camera.position.distanceTo(road.at(i))),
         idx = near.indexOf(Math.min(...near));
       $("h1").textContent = near[idx] < 350 ? stops[idx][0] : "河口湖畔";
-      $("main").className = photo ? "photo" : "";
+      $("main").className = photo ? "photo" : seated ? "seated" : "";
       $("#dash").innerHTML = drive
         ? (lights ? "☀ " : "") +
           (indicator && t % 900 < 450 ? (indicator < 0 ? "◀ " : "▶ ") : "") +

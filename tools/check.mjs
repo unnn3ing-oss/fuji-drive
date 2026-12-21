@@ -17,3 +17,38 @@ for (const [i, [x, z]] of road.entries()) {
 }
 assert(length > 16500 && length < 17500);
 console.log({ length, summit });
+
+// Exercise a curved pair of poles and the final closing road segment.
+import { Vector3 } from "three/webgpu";
+import { poleFrame, cableSpan, pavement } from "../src/roadside.ts";
+const points = Array.from(
+  { length: 32 },
+  (_, i) =>
+    new Vector3(
+      Math.sin((i * Math.PI) / 16) * 30,
+      0,
+      Math.cos((i * Math.PI) / 16) * 30,
+    ),
+);
+const sides = points.map((p) => p.clone().normalize().negate());
+const poles = points.map((p, i) => poleFrame(p, sides[i]));
+for (const [i, frame] of poles.entries()) {
+  const axis = new Vector3(1, 0, 0).transformDirection(frame.arm);
+  assert(axis.distanceTo(sides[i]) < 1e-6);
+  frame.anchors.forEach((a, j) => {
+    const next = poles[(i + 1) % poles.length].anchors[j];
+    const span = cableSpan(a, next);
+    assert(span[0].distanceTo(a) < 1e-6 && span.at(-1).distanceTo(next) < 1e-6);
+    assert(span[6].y < a.y);
+    assert(Math.abs(a.clone().sub(frame.center).dot(axis)) < 1.1);
+  });
+}
+const mesh = pavement(points, sides);
+const { normal, uv } = mesh.attributes;
+for (let i = 0; i < normal.count; i++) assert(normal.getY(i) > 0.99);
+const row = uv.count / (points.length + 1);
+for (let i = row; i < uv.count; i++) assert(uv.getY(i) > uv.getY(i - row));
+for (const coord of ["getX", "getY"]) {
+  const delta = uv[coord](uv.count - row) - uv[coord](0);
+  assert(Math.abs(delta - Math.round(delta)) < 1e-4);
+}
