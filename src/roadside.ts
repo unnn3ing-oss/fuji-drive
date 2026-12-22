@@ -91,12 +91,19 @@ export function asphaltMaterial() {
   });
 }
 
-export function pavement(pts: T.Vector3[], side: T.Vector3[], closed = true) {
+export function pavement(
+  pts: T.Vector3[],
+  side: T.Vector3[],
+  closed = true,
+  half = 3.7,
+) {
   const positions = [],
     uv = [],
     colors = [],
     indices = [];
-  const widths = [-3.7, -2.55, -1.7, -0.85, 0, 0.85, 1.7, 2.55, 3.7];
+  const widths = [-3.7, -2.55, -1.7, -0.85, 0, 0.85, 1.7, 2.55, 3.7].map(
+    (w) => (w * half) / 3.7,
+  );
   const length = [0];
   for (let i = 0; i < pts.length - (closed ? 0 : 1); i++)
     length.push(length[i] + pts[i].distanceTo(pts[(i + 1) % pts.length]));

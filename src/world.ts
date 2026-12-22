@@ -1,6 +1,15 @@
 import { bridgeRoad } from "./bridge";
-import { junctions } from "./junction";
-import { makePath, deckAt, flat, clearOfRoads } from "./network";
+import { junctions, junctionAreas } from "./junction";
+import {
+  makePath,
+  deckAt,
+  flat,
+  clearOfRoads,
+  onOtherRoad,
+  inPolygon,
+  offLine,
+  half,
+} from "./network";
 import {
   groundModel,
   roadColliders,
@@ -11,7 +20,7 @@ import { poleFrame, cableSpan, pavement, asphaltMaterial } from "./roadside";
 import { lakeside, grassTexture, windows } from "./coast";
 import { markings } from "./markings";
 import { scenery } from "./scenery";
-import { NO_PASSING, span } from "./rules";
+import { NO_PASSING, NORTH_STOPS, NORTH, LAKESIDE, span } from "./rules";
 import * as T from "three/webgpu";
 import { terrain } from "./terrain";
 export const vec = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
@@ -83,7 +92,9 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     junctions: centers,
   });
   const paths = [ring, bridge.path, ...links];
-  junctions(scene, asphalt, paths, centers);
+  const meadow = new T.MeshBasicMaterial({ map: grassTexture() });
+  const slabs = junctions(scene, asphalt, meadow, paths, centers);
+  const areas = junctionAreas(centers[1]);
   const model = groundModel(
     profile.grid,
     heights,
@@ -91,6 +102,29 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     bridge.path,
     centers,
     map.lake,
+    LAKESIDE,
+  );
+  // The road below the south end of the bridge, on the ground.
+  const curving = new T.CatmullRomCurve3(
+    LAKESIDE.map(([x, z]) => vec(x, 0, z)),
+  );
+  const under = makePath(
+    "lakeside",
+    curving.getSpacedPoints(Math.ceil(curving.getLength() / 2)),
+  );
+  // Above the highest ground across its width.
+  under.pts.forEach((p, i) => {
+    p.y =
+      0.12 +
+      Math.max(
+        ...[-2.5, 0, 2.5].map((w) => {
+          const q = p.clone().addScaledVector(under.side[i], w);
+          return model.height(q.x, q.z);
+        }),
+      );
+  });
+  scene.add(
+    new T.Mesh(pavement(under.pts, under.side, false, half(under)), asphalt),
   );
   const junction = (p) => centers.some((c, i) => flat(c, p) < [14, 12, 8][i]);
   const nearBridge = (p) =>
@@ -109,8 +143,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
       }
       let j = i * 2,
         k = (j + 2) % (2 * n);
-      if ((y < 0 || !junction(pts[i])) && keep(i))
-        idx.push(j, k, j + 1, k, k + 1, j + 1);
+      if (keep(i)) idx.push(j, k, j + 1, k, k + 1, j + 1);
     }
     const g = new T.BufferGeometry();
     g.setAttribute("position", new T.Float32BufferAttribute(pos, 3));
@@ -126,8 +159,9 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
       ),
     );
   }
-  strip(-5.5, 5.5, -0.04, 0x99978c);
-
+  // Gravel shoulders, except round the north junction, where the only walk is
+  // on the lake side.
+  strip(-5.5, 5.5, -0.04, 0x99978c, (i) => flat(pts[i], centers[0]) > 75);
   const paint = markings(scene, pts, side, closest);
   // Centre line: white dashes, solid yellow where passing across is banned.
   const banned = new Set(
@@ -135,7 +169,21 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
       span(closest(vec(from[0], 0, from[1])), closest(vec(to[0], 0, to[1])), n),
     ),
   );
+  const node = closest(centers[0]),
+    leg = span(node, closest(centers[2]), n);
+  // One way north between the junction and the slip end: a lane line.
+  for (const i of leg) banned.delete(i);
+  // Metres from the node along the ring within which lines stop.
+  const nearNode = (i) => {
+    const before = ((node - i + n * 1.5) % n) - n / 2;
+    return (
+      before * 3 <= NORTH_STOPS.northEast && before * 3 >= -NORTH_STOPS.leg
+    );
+  };
   const clear = (i) =>
+    !junction(pts[i]) &&
+    !areas.some((o) => inPolygon(pts[i].x, pts[i].z, o)) &&
+    !nearNode(i) &&
     paint.crossings.every(
       (c) => Math.min((c - i + n) % n, (i - c + n) % n) > 1,
     );
@@ -147,7 +195,23 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     (i) => i % 4 < 2 && !banned.has(i) && clear(i),
   );
   strip(-0.08, 0.08, 0.023, 0xe89a2c, (i) => banned.has(i) && clear(i));
-  for (let s of [-1, 1]) strip(s * 3.23, s * 3.36, 0.02, 0xfaf8ea);
+  // Edge lines stop at junction outlines and where another road joins.
+  for (let s of [-1, 1]) {
+    const open = pts.map((p, i) => {
+      const q = p.clone().addScaledVector(side[i], s * 3.3);
+      return (
+        !onOtherRoad(q, ring, paths) &&
+        !areas.some((o) => inPolygon(q.x, q.z, o))
+      );
+    });
+    strip(
+      s * 3.23,
+      s * 3.36,
+      0.02,
+      0xfaf8ea,
+      (i) => open[i] && open[(i + 1) % n],
+    );
+  }
   const start = closest(vec(-384, 0, -321)),
     end = closest(vec(685, 0, -180));
   const coast = lakeside(scene, pts, side, start, end);
@@ -168,6 +232,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     chunks.get(key).lists[k].push(transform);
   }
   function tree(x, z) {
+    if (NORTH.islands.some((o) => inPolygon(x, z, o))) return;
     const s = 4 + random() * 7,
       y = model.height(x, z);
     if (y < -0.3) return; // under water
@@ -179,6 +244,34 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
       add(1, x, y + s * 0.77, z, s * 0.23, s * 0.55, s * 0.23);
     }
   }
+  // Tall pines crowd both sides of the road off the south abutment, after a
+  // street photo and the GSI aerial; each tree is placed by chance.
+  const south = bridge.path.pts.findIndex(
+    (p) => flat(p, vec(map.abutments[1][0], 0, map.abutments[1][1])) < 2,
+  );
+  const clearing = [ring, bridge.path, ...links, under];
+  for (let i = south - 4; i < bridge.path.pts.length - 6; i++)
+    for (const s of [-1, 1])
+      for (let k = 0; k < 3; k++) {
+        const p = bridge.path.pts[i]
+          .clone()
+          .addScaledVector(bridge.path.side[i], s * (10 + random() * 22));
+        p.x += random() * 3 - 1.5;
+        p.z += random() * 3 - 1.5;
+        const tall = 11 + random() * 8,
+          y = model.height(p.x, p.z);
+        if (
+          y < 0.5 ||
+          inLake(p.x, p.z) ||
+          clearing.some((path) => offLine(p, path) < 7.5) ||
+          areas.some((o) => inPolygon(p.x, p.z, o)) ||
+          map.homes.some(([x, z]) => Math.hypot(x - p.x, z - p.z) < 8)
+        )
+          continue;
+        add(0, p.x, y + 2, p.z, 0.45, 5, 0.45);
+        add(1, p.x, y + tall * 0.5, p.z, tall * 0.24, tall * 0.7, tall * 0.24);
+        add(1, p.x, y + tall * 0.82, p.z, tall * 0.16, tall * 0.5, tall * 0.16);
+      }
   const wire = [],
     utility = [];
   // Poles that would stand on a crossing road are left out.
@@ -188,6 +281,9 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     // The junction pads are wider than the roads that meet on them.
     const blocked =
       centers.some((c) => flat(c, frame.center) < 17) ||
+      [...areas, ...NORTH.islands].some((o) =>
+        inPolygon(frame.center.x, frame.center.z, o),
+      ) ||
       (centers.some((c) => flat(c, point) < 60) &&
         !clearOfRoads(frame.center, [bridge.path, ...links]));
     return blocked || gate.covered(point.x, point.z) ? [] : [frame];
@@ -376,7 +472,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
       deckAt(p, bridge.path) !== undefined ||
       (!inLake(p.x, p.z) && flat(p, pts[closest(p)]) < 250),
     // The bridge has its own collider, as narrow as its deck.
-    surface: roadColliders([ring, ...links], centers),
+    surface: roadColliders([ring, ...links], centers, slabs),
     model,
     bridgeIndex(p) {
       let id = 0,

@@ -121,6 +121,7 @@ export function railSegments(
   offset: number,
   others: Path[],
   junctions: T.Vector3[],
+  radii: number[] = [],
 ) {
   const out: [T.Vector3, T.Vector3][] = [];
   const at = (i: number) =>
@@ -130,7 +131,7 @@ export function railSegments(
       b = at(i + 1);
     const open = [a, b].some(
       (p) =>
-        junctions.some((j) => flat(j, p) < 16) ||
+        junctions.some((j, k) => flat(j, p) < (radii[k] ?? 16)) ||
         others.some((o) =>
           o.pts.some((q) => flat(q, p) < 4 && Math.abs(q.y - p.y) < 1.5),
         ),
@@ -142,33 +143,149 @@ export function railSegments(
 
 export const STOP_LINE = 12; // metres before the junction node
 
+/** Half width of each road's carriageway. */
+export const HALF: Record<string, number> = {
+  "slip-south": 2.75, // one lane
+  lakeside: 2.5,
+};
+export const half = (path: Path) => HALF[path.id] ?? 3.7;
+
+/** Distance in plan from p to the centreline, between points included. */
+export function offLine(p: T.Vector3, path: Path) {
+  const { pts, closed } = path,
+    n = pts.length;
+  let best = Infinity;
+  for (let i = 0; i < n - (closed ? 0 : 1); i++) {
+    const a = pts[i],
+      b = pts[(i + 1) % n];
+    if (Math.abs(a.x - p.x) > best + 40 || Math.abs(a.z - p.z) > best + 40)
+      continue;
+    const u = b.x - a.x,
+      v = b.z - a.z;
+    const t = Math.min(
+      1,
+      Math.max(0, ((p.x - a.x) * u + (p.z - a.z) * v) / (u * u + v * v || 1)),
+    );
+    best = Math.min(best, Math.hypot(p.x - a.x - u * t, p.z - a.z - v * t));
+  }
+  return best;
+}
+
+export function inPolygon(x: number, z: number, polygon: number[][]) {
+  let odd = false;
+  polygon.forEach(([a, b], i) => {
+    const [c, d] = polygon[(i + 1) % polygon.length];
+    if (b > z !== d > z && x < ((c - a) * (z - b)) / (d - b) + a) odd = !odd;
+  });
+  return odd;
+}
+
+/** Whether p lies on the carriageway of a road other than its own. */
+export function onOtherRoad(p: T.Vector3, own: Path, paths: Path[]) {
+  return paths.some(
+    (path) => path !== own && offLine(p, path) < half(path) - 0.05,
+  );
+}
+
+/** Direction of travel at point i of a path, in plan. */
+export function headingAt(path: Path, i: number, direction: number) {
+  const { pts, closed } = path,
+    n = pts.length;
+  const at = (k: number) =>
+    pts[closed ? (k + n) % n : Math.min(n - 1, Math.max(0, k))];
+  return at(i + direction)
+    .clone()
+    .sub(at(i - direction))
+    .setY(0)
+    .normalize();
+}
+
 /**
- * Japanese placement: stop line before the junction, signal head on the far
- * side over the approaching lane, pole on the near verge of that far side.
+ * Japanese placement: stop line before the junction, square to the road; signal
+ * head on the far side over the approaching lane; pole on the near verge of
+ * that far side, never within 4.3 m of a lane-carrying centreline.
  */
 export function signalSite(
-  from: T.Vector3, // road centreline STOP_LINE metres before the junction
+  from: T.Vector3, // road centreline at the stop line
   junction: T.Vector3,
   paths: Path[],
+  heading?: T.Vector3, // direction of travel there
 ) {
-  const dir = junction.clone().sub(from).setY(0).normalize();
+  const dir = (heading ?? junction.clone().sub(from)).clone();
+  dir.setY(0).normalize();
   const left = dir.clone().applyAxisAngle(new T.Vector3(0, 1, 0), Math.PI / 2);
   const stop = from.clone().addScaledVector(left, 1.62);
   const headAt = (beyond: number) =>
     junction.clone().addScaledVector(dir, beyond).addScaledVector(left, 1.62);
-  const onRoad = (p: T.Vector3) =>
-    paths.some((path) => path.pts.some((q) => flat(q, p) < 4.5));
-  let beyond = STOP_LINE;
-  while (beyond > 4 && !onRoad(headAt(beyond))) beyond--;
-  const head = headAt(beyond);
-  let arm = 3;
-  const pole = () => head.clone().addScaledVector(left, arm);
-  while (
-    arm < 14 &&
-    paths.some((path) => path.pts.some((p) => flat(p, pole()) < 4.3))
-  )
-    arm += 0.5;
-  return { dir, stop, head, pole: pole(), arm };
+  const onRoad = (p: T.Vector3) => paths.some((path) => offLine(p, path) < 4.5);
+  const beyonds = [];
+  for (let b = STOP_LINE; b >= 4; b--) if (onRoad(headAt(b))) beyonds.push(b);
+  if (!beyonds.length) beyonds.push(4);
+  const clear = (p: T.Vector3) =>
+    paths.every((path) => offLine(p, path) >= 4.3);
+  // Verge on the driver's left first, then the right.
+  for (const sign of [1, -1])
+    for (const beyond of beyonds) {
+      const head = headAt(beyond);
+      for (let arm = 3; arm <= 14; arm += 0.5) {
+        const pole = head.clone().addScaledVector(left, arm * sign);
+        if (clear(pole)) return { dir, stop, head, pole, arm: arm * sign };
+      }
+    }
+  throw new Error("no verge for a signal pole near " + junction.x.toFixed(0));
+}
+
+export type Approach = {
+  from: T.Vector3; // centreline at the stop line
+  node: T.Vector3;
+  heading: T.Vector3;
+  width: number; // of the stop line
+  across: number; // its centre, towards the driver's left
+  onBridge: boolean;
+};
+
+/** Every approach that stops at a signal: the north junction and the ring. */
+export function signalApproaches(
+  ring: Path,
+  bridge: Path,
+  north: T.Vector3,
+  at: number, // ring point of the north junction
+  stops: { northEast: number; leg: number; bridge: number },
+  signals: { index: number; setback: number[] }[],
+): Approach[] {
+  const n = ring.pts.length;
+  const make = (
+    path: Path,
+    i: number,
+    direction: number,
+    node: T.Vector3,
+    extra: Partial<Approach> = {},
+  ): Approach => ({
+    from: path.pts[path.closed ? (i + n) % n : i],
+    node,
+    heading: headingAt(path, i, direction),
+    width: 3.1,
+    across: 1.62,
+    onBridge: false,
+    ...extra,
+  });
+  const back = (metres: number) => Math.round(metres / 3);
+  return [
+    make(ring, at - back(stops.northEast), 1, north),
+    // One way northbound, two lanes.
+    make(ring, at + back(stops.leg), -1, north, { width: 6.4, across: 0 }),
+    make(bridge, back(stops.bridge), -1, north, { onBridge: true }),
+    ...signals.flatMap(({ index, setback }) =>
+      [1, -1].map((direction, k) =>
+        make(
+          ring,
+          index - direction * back(setback[k]),
+          direction,
+          ring.pts[index],
+        ),
+      ),
+    ),
+  ];
 }
 
 export const CAMBER = 1.8; // crest above the straight line between abutments

@@ -110,14 +110,20 @@ export function furnish(
     new T.MeshLambertMaterial({ color, side: T.DoubleSide, ...extra });
   const piers = [1, 2, 3, 4].map((k) => at[0] + ((at[1] - at[0]) * k) / 5);
   const supports = [at[0], ...piers, at[1]];
-  const clear = (i: number) => !junctions.some((j) => flat(j, pts[i]) < 16);
+  // The south junction is wide: its own outline replaces deck and walks.
+  const radii = [16, 34, 16];
+  const clear = (i: number) =>
+    !junctions.some((j, k) => flat(j, pts[i]) < radii[k]);
   const wet = (i: number) => inLake(pts[i].x, pts[i].z);
   const land = pts.map((p, i) => (wet(i) ? 0 : floor(p.x, p.z)));
   const raised = (i: number) => clear(i) && pts[i].y - land[i] > 0.4;
   const top = (dy: number) => (i: number) => pts[i].y + dy;
+  // The last span before the south abutment crosses a road.
+  const open = (i: number) => s[i] > at[1] - 60 && s[i] <= at[1] + 1;
   const soffit = (i: number) => {
     const most = pts[i].y - land[i] + 0.3;
-    const depth = wet(i) ? girderDepth(s[i], supports) : most;
+    // It has a shallow girder, not a wall down to the ground.
+    const depth = wet(i) ? girderDepth(s[i], supports) : open(i) ? 1.3 : most;
     return pts[i].y - Math.min(depth, most);
   };
   const add = (geometry: T.BufferGeometry, material: T.Material) =>
@@ -140,7 +146,12 @@ export function furnish(
     );
   }
   add(
-    ribbon(path, (i) => raised(i) && wet(i), [-5.1, soffit], [5.1, soffit]),
+    ribbon(
+      path,
+      (i) => raised(i) && (wet(i) || open(i)),
+      [-5.1, soffit],
+      [5.1, soffit],
+    ),
     steel,
   );
 
@@ -200,7 +211,9 @@ export function furnish(
     for (const w of [-3.25, 3.25])
       beam(offset(i, w), offset(i + 1, w), 0.022, 0.15, 0.01, lists.paint);
     // Solid orange centre line with flexible posts, outside the hatched ends.
-    const hatched = junctions.some((j) => flat(j, a) <= HATCH[1] + 1);
+    // Only the north end has a hatched median, tapering into this line.
+    const north = flat(junctions[0], a);
+    const hatched = north > HATCH[0] - 1 && north < HATCH[1] - 1;
     if (!hatched) {
       beam(a, b, 0.024, 0.3, 0.01, lists.orange);
       if (i % 3 === 0) {
@@ -230,15 +243,32 @@ export function furnish(
       }
   }
 
+  function nearest(sign: number, a: T.Vector3) {
+    let best = 0;
+    pts.forEach((_, i) => {
+      if (flat(offset(i, sign * RAIL), a) < flat(offset(best, sign * RAIL), a))
+        best = i;
+    });
+    return best;
+  }
+
   // White railings on the outer edges only.
   const balusters = lambert(0xf1f3f4, {
     map: pixels(16, 4, (x) => [255, 255, 255, x < 4 ? 255 : 0]),
     alphaTest: 0.35,
   });
-  const open = new Map<number, Set<number>>();
   for (const sign of [-1, 1]) {
     const kept = new Set<number>();
-    for (const [a, b] of railSegments(path, sign * RAIL, others, junctions)) {
+    for (const [a, b] of railSegments(
+      path,
+      sign * RAIL,
+      others,
+      junctions,
+      radii,
+    )) {
+      // White parapet on the bridge only; a dark fence carries on south.
+      const along = s[nearest(sign, a)];
+      if (along > at[1]) continue;
       barriers.push(beam(a, b, 0.8, 0.1, 0.1, []));
       beam(a, b, 1.14, 0.12, 0.11, lists.rail);
       beam(a, b, 0.86, 0.07, 0.07, lists.rail);
@@ -251,17 +281,10 @@ export function furnish(
         0.98,
         lists.rail,
       );
-      let best = 0;
-      pts.forEach((_, i) => {
-        if (
-          flat(offset(i, sign * RAIL), a) < flat(offset(best, sign * RAIL), a)
-        )
-          best = i;
-      });
+      const best = nearest(sign, a);
       kept.add(best);
       kept.add(best + 1);
     }
-    open.set(sign, kept);
     add(
       ribbon(
         path,
@@ -310,10 +333,12 @@ export function furnish(
     group.add(mesh);
   }
 
+  barriers.push(...southEnd(group, path, s, at, clear, land, lambert));
+
   // Curved-arm street lamps, alternating sides about every 36 m.
   const lamps: T.Matrix4[] = [];
   for (let i = 8, sign = 1; i < pts.length - 8; i += 12, sign = -sign) {
-    if (!clear(i)) continue;
+    if (!clear(i) || s[i] > at[1]) continue;
     // The arm reaches from the outer edge towards the road.
     const inward = side[i].clone().multiplyScalar(-sign);
     lamps.push(
@@ -352,5 +377,171 @@ export function furnish(
       mark.rotation.x = Math.atan2(travel.y, Math.hypot(travel.x, travel.z));
       group.add(mark);
     }
+  return barriers;
+}
+
+/**
+ * Off the south end, after a street photo: concrete end pillars where the
+ * parapet stops, the abutment face, then a dark guard fence on the kerbs, a
+ * tactile strip, a dark curved lamp and the blue direction sign. Sizes and
+ * distances are estimates from the one photo.
+ */
+function southEnd(
+  group: T.Group,
+  path: Path,
+  s: number[],
+  at: number[],
+  clear: (i: number) => boolean,
+  land: number[],
+  lambert: (color: number) => T.Material,
+) {
+  const { pts, side } = path;
+  const barriers = [];
+  const end = s.findIndex((v) => v >= at[1]);
+  const yaw = (i: number) => Math.atan2(-side[i].z, side[i].x);
+  const spot = (i: number, w: number, y: number) =>
+    pts[i]
+      .clone()
+      .addScaledVector(side[i], w)
+      .setY(pts[i].y + y);
+  const solid = (
+    list: T.BufferGeometry[],
+    i: number,
+    w: number,
+    y: number,
+    size: [number, number, number],
+  ) => {
+    const p = spot(i, w, y);
+    list.push(
+      new T.BoxGeometry(...size).rotateY(yaw(i)).translate(p.x, p.y, p.z),
+    );
+  };
+  const concrete: T.BufferGeometry[] = [],
+    dark: T.BufferGeometry[] = [];
+  for (const sign of [-1, 1])
+    solid(concrete, end, sign * RAIL, 0.6, [0.7, 1.5, 1.3]);
+  // The abutment the last span rests on.
+  const foot = Math.min(land[end], pts[end].y - 4);
+  const height = pts[end].y - 0.45 - foot;
+  solid(concrete, end, 0, -0.45 - height / 2, [11.4, height, 1.2]);
+  for (let i = end + 1; i < pts.length - 1 && s[i] < at[1] + 90; i++) {
+    if (!clear(i) || !clear(i + 1)) break;
+    for (const sign of [-1, 1]) {
+      const w = sign * (KERB + 0.2);
+      const a = spot(i, w, 0),
+        b = spot(i + 1, w, 0);
+      const way = b.clone().sub(a),
+        turn = Math.atan2(way.x, way.z),
+        pitch = -Math.atan2(way.y, Math.hypot(way.x, way.z));
+      for (const y of [0.95, 0.62]) {
+        const m = a.clone().lerp(b, 0.5);
+        dark.push(
+          new T.BoxGeometry(0.07, 0.07, way.length() + 0.02)
+            .rotateX(pitch)
+            .rotateY(turn)
+            .translate(m.x, m.y + y, m.z),
+        );
+      }
+      for (const t of [0, 0.5]) {
+        const p = a.clone().lerp(b, t);
+        dark.push(
+          new T.BoxGeometry(0.09, 0.85, 0.09).translate(p.x, p.y + 0.57, p.z),
+        );
+      }
+      barriers.push({
+        p: a
+          .clone()
+          .lerp(b, 0.5)
+          .setY(a.y + 0.55),
+        q: new T.Quaternion().setFromAxisAngle(up, turn),
+        length: way.length(),
+      });
+    }
+  }
+  const stop = pts.findIndex((_, i) => i > end && !clear(i));
+  const walk = (i: number) => i >= end && (stop < 0 || i < stop);
+  group.add(
+    new T.Mesh(
+      ribbon(
+        path,
+        walk,
+        [4.55, (i) => pts[i].y + 0.165],
+        [4.85, (i) => pts[i].y + 0.165],
+      ),
+      lambert(0xd8b53a),
+    ),
+  );
+  // Dark lamp post on the west side, its arm curving over the road.
+  const lamp = end + 2,
+    inward = side[lamp];
+  const post = spot(lamp, -5.2, 0);
+  dark.push(
+    lampGeometry()
+      .rotateY(Math.atan2(-inward.z, inward.x))
+      .translate(post.x, post.y, post.z),
+  );
+  // Direction sign over the southbound lane.
+  const k = s.findIndex((v) => v >= at[1] + 75);
+  const board = spot(k, 2.2, 5.9),
+    mast = spot(k, 4.4, 3.4);
+  dark.push(
+    new T.CylinderGeometry(0.13, 0.16, 6.8, 8).translate(
+      mast.x,
+      mast.y,
+      mast.z,
+    ),
+  );
+  solid(dark, k, 3.2, 5.9, [2.4, 0.12, 0.12]);
+  const merged = (list: T.BufferGeometry[], material: T.Material) =>
+    group.add(
+      new T.Mesh(
+        mergeGeometries(list.map((g) => (g.index ? g.toNonIndexed() : g))),
+        material,
+      ),
+    );
+  merged(concrete, lambert(0x8d8b84));
+  merged(dark, lambert(0x3a302b));
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 256;
+  const c = canvas.getContext("2d")!;
+  c.fillStyle = "#1d5fbf";
+  c.fillRect(0, 0, 256, 256);
+  c.strokeStyle = c.fillStyle = "#fff";
+  c.lineWidth = 6;
+  c.strokeRect(5, 5, 246, 246);
+  // Straight on, or left at the crossroads.
+  c.lineWidth = 16;
+  c.beginPath();
+  c.moveTo(184, 232);
+  c.lineTo(184, 90);
+  c.moveTo(184, 182);
+  c.lineTo(56, 182);
+  c.stroke();
+  for (const tip of [
+    [184, 58, 160, 94, 208, 94],
+    [24, 182, 60, 158, 60, 206],
+  ]) {
+    c.beginPath();
+    c.moveTo(tip[0], tip[1]);
+    c.lineTo(tip[2], tip[3]);
+    c.lineTo(tip[4], tip[5]);
+    c.fill();
+  }
+  c.textAlign = "center";
+  c.font = "bold 30px sans-serif";
+  c.fillText("国道139号", 128, 42);
+  c.fillText("大池公園", 86, 138);
+  const map = new T.CanvasTexture(canvas);
+  map.colorSpace = T.SRGBColorSpace;
+  const face = new T.Mesh(
+    new T.PlaneGeometry(2.8, 2.8),
+    new T.MeshBasicMaterial({ map, side: T.DoubleSide }),
+  );
+  // Faces drivers heading south.
+  const travel = pts[k + 1].clone().sub(pts[k]);
+  face.position.copy(board);
+  face.rotation.y = Math.atan2(-travel.x, -travel.z);
+  face.position.addScaledVector(travel.normalize(), -0.1);
+  group.add(face);
   return barriers;
 }

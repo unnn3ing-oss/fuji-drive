@@ -167,6 +167,7 @@ export function groundModel(
   bridge: Path | undefined,
   nodes: T.Vector3[],
   lake: number[][],
+  under: number[][] = [], // a road passing below a bridge approach
 ) {
   const inLake = inside(lake);
   /** The land as surveyed, ignoring the roads. */
@@ -219,6 +220,23 @@ export function groundModel(
           if (Math.hypot(p.x - x, p.z - z) < VERGE)
             y = Math.min(y, p.path.pts[p.i].y);
     return y;
+  }
+
+  function fromUnder(x: number, z: number) {
+    let best = Infinity;
+    for (let i = 1; i < under.length; i++) {
+      const [a, b] = under[i - 1],
+        [c, e] = under[i],
+        u = c - a,
+        v = e - b;
+      if (Math.abs(x - a) > 80 || Math.abs(z - b) > 80) continue;
+      const t = Math.min(
+        1,
+        Math.max(0, ((x - a) * u + (z - b) * v) / (u * u + v * v)),
+      );
+      best = Math.min(best, Math.hypot(x - a - u * t, z - b - v * t));
+    }
+    return best;
   }
 
   // The last answer: a caller often asks for the road and then the height.
@@ -294,6 +312,9 @@ export function groundModel(
     // so neither is buried. The step is drawn as the higher road's bank.
     const low = lowest(x, z);
     if (near && low < near.y - 0.1) y = Math.min(y, low - 0.08);
+    // Cut away the fill where that road goes under.
+    const d = fromUnder(x, z);
+    if (d < 14) y = Math.min(y, natural(x, z) + Math.max(0, d - 6) * 0.8);
     const over = deck(x, z);
     if (over.point) y = Math.min(y, over.point.path.pts[over.point.i].y - 0.6);
     return y;
@@ -315,7 +336,11 @@ export type GroundModel = ReturnType<typeof groundModel>;
  * Collision surfaces that carry the car: a level strip along every road and a
  * disc at each junction.
  */
-export function roadColliders(paths: Path[], nodes: T.Vector3[]) {
+export function roadColliders(
+  paths: Path[],
+  nodes: T.Vector3[],
+  slabs: T.BufferGeometry[] = [], // junction outlines wider than the strips
+) {
   const vertices: number[] = [],
     triangles: number[] = [];
   const push = (p: T.Vector3) => vertices.push(p.x, p.y, p.z) / 3 - 1;
@@ -344,6 +369,13 @@ export function roadColliders(paths: Path[], nodes: T.Vector3[]) {
       );
     });
     rim.forEach((a, k) => triangles.push(centre, rim[(k + 1) % 24], a));
+  }
+  for (const slab of slabs) {
+    const base = vertices.length / 3,
+      p = slab.getAttribute("position");
+    for (let i = 0; i < p.count; i++)
+      push(new T.Vector3(p.getX(i), p.getY(i) - 0.01, p.getZ(i)));
+    for (const i of slab.index!.array) triangles.push(base + i);
   }
   return {
     vertices: new Float32Array(vertices),

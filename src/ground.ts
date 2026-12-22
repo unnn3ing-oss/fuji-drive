@@ -238,6 +238,9 @@ function retaining(
 ) {
   const walls = new Map<string, number[]>(),
     caps: T.Vector3[][] = [];
+  /** How far the ground stands above p, `across` metres to the side. */
+  const standing = (p: T.Vector3, side: T.Vector3, across: number) =>
+    model.height(p.x + side.x * across, p.z + side.z * across) - p.y;
   for (const { pts, side, closed } of roads) {
     const n = pts.length;
     for (const sign of [-1, 1]) {
@@ -258,8 +261,18 @@ function retaining(
           other &&
           other.distance > WALL - 0.5 &&
           !bored(q.x, q.z)
-          ? Math.min(3, rise)
+          ? // The shelf behind must reach real ground, or the wall and its
+            // cap would hang in the air.
+            Math.min(
+              3,
+              rise,
+              standing(p, side[i], sign * (WALL + 7.5)) + 0.2,
+              standing(p, side[i], sign * (WALL + 4)) + 1,
+            )
           : 0;
+      });
+      height.forEach((h, i) => {
+        if (h < 1) height[i] = 0;
       });
       // Ends step down to the ground a metre at a time.
       const at = (i: number) =>
@@ -271,7 +284,7 @@ function retaining(
       let run: number[] = [];
       const flush = () => {
         // A short stub of wall would look like a stray slab.
-        if (run.length >= 5)
+        if (run.length >= 7)
           for (let k = 1; k < run.length; k++) {
             const i = run[k - 1],
               j = run[k],
@@ -326,8 +339,17 @@ function retaining(
           last !== undefined &&
           foot[i].clone().sub(foot[last]).dot(pts[i].clone().sub(pts[last])) <=
             0;
-        if (!height[i] || folded) flush();
-        if (height[i]) run.push(i);
+        // Each run starts and ends at nothing, so no cap edge is left open.
+        if (folded) flush();
+        if (height[i]) {
+          const before = at(k - 1);
+          if (!run.length && (closed || k > 0) && !height[before])
+            run.push(before);
+          run.push(i);
+        } else if (run.length) {
+          if (!folded) run.push(i);
+          flush();
+        }
       }
       flush();
     }

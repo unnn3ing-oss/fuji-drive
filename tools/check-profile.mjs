@@ -243,6 +243,23 @@ assert(
   `${holes.length} of ${samples} holes, e.g. ${JSON.stringify(holes.slice(0, 20))}`,
 );
 
+// The road off the south end of the bridge passes under it, not through fill.
+const { LAKESIDE } = await import("../src/rules.ts");
+const cut = groundModel(
+  grid,
+  heights,
+  paths,
+  bridge,
+  centers,
+  map.lake,
+  LAKESIDE,
+);
+const [ux, uz] = [1162, 1137];
+const deck = bridge.pts.reduce((a, b) =>
+  Math.hypot(b.x - ux, b.z - uz) < Math.hypot(a.x - ux, a.z - uz) ? b : a,
+);
+assert(deck.y - cut.height(ux, uz) > 4, "headroom under the south span");
+
 console.log("profile ok", {
   relief: +relief.toFixed(1),
   grade: +(steepest(ring.pts, true) * 100).toFixed(1) + "%",

@@ -1,7 +1,13 @@
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { CatmullRomCurve3, Vector3 } from "three/webgpu";
-import {
+import { registerHooks } from "node:module";
+// The sources import each other without extensions, as the bundler allows.
+registerHooks({
+  resolve: (name, context, next) =>
+    next(/^\.{1,2}\/[a-z]+$/.test(name) ? name + ".ts" : name, context),
+});
+const {
   makePath,
   raiseDeck,
   nearestRoad,
@@ -10,13 +16,18 @@ import {
   railSegments,
   girderDepth,
   signalSite,
+  signalApproaches,
+  offLine,
+  inPolygon,
   clearOfRoads,
   STOP_LINE,
   flat,
   ABUTMENTS,
   LAKE,
-} from "../src/network.ts";
-import { trafficModel, sampleLane } from "../src/traffic.ts";
+} = await import("../src/network.ts");
+const { trafficModel, sampleLane } = await import("../src/traffic.ts");
+const { SIGNALS, CROSSINGS, NORTH, NORTH_STOPS, SOUTH, setback } =
+  await import("../src/rules.ts");
 
 const world = JSON.parse(readFileSync("public/world.json", "utf8"));
 const V = ([x, z]) => new Vector3(x, 0, z);
@@ -160,6 +171,65 @@ for (const from of [
   );
 }
 
+// Every signal as the game places it: the stop line square to its road, the
+// pole never within 4.3 m of a centreline that carries a lane.
+{
+  const bypass = makePath("bypass", sample(world.edges[2].pts, false).pts);
+  const roads = [ring, bridge, slip, stub, bypass];
+  const nearestIndex = (p) =>
+    ring.pts.reduce(
+      (b, q, i) => (flat(q, p) < flat(ring.pts[b], p) ? i : b),
+      0,
+    );
+  const index = ([x, z]) => nearestIndex(V([x, z]));
+  const crossings = CROSSINGS.map(index).filter(
+    (c, k, all) => all.findIndex((d) => Math.abs(d - c) < 3) === k,
+  );
+  const signals = SIGNALS.map(index).map((i) => ({
+    index: i,
+    setback: setback(i, crossings, ring.pts.length),
+  }));
+  const approaches = signalApproaches(
+    ring,
+    bridge,
+    junctions[0],
+    nearestIndex(junctions[0]),
+    NORTH_STOPS,
+    signals,
+  );
+  assert.equal(approaches.length, 3 + 2 * SIGNALS.length);
+  for (const [k, a] of approaches.entries()) {
+    const site = signalSite(a.from, a.node, roads, a.heading);
+    for (const road of roads)
+      assert(offLine(site.pole, road) >= 4.3, `pole ${k} on ${road.id}`);
+    const near = roads.reduce((x, y) =>
+      offLine(a.from, x) < offLine(a.from, y) ? x : y,
+    );
+    const i = near.pts.reduce(
+      (b, q, j) => (flat(q, a.from) < flat(near.pts[b], a.from) ? j : b),
+      0,
+    );
+    const along = near.pts[Math.min(i + 1, near.pts.length - 1)]
+      .clone()
+      .sub(near.pts[Math.max(i - 1, 0)])
+      .setY(0)
+      .normalize();
+    assert(Math.abs(along.dot(site.dir)) > 0.999, "skewed stop line " + k);
+  }
+  // The north junction's stop lines stand at the mouths of its outline.
+  for (const a of approaches.slice(0, 3)) {
+    const back = a.from.clone().addScaledVector(a.heading, -1.5);
+    assert(!inPolygon(back.x, back.z, NORTH.pad), "stop line inside " + a.from.x + " " + a.from.z);
+    const ahead = a.from.clone().addScaledVector(a.heading, 4);
+    assert(inPolygon(ahead.x, ahead.z, NORTH.pad), "stop line far off");
+  }
+  // Islands keep off every lane.
+  for (const [k, island] of NORTH.islands.entries())
+    for (const road of [ring, bridge, bypass])
+      for (const p of road.pts)
+        assert(!inPolygon(p.x, p.z, island), `island ${k} on ${road.id}`);
+}
+
 assert(!clearOfRoads(bridge.pts[10], paths));
 assert(clearOfRoads(V([0, 0]), paths));
 
@@ -209,6 +279,19 @@ const full = trafficModel(
 );
 const turns = ["inF", "ringB"].flatMap((id) => full.lanes[id].next);
 assert.equal(turns.filter((m) => m.yieldTo).length, 1, "one yielding turn");
+// The ring leg from the slip end to the junction is one way north.
+{
+  const leg = ring.pts.slice(detour.from + 3, detour.to - 2);
+  for (const lane of Object.values(full.lanes))
+    lane.pts.slice(1).forEach((p, i) => {
+      const way = p.clone().sub(lane.pts[i]).setY(0).normalize();
+      leg.forEach((q, k) => {
+        if (k + 1 >= leg.length || flat(q, p) > 2.5) return;
+        const south = leg[k + 1].clone().sub(q).setY(0).normalize();
+        assert(way.dot(south) < 0.7, "wrong way on the ring leg: " + lane.id);
+      });
+    });
+}
 const seen = new Set(),
   still = full.cars.map(() => 0);
 let held = 0;
