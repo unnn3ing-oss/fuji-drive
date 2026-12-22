@@ -127,10 +127,11 @@ export function northJunction(
   // so grass does not show through and no edge hangs in the air.
   const beside = ring.filter((p) => Math.hypot(p.x - 1570, p.z - 575) < 120);
   const free = (p: T.Vector3) => {
-    if (paved(p.x, p.z, 0.2)) return false;
-    const reach = Math.hypot(p.x - 1615.8, p.z - 539.8) > 75 ? 5.6 : 4.6;
+    if (paved(p.x, p.z, 0.02)) return false;
     return beside.every((a, i) => {
       const b = beside[i + 1];
+      // As wide as the shoulder strip drawn at this point of the ring.
+      const reach = Math.hypot(a.x - 1615.8, a.z - 539.8) > 75 ? 5.6 : 4.6;
       if (!b || Math.hypot(a.x - b.x, a.z - b.z) > 10) return true;
       const u = b.x - a.x,
         v = b.z - a.z;
@@ -143,7 +144,7 @@ export function northJunction(
   };
   const ROWS = 18;
   for (let d = 34; d < 130; d += 0.5) {
-    const inner = (k: number) => 3.6 + northShift(k);
+    const inner = (k: number) => 3.76 + northShift(k);
     for (let n = 0; n < ROWS; n++) {
       const [a, b, c, e] = [
         [d, n],
