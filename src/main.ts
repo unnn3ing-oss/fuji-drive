@@ -271,17 +271,16 @@ async function start() {
       for (let j = 4; j < 80; j++) {
         const p = shore.clone().lerp(v.car.position, j / 100);
         if (!road.inLake(p.x, p.z)) {
-          walk.set(p.x, 1.62, p.z);
+          walk.set(p.x, road.ground(p) + 1.62, p.z);
           break;
         }
       }
     }
     if (k === "g" && mode !== "drive")
-      walk
-        .copy(
-          vec(1.6, 0, 0).applyQuaternion(v.car.quaternion).add(v.car.position),
-        )
-        .setY(1.62);
+      walk.copy(
+        vec(1.6, 0, 0).applyQuaternion(v.car.quaternion).add(v.car.position),
+      );
+    if (k === "g" && mode !== "drive") walk.y = road.ground(walk) + 1.62;
     if ((k === "f" || k === "l") && mode !== "drive") {
       yaw = Math.atan2(walk.x + 2025, walk.z - 17700);
       pitch = 0.075;
@@ -307,7 +306,7 @@ async function start() {
         walk.copy(
           vec(1.6, 0, 0).applyQuaternion(v.car.quaternion).add(v.car.position),
         );
-        walk.y = 1.62;
+        walk.y = road.ground(walk) + 1.62;
         yaw = new T.Euler().setFromQuaternion(v.car.quaternion, "YXZ").y;
         pitch = 0;
         mode = "walk";
@@ -453,13 +452,16 @@ async function start() {
           .normalize()
           .applyAxisAngle(vec(0, 1), yaw);
         const p = walk.clone().addScaledVector(d, dt * 4);
+        // Step height limits how the deck can be entered and left.
+        const floor = road.ground(p);
         if (
-          ((!road.inLake(p.x, p.z) &&
-            p.distanceTo(road.at(road.closest(p))) < 250) ||
-            p.distanceTo(road.bridge.pts[road.bridgeIndex(p)]) < 3.7) &&
+          Math.abs(floor + 1.62 - walk.y) < 0.6 &&
+          (floor > 0 ||
+            (!road.inLake(p.x, p.z) &&
+              p.distanceTo(road.at(road.closest(p))) < 250)) &&
           p.distanceTo(v.car.position) > 1.5
         )
-          walk.copy(p);
+          walk.copy(p).setY(floor + 1.62);
       }
       camera.position.copy(walk);
       camera.quaternion.copy(rot);
@@ -536,10 +538,9 @@ async function start() {
     if (frame % 4 === 1 || fps < 15) {
       const near = ids.map((i) => camera.position.distanceTo(road.at(i))),
         idx = near.indexOf(Math.min(...near));
+      const deck = road.bridge.pts[road.bridgeIndex(camera.position)];
       $("h1").textContent =
-        camera.position.distanceTo(
-          road.bridge.pts[road.bridgeIndex(camera.position)],
-        ) < 12
+        Math.hypot(deck.x - camera.position.x, deck.z - camera.position.z) < 12
           ? "河口湖大橋"
           : near[idx] < 350
             ? stops[idx][0]

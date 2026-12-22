@@ -1,3 +1,4 @@
+import { nearestRoad, tolerance } from "./network";
 import { frame, instruments, wipers, mirrors } from "./cockpit";
 import R from "@dimforge/rapier3d-compat";
 import * as T from "three/webgpu";
@@ -8,14 +9,18 @@ export async function vehicle(scene, road) {
   world.createCollider(
     R.ColliderDesc.cuboid(6500, 0.2, 5000).setTranslation(0, -0.2, 0),
   );
-  for (const { p, angle, length } of road.barriers) {
-    const q = new T.Quaternion().setFromAxisAngle(vec(0, 1, 0), angle);
+  for (const { p, q, angle, length } of road.barriers) {
+    // Bridge rails carry their own height and slope; shore rails are flat.
     world.createCollider(
       R.ColliderDesc.cuboid(0.065, 0.42, length / 2)
-        .setTranslation(p.x, 0.42, p.z)
-        .setRotation(q),
+        .setTranslation(p.x, q ? p.y - 0.38 : 0.42, p.z)
+        .setRotation(
+          q ?? new T.Quaternion().setFromAxisAngle(vec(0, 1, 0), angle),
+        ),
     );
   }
+  const { vertices, triangles } = road.bridge.collider;
+  world.createCollider(R.ColliderDesc.trimesh(vertices, triangles));
   const body = world.createRigidBody(
     R.RigidBodyDesc.dynamic()
       .setLinearDamping(0.13)
@@ -94,15 +99,14 @@ export async function vehicle(scene, road) {
     return actor;
   });
   let steer = 0;
-  function reset(i, onBridge = false) {
-    const route = onBridge ? road.bridge : road;
-    const pos = (j) =>
-      route.pts[
-        onBridge ? Math.min(route.pts.length - 1, j) : j % route.pts.length
-      ];
-    if (onBridge) i = Math.min(i, route.pts.length - 3);
-    const p = pos(i).clone().addScaledVector(route.side[i], 1.62);
-    p.y = 0.65;
+  function resetTo(path, i) {
+    const n = path.pts.length;
+    if (!path.closed) i = Math.min(i, n - 3);
+    const pos = (j) => path.pts[path.closed ? j % n : j];
+    // Slip and stub roads are single lane or short: rejoin on the centreline.
+    const lane = path.id === "ring" || path.id === "bridge" ? 1.62 : 0;
+    const p = pos(i).clone().addScaledVector(path.side[i], lane);
+    p.y += 0.65;
     const d = pos(i + 2)
       .clone()
       .sub(pos(i));
@@ -118,6 +122,8 @@ export async function vehicle(scene, road) {
     car.quaternion.copy(q);
     steer = 0;
   }
+  const reset = (i, onBridge = false) =>
+    resetTo(road.paths[onBridge ? 1 : 0], i);
   function speed() {
     const a = body.linvel();
     return Math.hypot(a.x, a.z);
@@ -180,13 +186,9 @@ export async function vehicle(scene, road) {
     world.step();
     car.position.copy(body.translation());
     car.quaternion.copy(body.rotation());
-    const id = road.closest(car.position);
-    const ringDistance = car.position.distanceTo(road.at(id));
-    if (ringDistance > 6) {
-      const j = road.bridgeIndex(car.position),
-        d = car.position.distanceTo(road.bridge.pts[j]);
-      if (d > 6) d < ringDistance ? reset(j, true) : reset(id);
-    }
+    const near = nearestRoad(car.position, road.paths);
+    if (near.distance > tolerance(car.position, road.junctions))
+      resetTo(near.path, near.index);
   }
   return { rearViews, accessories, car, shell, cabin, step, speed, reset };
 }

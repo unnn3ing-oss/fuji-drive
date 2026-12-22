@@ -1,0 +1,160 @@
+import { readFileSync } from "node:fs";
+import assert from "node:assert/strict";
+import { CatmullRomCurve3, Vector3 } from "three/webgpu";
+import {
+  makePath,
+  raiseDeck,
+  nearestRoad,
+  tolerance,
+  groundHeight,
+  railSegments,
+  flat,
+  ABUTMENTS,
+  LAKE,
+} from "../src/network.ts";
+import { trafficModel, sampleLane } from "../src/traffic.ts";
+
+const world = JSON.parse(readFileSync("public/world.json", "utf8"));
+const V = ([x, z]) => new Vector3(x, 0, z);
+const sample = (coords, closed, spacing = 3) => {
+  const curve = new CatmullRomCurve3(coords.map(V), closed);
+  curve.arcLengthDivisions = 16000;
+  const n = closed
+    ? Math.round(curve.getLength() / spacing)
+    : Math.ceil(curve.getLength() / spacing);
+  const pts = curve.getSpacedPoints(n);
+  if (closed) pts.pop();
+  return { pts, length: curve.getLength() };
+};
+const near = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 0.2;
+
+// Network data
+const [north, south, slipEnd] = world.nodes;
+assert(near(world.bridge[0], [north.x, north.z]));
+assert(near(world.bridge.at(-1), [south.x, south.z]));
+assert(
+  world.road.some((p) => near(p, [north.x, north.z])),
+  "ring meets signal",
+);
+const ringData = sample(world.road, true),
+  bridgeData = sample(world.bridge, false);
+assert(bridgeData.length > 920 && bridgeData.length < 960);
+const radius = (p, i) => {
+  const a = p[i]
+      .clone()
+      .sub(p[i - 1])
+      .setY(0),
+    b = p[i + 1].clone().sub(p[i]).setY(0);
+  return 3 / Math.max(a.angleTo(b), 1e-6);
+};
+for (let i = 1; i < bridgeData.pts.length - 1; i++)
+  assert(radius(bridgeData.pts, i) >= 8, "bridge turn at " + i);
+
+// Stops keep their distance to the road
+const stops = [
+  [-384, -321, 89.63],
+  [685, -180, 133.94],
+  [1836, 69, 114.65],
+  [1650, 1770, 21.0],
+  [537, 1027, 5.83],
+  [-1870, 2020, 2.7],
+];
+for (const [x, z, d] of stops) {
+  const now = Math.min(...ringData.pts.map((p) => flat(p, V([x, z]))));
+  assert(Math.abs(now - d) < 1, `stop ${x},${z}: ${now}`);
+}
+
+// Deck heights
+const bridge = makePath("bridge", bridgeData.pts);
+const { s, at } = raiseDeck(bridge.pts, world.abutments);
+const top = (h) => h - LAKE - 0.36 + 0.012;
+assert(Math.abs(bridge.pts[0].y - 0.012) < 1e-6);
+assert(Math.abs(bridge.pts.at(-1).y - 0.012) < 1e-6);
+world.abutments.forEach((a, k) => {
+  const i = s.indexOf(at[k]);
+  assert(Math.abs(bridge.pts[i].y - top(ABUTMENTS[k])) < 0.1);
+});
+for (let i = 1; i < bridge.pts.length; i++)
+  assert(
+    Math.abs(bridge.pts[i].y - bridge.pts[i - 1].y) /
+      flat(bridge.pts[i], bridge.pts[i - 1]) <
+      0.075,
+    "grade at " + i,
+  );
+const mid = bridge.pts[Math.floor(bridge.pts.length / 2)];
+assert(groundHeight(mid, bridge) > 6.5);
+assert.equal(groundHeight(V([0, 0]), bridge), 0);
+
+// Reset tolerance
+const ring = makePath("ring", ringData.pts, true);
+const slip = makePath("slip", sample(world.edges[0].pts, false).pts);
+const stub = makePath("stub", sample(world.edges[1].pts, false).pts);
+const paths = [ring, bridge, slip, stub];
+const junctions = world.nodes.map((n) => V([n.x, n.z]));
+const off = (p) => nearestRoad(p, paths).distance > tolerance(p, junctions);
+for (const path of paths)
+  for (const [i, p] of path.pts.entries()) {
+    const at = p.clone().setY(p.y + 0.65);
+    assert(!off(at), `${path.id} ${i}`);
+    assert(!off(at.addScaledVector(path.side[i], 5)), `shoulder ${path.id}`);
+  }
+for (let a = 0; a < 16; a++) {
+  const p = junctions[0].clone();
+  p.x += Math.cos((a * Math.PI) / 8) * 12;
+  p.z += Math.sin((a * Math.PI) / 8) * 12;
+  assert(!off(p.setY(0.65)), "junction corner " + a);
+}
+assert(off(V([0, 0])));
+
+// Rails leave every other road open
+for (const offset of [-5.7, -3.65, 3.65])
+  for (const [a, b] of railSegments(
+    bridge,
+    offset,
+    [ring, slip, stub],
+    junctions,
+  ))
+    for (const p of [a, b]) {
+      assert(junctions.every((j) => flat(j, p) >= 16));
+      if (p.y < 1)
+        for (const o of [ring, slip, stub])
+          assert(o.pts.every((q) => flat(q, p) >= 4));
+    }
+
+// Southbound traffic uses the slip road and never jumps
+const closest = (p) =>
+  ring.pts.reduce((b, q, i) => (flat(q, p) < flat(ring.pts[b], p) ? i : b), 0);
+const detour = {
+  from: closest(junctions[0]),
+  to: closest(junctions[2]),
+  direction: 1,
+  pts: slip.pts,
+};
+assert(detour.from < detour.to);
+const middle = sampleLane(ring, (detour.from + detour.to) / 2, 1, detour).pos;
+assert(Math.min(...slip.pts.map((q) => flat(q, middle))) < 1.6);
+const flow = trafficModel(ring, [detour.from], 0, detour);
+let red = 0;
+for (let t = 0; t < 60 * 600; t++) {
+  const before = flow.cars.map((c) => c.pos);
+  const gaps = flow.cars.map(
+    (c) =>
+      ((detour.from - c.index) * c.direction + ring.pts.length) %
+      ring.pts.length,
+  );
+  flow.advance(1 / 60, []);
+  red = flow.phase() === "red" ? red + 1 : 0;
+  flow.cars.forEach((c, i) => {
+    assert(c.pos.distanceTo(before[i]) < 0.6, `car ${i} jumped at ${t}`);
+    const crossed =
+      gaps[i] < 1 &&
+      ((detour.from - c.index) * c.direction + ring.pts.length) %
+        ring.pts.length >
+        ring.pts.length - 1;
+    assert(!(crossed && red > 180), "ran the red at " + t);
+  });
+}
+console.log("network ok", {
+  bridge: Math.round(bridgeData.length),
+  deck: +mid.y.toFixed(2),
+});

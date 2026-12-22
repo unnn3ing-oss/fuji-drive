@@ -57,9 +57,8 @@ import { trafficModel, signalPhase } from "../src/traffic.ts";
 import { CatmullRomCurve3 } from "three/webgpu";
 const { bridge } = JSON.parse(readFileSync("public/world.json", "utf8"));
 const span = new CatmullRomCurve3(bridge.map(([x, z]) => new Vector3(x, 0, z)));
-assert(span.getLength() > 960 && span.getLength() < 1020);
-for (const p of [bridge[0], bridge.at(-1)])
-  assert(road.some(([x, z]) => x === p[0] && z === p[1]));
+assert(span.getLength() > 920 && span.getLength() < 960);
+assert(road.some(([x, z]) => x === bridge[0][0] && z === bridge[0][1]));
 const path = span.getSpacedPoints(330);
 const open = pavement(
   path,
