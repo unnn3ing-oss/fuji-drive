@@ -1,9 +1,11 @@
 import * as T from "three/webgpu";
-import { lift } from "./elevation";
+import { lift, deckCollider } from "./elevation";
 import { pavement } from "./roadside";
 import { furnish } from "./bridgework";
+import { junctionAreas } from "./junction";
 import {
   signalSite,
+  roadway,
   signalApproaches,
   makePath,
   raiseDeck,
@@ -23,8 +25,6 @@ import {
 } from "./rules";
 const up = new T.Vector3(0, 1, 0),
   forward = new T.Vector3(0, 0, 1);
-// 7.4 m of road with a 2 m sidewalk on each side, after street photos.
-const EDGE = 5.7;
 export function bridgeRoad(
   scene: T.Scene,
   coords: number[][],
@@ -66,21 +66,7 @@ export function bridgeRoad(
     inLake,
     floor,
   });
-  // Physics surface: road and both sidewalks in one ribbon.
-  const vertices = [],
-    triangles = [];
-  pts.forEach((p, i) => {
-    for (const w of [-EDGE, EDGE])
-      vertices.push(...p.clone().addScaledVector(side[i], w).toArray());
-    if (i) {
-      const k = i * 2;
-      triangles.push(k - 2, k, k - 1, k - 1, k, k + 1);
-    }
-  });
-  const collider = {
-    vertices: new Float32Array(vertices),
-    triangles: new Uint32Array(triangles),
-  };
+  const collider = deckCollider(path);
   return { pts, side, path, group, barriers, collider };
 }
 
@@ -98,6 +84,8 @@ export function installTraffic(scene, road, origin) {
     bypass = road.paths[4];
   const fork = road.closest(bypass.pts[0]),
     join = road.closest(slipEnd);
+  // Posts keep off the junction surfaces as well as the carriageways.
+  const paved = roadway(road.paths, junctionAreas(road.junctions[1]));
   const flow = trafficModel(
     road,
     ringSignals,
@@ -121,6 +109,7 @@ export function installTraffic(scene, road, origin) {
       node,
       road.paths,
       heading,
+      (x, z) => paved(x, z, 0.6),
     );
     const yaw = Math.atan2(-dir.x, -dir.z);
     // Local +Z faces the driver and local -X is the driver's left.
@@ -229,8 +218,11 @@ export function installTraffic(scene, road, origin) {
   // Crossing signs at the zebra south of the bridge.
   const [, south] = road.junctions;
   for (const way of [1, -1]) {
-    // Each stands on the left of the traffic it faces.
-    const [x, z] = fromSouth(south, [SOUTH.crossing - way * 3, way * 4.5]);
+    // Each stands on the left of the traffic it faces, clear of the paving.
+    let w = 4.5,
+      [x, z] = fromSouth(south, [SOUTH.crossing - way * 3, way * w]);
+    while (paved(x, z, 0.6) && w < 16)
+      [x, z] = fromSouth(south, [SOUTH.crossing - way * 3, way * (w += 0.2)]);
     const [u, v] = SOUTH_AXES.along;
     signs.add(
       roadSign(
@@ -245,6 +237,7 @@ export function installTraffic(scene, road, origin) {
       detail: "low",
       paint: [undefined, 0xf0eada, 0x2b3036, 0x8d9296, 0x7d2b22][i % 5],
     });
+    group.name = "vehicle";
     scene.add(group);
     return { mesh: group, rearLamps, car };
   });

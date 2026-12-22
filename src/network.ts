@@ -201,6 +201,53 @@ export function headingAt(path: Path, i: number, direction: number) {
 }
 
 /**
+ * Whether a place is on a carriageway or a junction surface, or within
+ * `margin` of one. Built once, then quick to ask.
+ */
+export function roadway(paths: Path[], areas: number[][][] = [], size = 16) {
+  const cells = new Map<string, [T.Vector3, T.Vector3, number][]>();
+  const put = (a: T.Vector3, b: T.Vector3, width: number) => {
+    const i = Math.floor((a.x + b.x) / 2 / size),
+      j = Math.floor((a.z + b.z) / 2 / size);
+    for (let u = i - 1; u <= i + 1; u++)
+      for (let v = j - 1; v <= j + 1; v++) {
+        if (!cells.has(u + "," + v)) cells.set(u + "," + v, []);
+        cells.get(u + "," + v)!.push([a, b, width]);
+      }
+  };
+  for (const path of paths) {
+    const n = path.pts.length;
+    for (let i = 0; i < n - (path.closed ? 0 : 1); i++)
+      put(path.pts[i], path.pts[(i + 1) % n], half(path));
+  }
+  // The outline of a junction surface, as lines without width.
+  const edges = areas.map((o) =>
+    o.map(([x, z], i): [T.Vector3, T.Vector3] => {
+      const [u, v] = o[(i + 1) % o.length];
+      return [new T.Vector3(x, 0, z), new T.Vector3(u, 0, v)];
+    }),
+  );
+  const from = (x: number, z: number, a: T.Vector3, b: T.Vector3) => {
+    const u = b.x - a.x,
+      v = b.z - a.z;
+    const t = Math.min(
+      1,
+      Math.max(0, ((x - a.x) * u + (z - a.z) * v) / (u * u + v * v || 1)),
+    );
+    return Math.hypot(x - a.x - u * t, z - a.z - v * t);
+  };
+  return (x: number, z: number, margin = 0) =>
+    (cells.get(Math.floor(x / size) + "," + Math.floor(z / size)) ?? []).some(
+      ([a, b, width]) => from(x, z, a, b) < width + margin,
+    ) ||
+    areas.some(
+      (o, k) =>
+        inPolygon(x, z, o) ||
+        (margin > 0 && edges[k].some(([a, b]) => from(x, z, a, b) < margin)),
+    );
+}
+
+/**
  * Japanese placement: stop line before the junction, square to the road; signal
  * head on the far side over the approaching lane; pole on the near verge of
  * that far side, never within 4.3 m of a lane-carrying centreline.
@@ -210,6 +257,7 @@ export function signalSite(
   junction: T.Vector3,
   paths: Path[],
   heading?: T.Vector3, // direction of travel there
+  paved: (x: number, z: number) => boolean = () => false,
 ) {
   const dir = (heading ?? junction.clone().sub(from)).clone();
   dir.setY(0).normalize();
@@ -222,7 +270,7 @@ export function signalSite(
   for (let b = STOP_LINE; b >= 4; b--) if (onRoad(headAt(b))) beyonds.push(b);
   if (!beyonds.length) beyonds.push(4);
   const clear = (p: T.Vector3) =>
-    paths.every((path) => offLine(p, path) >= 4.3);
+    !paved(p.x, p.z) && paths.every((path) => offLine(p, path) >= 4.3);
   // Verge on the driver's left first, then the right.
   for (const sign of [1, -1])
     for (const beyond of beyonds) {

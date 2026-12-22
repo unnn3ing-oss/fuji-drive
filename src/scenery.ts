@@ -3,7 +3,7 @@
 // look of portals are estimated from street photos.
 import * as T from "three/webgpu";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { groundGeometry } from "./ground";
+import { groundGeometry, drawnHeight } from "./ground";
 import { grassTexture } from "./coast";
 import { TUNNELS } from "./tunnels";
 import type { GroundModel, Profile } from "./elevation";
@@ -96,30 +96,21 @@ function grassed(g: T.BufferGeometry) {
 }
 
 function groundMeshes(
-  { tiles, shelves, trees, walls }: ReturnType<typeof groundGeometry>,
+  { tiles, trees }: ReturnType<typeof groundGeometry>,
   grass: T.Material,
 ) {
   const group = new T.Group();
-  const stone = new T.MeshLambertMaterial({
-      color: 0x8f9088,
-      side: T.DoubleSide,
-    }),
-    needles = new T.MeshLambertMaterial({ color: 0x31502c });
+  const needles = new T.MeshLambertMaterial({ color: 0x31502c });
   const geometry = (position: number[]) => {
     const g = new T.BufferGeometry();
     g.setAttribute("position", new T.Float32BufferAttribute(position, 3));
     return g;
   };
-  for (const tile of [...tiles, ...shelves]) {
+  for (const tile of tiles) {
     const g = geometry(tile.land);
     g.setAttribute("uv", new T.Float32BufferAttribute(tile.uv, 2));
     g.setAttribute("color", new T.Float32BufferAttribute(tile.color, 3));
     group.add(new T.Mesh(g, grass));
-  }
-  for (const wall of walls) {
-    const g = geometry(wall);
-    g.computeVertexNormals();
-    group.add(new T.Mesh(g, stone));
   }
   const cone = new T.ConeGeometry(1, 1, 6);
   for (const list of trees) {
@@ -193,9 +184,8 @@ export function scenery(
     return pts.slice(a, b + 1);
   });
   const grass = green;
-  group.add(
-    groundMeshes(groundGeometry(model, grid, [ring, ...links], bored), grass),
-  );
+  const land = groundGeometry(model, grid, bored);
+  group.add(groundMeshes(land, grass));
   const bores: number[][] = [];
   // Tunnels: lining, portals and the mountain they run through.
   const joint = new T.MeshBasicMaterial({
@@ -347,7 +337,7 @@ export function scenery(
   const raised = (x: number, z: number) => {
     const near = model.nearest(x, z, 80);
     if (!near || near.distance < 8) return false;
-    // In a hill, or hard behind a retaining wall.
+    // In a hill, or on the bank of a cutting.
     return (
       model.height(x, z) - near.y > 0.5 ||
       (near.distance < 17 && model.natural(x, z) - near.y > 2)
@@ -360,5 +350,5 @@ export function scenery(
         (i) => Math.hypot(pts[wrap(i)].x - x, pts[wrap(i)].z - z) < 26,
       ),
     );
-  return { barriers, covered, group };
+  return { barriers, covered, group, drawn: drawnHeight(land.tiles) };
 }

@@ -81,12 +81,7 @@ for (const bore of bores) {
 }
 
 const model = groundModel(grid, heights, paths, bridge, centers, map.lake);
-const { tiles, walls, bored } = groundGeometry(
-  model,
-  grid,
-  [ring, ...links],
-  bores,
-);
+const { tiles, bored } = groundGeometry(model, grid, bores);
 
 // The ground is one sheet. Its triangles, with a grid to find those over a
 // point.
@@ -184,28 +179,6 @@ for (const t of triangles)
     const near = model.nearest(x, z, 100);
     assert(!near, "crack or open edge at " + [x, a[1], z]);
   }
-// Walls stand on the ground, hold ground behind them and join one another.
-let quads = 0;
-const posts = new Map();
-for (const wall of walls)
-  for (let i = 0; i < wall.length; i += 18) {
-    quads++;
-    for (const k of [0, 3]) {
-      const [x, y, z] = wall.slice(i + k, i + k + 3);
-      posts.set(x + "," + z, (posts.get(x + "," + z) ?? 0) + 1);
-      assert(y < model.height(x, z) + 0.1, "floating wall at " + [x, y, z]);
-    }
-  }
-for (const wall of walls)
-  for (let i = 0; i < wall.length; i += 18) {
-    const at = (k) => wall.slice(i + k, i + k + 3);
-    assert(
-      posts.get(at(0)[0] + "," + at(0)[2]) > 1 ||
-        posts.get(at(3)[0] + "," + at(3)[2]) > 1,
-      "lone wall slab at " + at(0),
-    );
-  }
-
 // Nothing over the asphalt, and no holes beside the road.
 let worst = -Infinity,
   where = "",
@@ -264,6 +237,5 @@ console.log("profile ok", {
   relief: +relief.toFixed(1),
   grade: +(steepest(ring.pts, true) * 100).toFixed(1) + "%",
   triangles: triangles.length,
-  wallQuads: quads,
   longest: +longest.toFixed(1),
 });

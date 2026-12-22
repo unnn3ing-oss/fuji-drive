@@ -202,7 +202,9 @@ async function start() {
     dialog = $("dialog");
   const stops = [
     ["大石公園", -384, -321],
-    ["長崎公園", 685, -180],
+    // The park is at the tip of the cape, off this road; the tunnel passes
+    // under it, so the car starts just past the east mouth.
+    ["長崎公園", 684, -382],
     ["美術館", 1836, 69],
     ["船津", 1650, 1770],
     ["八木崎", 537, 1027],
@@ -228,6 +230,9 @@ async function start() {
     chase = false;
   }
   jump(0);
+  // For the browser test, which sweeps the scene for things on the road.
+  if (param.has("check"))
+    (window as any).__check = { T, scene, camera, road, v, traffic };
   function size() {
     cap = [900, 720, 900, 1080, 1440][$("#quality").selectedIndex];
     range = cap * 1.4;

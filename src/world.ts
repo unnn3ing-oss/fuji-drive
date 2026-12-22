@@ -9,6 +9,7 @@ import {
   inPolygon,
   offLine,
   half,
+  roadway,
 } from "./network";
 import {
   groundModel,
@@ -22,7 +23,7 @@ import { markings } from "./markings";
 import { scenery } from "./scenery";
 import { NO_PASSING, NORTH_STOPS, NORTH, LAKESIDE, span } from "./rules";
 import * as T from "three/webgpu";
-import { terrain } from "./terrain";
+import { terrain, farHeight } from "./terrain";
 export const vec = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
 export function box(parent, w, h, d, x, y, z, color) {
   const m = new T.Mesh(
@@ -126,6 +127,8 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
   scene.add(
     new T.Mesh(pavement(under.pts, under.side, false, half(under)), asphalt),
   );
+  // Nothing stands on a carriageway or a junction surface.
+  const paved = roadway([...paths, under], [...areas, ...NORTH.fill]);
   const junction = (p) => centers.some((c, i) => flat(c, p) < [14, 12, 8][i]);
   const nearBridge = (p) =>
     [bridge.path, ...links].some((path) =>
@@ -213,9 +216,13 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     );
   }
   const start = closest(vec(-384, 0, -321)),
-    end = closest(vec(685, 0, -180));
+    end = closest(vec(500, 0, -293)); // the west mouth of the tunnel
   const coast = lakeside(scene, pts, side, start, end);
   const gate = scenery(scene, paths, closest, inLake, model, profile.grid);
+  const far = farHeight(new Uint16Array(dem));
+  /** The ground as drawn: near the roads, the plain or the hills beyond. */
+  const top = (x: number, z: number) =>
+    Math.max(gate.drawn(x, z) ?? -0.5, far(x, z));
   let seed = 72;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const chunks = new Map<string, any>(),
@@ -233,9 +240,10 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
   }
   function tree(x, z) {
     if (NORTH.islands.some((o) => inPolygon(x, z, o))) return;
-    const s = 4 + random() * 7,
-      y = model.height(x, z);
-    if (y < -0.3) return; // under water
+    const s = 4 + random() * 7;
+    if (model.height(x, z) < -0.3) return; // under water
+    if (paved(x, z, s * 0.36 + 0.3)) return; // the crown clears the road
+    const y = top(x, z);
     add(0, x, y + 1, z, 0.3, 4, 0.3);
     if (random() < 0.48) {
       add(6, x, y + s * 0.59, z, s * 0.33, s * 0.42, s * 0.36);
@@ -259,11 +267,12 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
         p.x += random() * 3 - 1.5;
         p.z += random() * 3 - 1.5;
         const tall = 11 + random() * 8,
-          y = model.height(p.x, p.z);
+          y = top(p.x, p.z);
         if (
           y < 0.5 ||
           inLake(p.x, p.z) ||
           clearing.some((path) => offLine(p, path) < 7.5) ||
+          paved(p.x, p.z, tall * 0.24 + 0.3) ||
           areas.some((o) => inPolygon(p.x, p.z, o)) ||
           map.homes.some(([x, z]) => Math.hypot(x - p.x, z - p.z) < 8)
         )
@@ -280,6 +289,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     const frame = poleFrame(point, side[i]);
     // The junction pads are wider than the roads that meet on them.
     const blocked =
+      paved(frame.center.x, frame.center.z, 0.6) ||
       centers.some((c) => flat(c, frame.center) < 17) ||
       [...areas, ...NORTH.islands].some((o) =>
         inPolygon(frame.center.x, frame.center.z, o),
@@ -335,7 +345,8 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     }
     if (i % 2 === 0) {
       const r = p.clone().addScaledVector(side[i], -4);
-      if (!nearBridge(r)) add(4, r.x, r.y + 0.28, r.z, 0.14, 0.8, 0.14);
+      if (!nearBridge(r) && !paved(r.x, r.z, 0.1))
+        add(4, r.x, r.y + 0.28, r.z, 0.14, 0.8, 0.14);
     }
   }
   for (const p of [bridge.path, ...links].flatMap((path) => path.pts))
@@ -354,16 +365,22 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
       !(x > -490 && x < -320 && z > -400 && z < -210)
     ) {
       let h = 3 + Math.floor(random() * 3) * 2;
-      // Set on the lowest corner, so no side of a house floats.
-      const y = Math.min(
-        ...[-4.5, 4.5].flatMap((a) =>
-          [-3.5, 3.5].map((b) => model.height(x + a, z + b)),
-        ),
+      const spots = [-4.5, 0, 4.5].flatMap((a) =>
+        [-3.5, 0, 3.5].map((b): [number, number] => [x + a, z + b]),
       );
-      if (y < -0.3) continue;
-      add(2, x, y + h / 2 - 0.5, z, 9, h, 7);
-      add(3, x, y + h - 0.25, z, 10, 2.1, 8);
-      add(5, x, y + h * 0.5, z, 9.1, 1, 7.1);
+      // The corners are enough to find water.
+      const corner = (k: number) => model.height(...spots[k]) < -0.3;
+      if ([0, 2, 6, 8].some(corner)) continue;
+      // On the drawn ground: from the lowest corner, so no side floats, to a
+      // floor level with the highest, so none is buried. Too steep, no house.
+      const heights = spots.map(([a, b]) => top(a, b)),
+        low = Math.min(...heights),
+        high = Math.max(...heights);
+      if (high - low > 3 || spots.some(([a, b]) => paved(a, b, 0.5))) continue;
+      const wall = h + high - low;
+      add(2, x, low - 0.5 + wall / 2, z, 9, wall, 7);
+      add(3, x, high + h - 0.25, z, 10, 2.1, 8);
+      add(5, x, high + h * 0.5, z, 9.1, 1, 7.1);
     }
   for (let i = 0; i < 10000; i++) {
     let x = random() * 9000 - 4500,
@@ -472,7 +489,9 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
       deckAt(p, bridge.path) !== undefined ||
       (!inLake(p.x, p.z) && flat(p, pts[closest(p)]) < 250),
     // The bridge has its own collider, as narrow as its deck.
-    surface: roadColliders([ring, ...links], centers, slabs),
+    slabs,
+    islands: NORTH.islands, // raised: signs stand on them
+    surface: roadColliders([ring, ...links], centers, slabs, [bridge.path]),
     model,
     bridgeIndex(p) {
       let id = 0,

@@ -2,8 +2,15 @@
 // bridge. Dimensions not visible in a source are estimates.
 import * as T from "three/webgpu";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { HATCH } from "./junction";
-import { flat, girderDepth, railSegments, WATER_Y, type Path } from "./network";
+import { HATCH, junctionAreas } from "./junction";
+import {
+  flat,
+  girderDepth,
+  railSegments,
+  inPolygon,
+  WATER_Y,
+  type Path,
+} from "./network";
 import { numeral } from "./markings";
 
 const forward = new T.Vector3(0, 0, 1),
@@ -44,8 +51,8 @@ const pavers = () =>
 function ribbon(
   path: Path,
   keep: (i: number) => boolean,
-  a: [number, (i: number) => number],
-  b: [number, (i: number) => number],
+  a: [number | ((i: number) => number), (i: number) => number],
+  b: [number | ((i: number) => number), (i: number) => number],
   metresPerTile = 1.6,
 ) {
   const position = [],
@@ -54,7 +61,8 @@ function ribbon(
   let along = 0;
   path.pts.forEach((p, i) => {
     if (i) along += flat(p, path.pts[i - 1]);
-    for (const [w, y] of [a, b]) {
+    for (const [across, y] of [a, b]) {
+      const w = typeof across === "number" ? across : across(i);
       const q = p.clone().addScaledVector(path.side[i], w);
       position.push(q.x, y(i), q.z);
       uv.push(along / metresPerTile, w / metresPerTile);
@@ -110,8 +118,9 @@ export function furnish(
     new T.MeshLambertMaterial({ color, side: T.DoubleSide, ...extra });
   const piers = [1, 2, 3, 4].map((k) => at[0] + ((at[1] - at[0]) * k) / 5);
   const supports = [at[0], ...piers, at[1]];
-  // The south junction is wide: its own outline replaces deck and walks.
-  const radii = [16, 34, 16];
+  // Both bridge junctions are wide: their own outlines replace deck and walks,
+  // which begin at the mouth.
+  const radii = [23.5, 34, 16];
   const clear = (i: number) =>
     !junctions.some((j, k) => flat(j, pts[i]) < radii[k]);
   const wet = (i: number) => inLake(pts[i].x, pts[i].z);
@@ -133,8 +142,28 @@ export function furnish(
   const paving = lambert(0xffffff, { map: pavers() }),
     stone = lambert(0xb9b7ae),
     steel = lambert(0xdde5ee);
+  // Beside the south junction the kerbs and walks move out around its
+  // widened surface. The bridge's +side is the south-east.
+  const surface = junctionAreas(junctions[1])[2];
+  const moved = [-1, 1].map((sign) =>
+    pts.map((p, i) => {
+      let w = KERB;
+      if (flat(p, junctions[1]) < 90)
+        while (
+          w < 16 &&
+          inPolygon(
+            p.x + side[i].x * sign * w,
+            p.z + side[i].z * sign * w,
+            surface,
+          )
+        )
+          w += 0.1;
+      return w - KERB;
+    }),
+  );
+  const out = (i: number, sign: number) => moved[sign < 0 ? 0 : 1][i];
   for (const sign of [-1, 1]) {
-    const w = (v: number) => v * sign;
+    const w = (v: number) => (i: number) => (v + out(i, sign)) * sign;
     add(ribbon(path, clear, [w(KERB), top(0.16)], [w(5.7), top(0.16)]), paving);
     add(ribbon(path, clear, [w(KERB), top(0)], [w(KERB), top(0.16)]), stone);
     add(ribbon(path, raised, [w(5.7), top(0.16)], [w(5.7), top(-0.45)]), stone);
@@ -224,8 +253,9 @@ export function furnish(
     }
     // Kerb collision: taller than the visible kerb so the car cannot mount it.
     for (const w of [-KERB, KERB]) {
-      const p = offset(i, w),
-        q = offset(i + 1, w);
+      const sign = Math.sign(w),
+        p = offset(i, w + sign * out(i, sign)),
+        q = offset(i + 1, w + sign * out(i + 1, sign));
       if (p.y - land[i] > 1) barriers.push(beam(p, q, 0.45, 0.001, 0.001, []));
     }
     // Girder stiffeners every third segment.
@@ -330,10 +360,12 @@ export function furnish(
       list.length,
     );
     list.forEach((m, i) => mesh.setMatrixAt(i, m));
+    // Flexible posts stand on the centre line, between the two lanes.
+    if (name === "post" || name === "band") mesh.name = "centre-posts";
     group.add(mesh);
   }
 
-  barriers.push(...southEnd(group, path, s, at, clear, land, lambert));
+  barriers.push(...southEnd(group, path, s, at, clear, out, land, lambert));
 
   // Curved-arm street lamps, alternating sides about every 36 m.
   const lamps: T.Matrix4[] = [];
@@ -392,6 +424,7 @@ function southEnd(
   s: number[],
   at: number[],
   clear: (i: number) => boolean,
+  out: (i: number, sign: number) => number,
   land: number[],
   lambert: (color: number) => T.Material,
 ) {
@@ -427,9 +460,9 @@ function southEnd(
   for (let i = end + 1; i < pts.length - 1 && s[i] < at[1] + 90; i++) {
     if (!clear(i) || !clear(i + 1)) break;
     for (const sign of [-1, 1]) {
-      const w = sign * (KERB + 0.2);
-      const a = spot(i, w, 0),
-        b = spot(i + 1, w, 0);
+      const w = (k: number) => sign * (KERB + 0.2 + out(k, sign));
+      const a = spot(i, w(i), 0),
+        b = spot(i + 1, w(i + 1), 0);
       const way = b.clone().sub(a),
         turn = Math.atan2(way.x, way.z),
         pitch = -Math.atan2(way.y, Math.hypot(way.x, way.z));

@@ -16,6 +16,7 @@ const {
   railSegments,
   girderDepth,
   signalSite,
+  roadway,
   signalApproaches,
   offLine,
   inPolygon,
@@ -68,7 +69,7 @@ for (let i = 1; i < bridgeData.pts.length - 1; i++)
 // Stops keep their distance to the road
 const stops = [
   [-384, -321, 89.63],
-  [685, -180, 133.94],
+  [684, -382, 0.5],
   [1836, 69, 114.65],
   [1650, 1770, 21.0],
   [537, 1027, 5.83],
@@ -199,7 +200,11 @@ for (const from of [
   );
   assert.equal(approaches.length, 3 + 2 * SIGNALS.length);
   for (const [k, a] of approaches.entries()) {
-    const site = signalSite(a.from, a.node, roads, a.heading);
+    const paved = roadway(roads, [NORTH.pad, NORTH.gore]);
+    const site = signalSite(a.from, a.node, roads, a.heading, (x, z) =>
+      paved(x, z, 0.6),
+    );
+    assert(!paved(site.pole.x, site.pole.z, 0.5), `pole ${k} on the junction`);
     for (const road of roads)
       assert(offLine(site.pole, road) >= 4.3, `pole ${k} on ${road.id}`);
     const near = roads.reduce((x, y) =>
@@ -219,7 +224,10 @@ for (const from of [
   // The north junction's stop lines stand at the mouths of its outline.
   for (const a of approaches.slice(0, 3)) {
     const back = a.from.clone().addScaledVector(a.heading, -1.5);
-    assert(!inPolygon(back.x, back.z, NORTH.pad), "stop line inside " + a.from.x + " " + a.from.z);
+    assert(
+      !inPolygon(back.x, back.z, NORTH.pad),
+      "stop line inside " + a.from.x + " " + a.from.z,
+    );
     const ahead = a.from.clone().addScaledVector(a.heading, 4);
     assert(inPolygon(ahead.x, ahead.z, NORTH.pad), "stop line far off");
   }

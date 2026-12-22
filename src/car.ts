@@ -45,6 +45,7 @@ export async function vehicle(scene, road, id: ModelId) {
   v.setIndexForwardAxis = 2;
   const car = new T.Group(),
     shell = new T.Group();
+  car.name = "vehicle";
   scene.add(car);
   car.add(shell);
   const exterior = buildExterior(id);

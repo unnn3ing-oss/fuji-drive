@@ -13,26 +13,35 @@ type Height = (x: number, z: number) => number;
 
 /** Height of the nearest road surface. */
 export function roadHeight(paths: Path[]): Height {
+  // Segments by 40 m cell, so a search looks only at its neighbours.
+  const cells = new Map<number, [T.Vector3, T.Vector3][]>();
+  for (const { pts, closed } of paths)
+    for (let i = 0; i < pts.length - (closed ? 0 : 1); i++) {
+      const a = pts[i],
+        key = Math.floor(a.x / 40) * 100000 + Math.floor(a.z / 40);
+      if (!cells.has(key)) cells.set(key, []);
+      cells.get(key)!.push([a, pts[(i + 1) % pts.length]]);
+    }
   return (x, z) => {
     let best = Infinity,
       y = 0;
-    for (const { pts, closed } of paths)
-      for (let i = 0; i < pts.length - (closed ? 0 : 1); i++) {
-        const a = pts[i],
-          b = pts[(i + 1) % pts.length];
-        if (Math.abs(a.x - x) > 40 || Math.abs(a.z - z) > 40) continue;
-        const u = b.x - a.x,
-          v = b.z - a.z;
-        const t = Math.min(
-          1,
-          Math.max(0, ((x - a.x) * u + (z - a.z) * v) / (u * u + v * v || 1)),
-        );
-        const d = Math.hypot(x - a.x - u * t, z - a.z - v * t);
-        if (d < best) {
-          best = d;
-          y = a.y + (b.y - a.y) * t;
+    const i = Math.floor(x / 40),
+      j = Math.floor(z / 40);
+    for (let u = i - 1; u <= i + 1; u++)
+      for (let v = j - 1; v <= j + 1; v++)
+        for (const [a, b] of cells.get(u * 100000 + v) ?? []) {
+          const p = b.x - a.x,
+            q = b.z - a.z;
+          const t = Math.min(
+            1,
+            Math.max(0, ((x - a.x) * p + (z - a.z) * q) / (p * p + q * q || 1)),
+          );
+          const d = Math.hypot(x - a.x - p * t, z - a.z - q * t);
+          if (d < best) {
+            best = d;
+            y = a.y + (b.y - a.y) * t;
+          }
         }
-      }
     return y;
   };
 }
@@ -40,6 +49,17 @@ export function roadHeight(paths: Path[]): Height {
 /** The outlines of both junctions as map polygons. */
 export function junctionAreas(south: { x: number; z: number }) {
   return [NORTH.pad, NORTH.gore, SOUTH.pad.map((p) => fromSouth(south, p))];
+}
+
+/** The paved surfaces of both junctions, with what lies under the islands. */
+export function junctionSurfaces(
+  south: { x: number; z: number },
+  height: Height,
+) {
+  const areas = junctionAreas(south);
+  return [...areas, ...NORTH.fill].map((outline, i) =>
+    area(outline, height, i < areas.length ? -0.006 : -0.009),
+  );
 }
 
 /** A flat area following the road heights, with its edge every 3 m. */
@@ -143,7 +163,13 @@ export function painter(height: Height) {
     });
   }
   /** The parts of the segment a-b that lie inside the outline. */
-  function clipped(a: Point, b: Point, outline: Point[], width: number) {
+  function clipped(
+    a: Point,
+    b: Point,
+    outline: Point[],
+    width: number,
+    least = 0,
+  ) {
     const u = b[0] - a[0],
       v = b[1] - a[1],
       cuts = [0, 1];
@@ -165,7 +191,10 @@ export function painter(height: Height) {
       // Only ends cut by the outline are pulled in.
       const from = cuts[i - 1] + (i > 1 ? inset : 0),
         to = cuts[i] - (i < cuts.length - 1 ? inset : 0);
-      if (to > from && inPolygon(a[0] + u * t, a[1] + v * t, outline))
+      if (
+        (to - from) * Math.hypot(u, v) > least &&
+        inPolygon(a[0] + u * t, a[1] + v * t, outline)
+      )
         bar(
           [a[0] + u * from, a[1] + v * from],
           [a[0] + u * to, a[1] + v * to],
@@ -212,6 +241,7 @@ export function painter(height: Height) {
           ],
           outline,
           0.45,
+          0.8,
         );
     }
   }
@@ -254,7 +284,7 @@ export function junctions(
   const height = roadHeight(paths);
   const south = { x: centers[1].x, z: centers[1].z };
   const areas = junctionAreas(south);
-  const slabs = areas.map((outline) => area(outline, height));
+  const slabs = junctionSurfaces(south, height);
   scene.add(new T.Mesh(mergeGeometries(slabs), material));
   for (const path of paths.slice(2)) {
     const mesh = new T.Mesh(
@@ -273,15 +303,20 @@ export function junctions(
         path.pts[i]
           .clone()
           .addScaledVector(path.side[i], sign * (half(path) - 0.4));
-      for (let i = 1; i < path.pts.length; i++) {
-        const a = at(i - 1),
-          b = at(i),
-          m = a.clone().lerp(b, 0.5);
-        if (
+      const open = path.pts.map((_, i) => {
+        if (!i) return false;
+        const m = at(i - 1).lerp(at(i), 0.5);
+        return (
           !onOtherRoad(m, path, [ring, bridge, ...paths.slice(2)]) &&
           !areas.some((o) => inPolygon(m.x, m.z, o))
-        )
-          paint.bar([a.x, a.z], [b.x, b.z], 0.14);
+        );
+      });
+      for (let i = 1; i < path.pts.length; i++) {
+        // A single piece left between two roads would be a stray stub.
+        if (!open[i] || (!open[i - 1] && !open[i + 1])) continue;
+        const a = at(i - 1),
+          b = at(i);
+        paint.bar([a.x, a.z], [b.x, b.z], 0.14);
       }
     }
 
@@ -302,7 +337,7 @@ export function junctions(
   }
   // The road edge lines on both sides frame the gore; only its base is drawn.
   paint.chevrons(NORTH.gore, NORTH.gore[0], [-0.55, 0.835]);
-  paint.line(NORTH.gore.slice(4, 8), 0.15);
+  paint.line(NORTH.goreBase, 0.15);
   // The long hatched strip on the right of the bypass, pointed at both ends.
   const run = bypass.pts
     .map((p, i) => ({ p, s: bypass.side[i] }))
@@ -332,8 +367,8 @@ export function junctions(
   );
   const outline = SOUTH.pad.map((p) => fromSouth(south, p));
   // Outer edges only: the two ends are the mouths of the road.
-  paint.line(outline.slice(0, 6), 0.15);
-  paint.line(outline.slice(6), 0.15);
+  paint.line(outline.slice(0, SOUTH.northWest), 0.15);
+  paint.line(outline.slice(SOUTH.northWest, -1), 0.15);
   paint.bar(at(SOUTH.stopLine, 0.15), at(SOUTH.stopLine, 3.4), 0.45);
   // The ring crosses here and gives way: a stop line on each of its arms.
   let node = 0;

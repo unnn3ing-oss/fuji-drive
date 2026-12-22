@@ -1,14 +1,14 @@
-// The land around the lake road: one sheet of triangles, finer near the roads,
-// and retaining walls along the cuttings. Geometry only, so Node can test it.
+// The land around the lake road: one sheet of triangles, finer near the roads.
+// Cuttings are grass banks: no retaining wall along this route has been
+// surveyed, and walls generated from the terrain broke into ragged slabs.
+// Geometry only, so Node can test it.
 import * as T from "three/webgpu";
 import { type GroundModel, type Profile } from "./elevation";
-import { WATER_Y, type Path } from "./network";
+import { WATER_Y } from "./network";
 
 const TILE = 960, // metres per mesh tile, so hidden ones are culled
-  SPARSE = 2400, // walls and their shelves are thin: fewer, wider meshes
   CELL = 2, // cells of the survey across one coarse square, 30 m
-  NEAR = 14, // squares this close to a road are the smallest
-  WALL = 10; // retaining walls stand this far from the centreline
+  NEAR = 14; // squares this close to a road are the smallest
 
 export type Tile = {
   land: number[];
@@ -16,10 +16,56 @@ export type Tile = {
   color: number[];
 };
 
+/** Height of the drawn ground over a place, undefined where there is none. */
+export function drawnHeight(tiles: Tile[]) {
+  const cells = new Map<number, [number[], number][]>();
+  for (const { land } of tiles)
+    for (let k = 0; k < land.length; k += 9) {
+      const xs = [land[k], land[k + 3], land[k + 6]],
+        zs = [land[k + 2], land[k + 5], land[k + 8]];
+      for (
+        let i = Math.floor(Math.min(...xs) / 16);
+        i * 16 <= Math.max(...xs);
+        i++
+      )
+        for (
+          let j = Math.floor(Math.min(...zs) / 16);
+          j * 16 <= Math.max(...zs);
+          j++
+        ) {
+          const key = i * 100000 + j;
+          if (!cells.has(key)) cells.set(key, []);
+          cells.get(key)!.push([land, k]);
+        }
+    }
+  return (x: number, z: number) => {
+    let top: number | undefined;
+    for (const [v, k] of cells.get(
+      Math.floor(x / 16) * 100000 + Math.floor(z / 16),
+    ) ?? []) {
+      const d =
+        (v[k + 5] - v[k + 8]) * (v[k] - v[k + 6]) +
+        (v[k + 6] - v[k + 3]) * (v[k + 2] - v[k + 8]);
+      const a =
+          ((v[k + 5] - v[k + 8]) * (x - v[k + 6]) +
+            (v[k + 6] - v[k + 3]) * (z - v[k + 8])) /
+          d,
+        b =
+          ((v[k + 8] - v[k + 2]) * (x - v[k + 6]) +
+            (v[k] - v[k + 6]) * (z - v[k + 8])) /
+          d,
+        c = 1 - a - b;
+      if (a < -1e-6 || b < -1e-6 || c < -1e-6) continue;
+      const y = a * v[k + 1] + b * v[k + 4] + c * v[k + 7];
+      if (top === undefined || y > top) top = y;
+    }
+    return top;
+  };
+}
+
 export function groundGeometry(
   model: GroundModel,
   grid: Profile["grid"],
-  roads: Path[], // the ring and link roads, which may have walls
   bores: T.Vector3[][],
 ) {
   // Bore points near each cell, so most of the map is dismissed at once.
@@ -58,9 +104,9 @@ export function groundGeometry(
   const u = new T.Vector3(),
     v = new T.Vector3(),
     normal = new T.Vector3();
-  const key = (p: T.Vector3, size: number) =>
-    Math.floor(p.x / size) + "," + Math.floor(p.z / size);
-  function facet(a: T.Vector3, b: T.Vector3, c: T.Vector3, into = tiles) {
+  const key = (p: T.Vector3) =>
+    Math.floor(p.x / TILE) + "," + Math.floor(p.z / TILE);
+  function facet(a: T.Vector3, b: T.Vector3, c: T.Vector3) {
     const x = (a.x + b.x + c.x) / 3,
       z = (a.z + b.z + c.z) / 3;
     // The tunnel's own mountain stands here; its floor is under the gravel.
@@ -69,9 +115,9 @@ export function groundGeometry(
     if (Math.max(a.y, b.y, c.y) < WATER_Y - 0.5) return;
     normal.crossVectors(u.subVectors(b, a), v.subVectors(c, a)).normalize();
     if (normal.y < 0) normal.negate();
-    const id = key(a, into === tiles ? TILE : SPARSE);
-    if (!into.has(id)) into.set(id, { land: [], uv: [], color: [] });
-    const tile = into.get(id)!;
+    const id = key(a);
+    if (!tiles.has(id)) tiles.set(id, { land: [], uv: [], color: [] });
+    const tile = tiles.get(id)!;
     // Flat ground keeps the texture's colour; slopes are shaded and darker.
     const light = T.MathUtils.clamp(
       1 + 0.45 * (normal.dot(sun) - sun.y),
@@ -212,147 +258,9 @@ export function groundGeometry(
           );
       }
 
-  const { walls, caps } = retaining(model, roads, bored);
-  // Grass from the top of each wall back to the slope behind it.
-  const shelves = new Map<string, Tile>();
-  for (const cap of caps)
-    for (let i = 0; i < cap.length; i += 3)
-      facet(cap[i], cap[i + 1], cap[i + 2], shelves);
   return {
     tiles: [...tiles.values()],
-    shelves: [...shelves.values()],
     trees: [...trees.values()],
-    walls,
     bored,
   };
-}
-
-/**
- * Vertical stone walls where the land climbs steeply beside a road, as runs of
- * quads that rise from and return to the ground at their ends.
- */
-function retaining(
-  model: GroundModel,
-  roads: Path[],
-  bored: (x: number, z: number) => boolean,
-) {
-  const walls = new Map<string, number[]>(),
-    caps: T.Vector3[][] = [];
-  /** How far the ground stands above p, `across` metres to the side. */
-  const standing = (p: T.Vector3, side: T.Vector3, across: number) =>
-    model.height(p.x + side.x * across, p.z + side.z * across) - p.y;
-  for (const { pts, side, closed } of roads) {
-    const n = pts.length;
-    for (const sign of [-1, 1]) {
-      const foot = pts.map((p, i) =>
-        p.clone().addScaledVector(side[i], WALL * sign),
-      );
-      const height = pts.map((p, i) => {
-        const q = foot[i];
-        const behind = p.clone().addScaledVector(side[i], (WALL + 7) * sign);
-        const rise = model.height(behind.x, behind.z) - p.y;
-        // Not where another road passes, nor beside a tunnel.
-        const near = model.nearest(q.x, q.z, 40),
-          shelf = p.clone().addScaledVector(side[i], (WALL + 4) * sign),
-          other = model.nearest(shelf.x, shelf.z, 40);
-        return rise > 2 &&
-          near &&
-          near.distance > WALL - 0.5 &&
-          other &&
-          other.distance > WALL - 0.5 &&
-          !bored(q.x, q.z)
-          ? // The shelf behind must reach real ground, or the wall and its
-            // cap would hang in the air.
-            Math.min(
-              3,
-              rise,
-              standing(p, side[i], sign * (WALL + 7.5)) + 0.2,
-              standing(p, side[i], sign * (WALL + 4)) + 1,
-            )
-          : 0;
-      });
-      height.forEach((h, i) => {
-        if (h < 1) height[i] = 0;
-      });
-      // Ends step down to the ground a metre at a time.
-      const at = (i: number) =>
-        closed ? (i + n) % n : Math.min(n - 1, Math.max(0, i));
-      for (let pass = 0; pass < 3; pass++)
-        height.forEach((h, i) => {
-          height[i] = Math.min(h, height[at(i - 1)] + 1, height[at(i + 1)] + 1);
-        });
-      let run: number[] = [];
-      const flush = () => {
-        // A short stub of wall would look like a stray slab.
-        if (run.length >= 7)
-          for (let k = 1; k < run.length; k++) {
-            const i = run[k - 1],
-              j = run[k],
-              a = foot[i],
-              b = foot[j];
-            const id =
-              Math.floor(a.x / SPARSE) + "," + Math.floor(a.z / SPARSE);
-            if (!walls.has(id)) walls.set(id, []);
-            const low = -0.2;
-            walls
-              .get(id)!
-              .push(
-                ...[a.x, pts[i].y + low, a.z],
-                ...[b.x, pts[j].y + low, b.z],
-                ...[a.x, pts[i].y + height[i], a.z],
-                ...[a.x, pts[i].y + height[i], a.z],
-                ...[b.x, pts[j].y + low, b.z],
-                ...[b.x, pts[j].y + height[j], b.z],
-              );
-            // The shelf behind: wall top, a point midway, then the slope.
-            const [from, to] = [i, j].map((k) => {
-              const top = foot[k].clone().setY(pts[k].y + height[k]);
-              return [
-                top,
-                ...[4, 7.5].map((back) => {
-                  const p = pts[k]
-                    .clone()
-                    .addScaledVector(side[k], (WALL + back) * sign);
-                  const y = model.height(p.x, p.z);
-                  p.y = back < 5 ? Math.max(y, top.y) : y - 0.1;
-                  return p;
-                }),
-              ];
-            });
-            for (let m = 1; m < 3; m++)
-              caps.push([
-                from[m - 1],
-                to[m - 1],
-                from[m],
-                from[m],
-                to[m - 1],
-                to[m],
-              ]);
-          }
-        run = [];
-      };
-      for (let k = 0; k <= (closed ? n : n - 1); k++) {
-        const i = at(k),
-          last = run[run.length - 1];
-        // On the inside of a tight bend the wall line doubles back.
-        const folded =
-          last !== undefined &&
-          foot[i].clone().sub(foot[last]).dot(pts[i].clone().sub(pts[last])) <=
-            0;
-        // Each run starts and ends at nothing, so no cap edge is left open.
-        if (folded) flush();
-        if (height[i]) {
-          const before = at(k - 1);
-          if (!run.length && (closed || k > 0) && !height[before])
-            run.push(before);
-          run.push(i);
-        } else if (run.length) {
-          if (!folded) run.push(i);
-          flush();
-        }
-      }
-      flush();
-    }
-  }
-  return { walls: [...walls.values()], caps };
 }

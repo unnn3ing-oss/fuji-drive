@@ -1,7 +1,15 @@
 // Road heights and the ground around them, from tools/elevation.py. No
 // rendering here, so Node can test it.
 import * as T from "three/webgpu";
-import { LAKE, WATER_Y, flat, deckAt, makePath, type Path } from "./network";
+import {
+  LAKE,
+  WATER_Y,
+  flat,
+  half,
+  deckAt,
+  makePath,
+  type Path,
+} from "./network";
 
 export type Profile = {
   grid: {
@@ -298,7 +306,7 @@ export function groundModel(
       if (d > 400 && !inLake(x, z))
         land += (FLOOR - land) * Math.min(1, (d - 400) / (REACH - 400));
       const out = Math.max(0, d - VERGE);
-      // A cutting starts as a steep 3 m bank behind the wall line; a fill
+      // A cutting starts as a steep 3 m bank beyond a level verge; a fill
       // falls at a steady slope.
       const most =
         r -
@@ -332,6 +340,92 @@ export function groundModel(
 
 export type GroundModel = ReturnType<typeof groundModel>;
 
+// 7.4 m of road with a 2 m sidewalk on each side, after street photos.
+const DECK = 5.7;
+
+/** Collision surface of the bridge: road and both sidewalks in one ribbon. */
+export function deckCollider({ pts, side }: Path) {
+  const vertices: number[] = [],
+    triangles: number[] = [];
+  pts.forEach((p, i) => {
+    for (const w of [-DECK, DECK])
+      vertices.push(...p.clone().addScaledVector(side[i], w).toArray());
+    if (i) {
+      const k = i * 2;
+      triangles.push(k - 2, k, k - 1, k - 1, k, k + 1);
+    }
+  });
+  return {
+    vertices: new Float32Array(vertices),
+    triangles: new Uint32Array(triangles),
+  };
+}
+
+/**
+ * How far to each side of every path point its level strip may reach: 10 m,
+ * but never over another road at a different height, where it would stand as
+ * an invisible step.
+ */
+function reaches(paths: Path[], others: Path[]) {
+  type Piece = { a: T.Vector3; b: T.Vector3; path: Path; i: number };
+  const cells = new Map<string, Piece[]>();
+  for (const path of [...paths, ...others]) {
+    const n = path.pts.length;
+    for (let i = 0; i < n - (path.closed ? 0 : 1); i++) {
+      const a = path.pts[i],
+        b = path.pts[(i + 1) % n],
+        key = Math.floor(a.x / 32) + "," + Math.floor(a.z / 32);
+      if (!cells.has(key)) cells.set(key, []);
+      cells.get(key)!.push({ a, b, path, i });
+    }
+  }
+  return paths.map((path) =>
+    path.pts.map((p, k) => {
+      const i = Math.floor(p.x / 32),
+        j = Math.floor(p.z / 32),
+        near: Piece[] = [];
+      for (let u = -1; u <= 1; u++)
+        for (let v = -1; v <= 1; v++)
+          for (const piece of cells.get(i + u + "," + (j + v)) ?? []) {
+            const gap = flat(piece.a, p),
+              steps = Math.abs(piece.i - k);
+            // Its own pieces too, but only where the road doubles back and
+            // the strip would fold over.
+            if (
+              gap < 20 &&
+              (piece.path !== path || (steps > 1 && gap < steps * 2.4))
+            )
+              near.push(piece);
+          }
+      return [-1, 1].map((sign) => {
+        const step = 0.25;
+        let w = half(path);
+        for (; w < 10; w += step) {
+          const q = p.clone().addScaledVector(path.side[k], (w + step) * sign);
+          const clash = near.some(({ a, b, path: other }) => {
+            const x = b.x - a.x,
+              z = b.z - a.z;
+            const t = Math.min(
+              1,
+              Math.max(
+                0,
+                ((q.x - a.x) * x + (q.z - a.z) * z) / (x * x + z * z || 1),
+              ),
+            );
+            const d = Math.hypot(q.x - a.x - x * t, q.z - a.z - z * t);
+            const wide = other.id === "bridge" ? DECK : half(other);
+            return (
+              d < wide + 0.3 && Math.abs(a.y + (b.y - a.y) * t - p.y) > 0.04
+            );
+          });
+          if (clash) break;
+        }
+        return sign * Math.min(w, 10);
+      });
+    }),
+  );
+}
+
 /**
  * Collision surfaces that carry the car: a level strip along every road and a
  * disc at each junction.
@@ -340,14 +434,16 @@ export function roadColliders(
   paths: Path[],
   nodes: T.Vector3[],
   slabs: T.BufferGeometry[] = [], // junction outlines wider than the strips
+  others: Path[] = [], // roads with colliders of their own: the bridge
 ) {
   const vertices: number[] = [],
     triangles: number[] = [];
   const push = (p: T.Vector3) => vertices.push(p.x, p.y, p.z) / 3 - 1;
-  for (const { pts, side, closed } of paths) {
+  const reach = reaches(paths, others);
+  for (const [k, { pts, side, closed }] of paths.entries()) {
     const base = vertices.length / 3;
     pts.forEach((p, i) => {
-      for (const w of [-10, 10]) push(p.clone().addScaledVector(side[i], w));
+      for (const w of reach[k][i]) push(p.clone().addScaledVector(side[i], w));
       const next = i + 1 < pts.length ? i + 1 : closed ? 0 : -1;
       if (next < 0) return;
       const a = base + i * 2,
