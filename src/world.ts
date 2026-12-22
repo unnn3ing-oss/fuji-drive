@@ -22,6 +22,7 @@ import { lakeside, grassTexture, windows } from "./coast";
 import { markings } from "./markings";
 import { scenery } from "./scenery";
 import { southJunction, southCovered } from "./south";
+import { hillFoot, northJunction } from "./north";
 import { NO_PASSING, NORTH_STOPS, NORTH, LAKESIDE, span } from "./rules";
 import * as T from "three/webgpu";
 import { terrain, farHeight } from "./terrain";
@@ -282,6 +283,20 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
         add(1, p.x, y + tall * 0.5, p.z, tall * 0.24, tall * 0.7, tall * 0.24);
         add(1, p.x, y + tall * 0.82, p.z, tall * 0.16, tall * 0.5, tall * 0.16);
       }
+  // Woods on the hill behind the wall at the north end of the bridge.
+  const foot = hillFoot(ring, paths[4], paved);
+  for (const f of foot)
+    for (let k = 0; k < 8; k++) {
+      const s = 3.5 + random() * 4.5;
+      const far = 2 + s * 0.6 + random() * 36;
+      const x = f.x + f.out.x * far + random() * 4 - 2,
+        z = f.z + f.out.z * far + random() * 4 - 2;
+      if (inLake(x, z) || paved(x, z, s * 0.5 + 1)) continue;
+      const y = top(x, z);
+      if (random() < 0.7)
+        add(6, x, y + s * 0.45, z, s * 0.55, s * 0.62, s * 0.55);
+      else add(1, x, y + s * 0.8, z, s * 0.36, s * 1.6, s * 0.36);
+    }
   const wire = [],
     utility = [];
   // Poles that would stand on a crossing road are left out.
@@ -485,6 +500,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     }
     return inside;
   }
+  const north = northJunction(scene, (p) => model.surface(p), paved, foot);
   const corner = southJunction(
     scene,
     centers[1],
@@ -497,6 +513,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
       ...gate.barriers,
       ...bridge.barriers,
       ...corner.barriers,
+      ...north.barriers,
     ],
     bridge,
     paint,

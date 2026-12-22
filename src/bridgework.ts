@@ -188,6 +188,7 @@ export function furnish(
     paint: [] as T.Matrix4[],
     orange: [] as T.Matrix4[],
     rail: [] as T.Matrix4[],
+    fence: [] as T.Matrix4[],
     post: [] as T.Matrix4[],
     band: [] as T.Matrix4[],
     pier: [] as T.Matrix4[],
@@ -299,6 +300,15 @@ export function furnish(
       // White parapet on the bridge only; a dark fence carries on south.
       const along = s[nearest(sign, a)];
       if (along > at[1]) continue;
+      // The northern approach has a dark two-rail fence instead.
+      if (along < at[0]) {
+        barriers.push(beam(a, b, 0.8, 0.1, 0.1, []));
+        beam(a, b, 0.95, 0.07, 0.07, lists.fence);
+        beam(a, b, 0.62, 0.07, 0.07, lists.fence);
+        const end = a.clone().add(forward.clone().multiplyScalar(0.09));
+        beam(a, end, 0.57, 0.09, 0.85, lists.fence);
+        continue;
+      }
       barriers.push(beam(a, b, 0.8, 0.1, 0.1, []));
       beam(a, b, 1.14, 0.12, 0.11, lists.rail);
       beam(a, b, 0.86, 0.07, 0.07, lists.rail);
@@ -348,6 +358,7 @@ export function furnish(
     paint: 0xf4f4ee,
     orange: 0xe89a2c,
     rail: 0xf1f3f4,
+    fence: 0x3a302b,
     post: 0x2b2f33,
     band: 0xf4f4f4,
     pier: 0xc3bfb4,
@@ -370,7 +381,7 @@ export function furnish(
   // Curved-arm street lamps, alternating sides about every 36 m.
   const lamps: T.Matrix4[] = [];
   for (let i = 8, sign = 1; i < pts.length - 8; i += 12, sign = -sign) {
-    if (!clear(i) || s[i] > at[1]) continue;
+    if (!clear(i) || s[i] > at[1] || s[i] < at[0]) continue;
     // The arm reaches from the outer edge towards the road.
     const inward = side[i].clone().multiplyScalar(-sign);
     lamps.push(
@@ -457,40 +468,12 @@ function southEnd(
   const foot = Math.min(land[end], pts[end].y - 4);
   const height = pts[end].y - 0.45 - foot;
   solid(concrete, end, 0, -0.45 - height / 2, [11.4, height, 1.2]);
-  for (let i = end + 1; i < pts.length - 1 && s[i] < at[1] + 90; i++) {
-    if (!clear(i) || !clear(i + 1)) break;
-    for (const sign of [-1, 1]) {
-      const w = (k: number) => sign * (KERB + 0.2 + out(k, sign));
-      const a = spot(i, w(i), 0),
-        b = spot(i + 1, w(i + 1), 0);
-      const way = b.clone().sub(a),
-        turn = Math.atan2(way.x, way.z),
-        pitch = -Math.atan2(way.y, Math.hypot(way.x, way.z));
-      for (const y of [0.95, 0.62]) {
-        const m = a.clone().lerp(b, 0.5);
-        dark.push(
-          new T.BoxGeometry(0.07, 0.07, way.length() + 0.02)
-            .rotateX(pitch)
-            .rotateY(turn)
-            .translate(m.x, m.y + y, m.z),
-        );
-      }
-      for (const t of [0, 0.5]) {
-        const p = a.clone().lerp(b, t);
-        dark.push(
-          new T.BoxGeometry(0.09, 0.85, 0.09).translate(p.x, p.y + 0.57, p.z),
-        );
-      }
-      barriers.push({
-        p: a
-          .clone()
-          .lerp(b, 0.5)
-          .setY(a.y + 0.55),
-        q: new T.Quaternion().setFromAxisAngle(up, turn),
-        length: way.length(),
-      });
-    }
-  }
+  let last = end;
+  while (last < pts.length - 2 && clear(last + 1) && s[last + 1] < at[1] + 90)
+    last++;
+  barriers.push(
+    ...darkFence(group, path, out, lambert, (i) => i > end && i <= last, clear),
+  );
   const stop = pts.findIndex((_, i) => i > end && !clear(i));
   const walk = (i: number) => i >= end && (stop < 0 || i < stop);
   group.add(
@@ -576,5 +559,55 @@ function southEnd(
   face.rotation.y = Math.atan2(-travel.x, -travel.z);
   face.position.addScaledVector(travel.normalize(), -0.1);
   group.add(face);
+  return barriers;
+}
+
+/** Two dark rails on posts along both kerbs of the chosen stretch. */
+function darkFence(
+  group: T.Group,
+  path: Path,
+  out: (i: number, sign: number) => number,
+  lambert: (color: number) => T.Material,
+  here: (i: number) => boolean,
+  clear: (i: number) => boolean,
+) {
+  const { pts, side } = path;
+  const barriers = [],
+    parts: T.BufferGeometry[] = [];
+  for (let i = 1; i < pts.length - 1; i++) {
+    if (!here(i) || !clear(i) || !clear(i + 1)) continue;
+    for (const sign of [-1, 1]) {
+      const spot = (k: number) =>
+        pts[k]
+          .clone()
+          .addScaledVector(side[k], sign * (KERB + 0.2 + out(k, sign)));
+      const a = spot(i),
+        b = spot(i + 1);
+      const way = b.clone().sub(a),
+        turn = Math.atan2(way.x, way.z),
+        pitch = -Math.atan2(way.y, Math.hypot(way.x, way.z));
+      const mid = a.clone().lerp(b, 0.5);
+      for (const y of [0.95, 0.62])
+        parts.push(
+          new T.BoxGeometry(0.07, 0.07, way.length() + 0.02)
+            .rotateX(pitch)
+            .rotateY(turn)
+            .translate(mid.x, mid.y + y, mid.z),
+        );
+      for (const t of [0, 0.5]) {
+        const p = a.clone().lerp(b, t);
+        parts.push(
+          new T.BoxGeometry(0.09, 0.85, 0.09).translate(p.x, p.y + 0.57, p.z),
+        );
+      }
+      barriers.push({
+        p: mid.clone().setY(a.y + 0.55),
+        q: new T.Quaternion().setFromAxisAngle(up, turn),
+        length: way.length(),
+      });
+    }
+  }
+  if (parts.length)
+    group.add(new T.Mesh(mergeGeometries(parts), lambert(0x3a302b)));
   return barriers;
 }

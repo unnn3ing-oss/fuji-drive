@@ -100,6 +100,24 @@ const FACES = {
       c.stroke();
     }
   },
+  // Keep left of the island; the yellow boards that point round a corner.
+  keepLeft(c) {
+    circle(c, 126, "#fff");
+    circle(c, 118, "#1757a6");
+    c.strokeStyle = c.fillStyle = "#fff";
+    c.lineWidth = 28;
+    c.beginPath();
+    c.moveTo(170, 66);
+    c.lineTo(104, 146);
+    c.stroke();
+    c.beginPath();
+    c.moveTo(62, 196);
+    c.lineTo(78, 118);
+    c.lineTo(140, 170);
+    c.fill();
+  },
+  boardRight: (c) => board(c, 1),
+  boardLeft: (c) => board(c, -1),
   // No U-turn, no parking or stopping, no overtaking.
   noUTurn(c) {
     ban(c, () => {
@@ -170,6 +188,22 @@ const FACES = {
     c.fill();
   },
 };
+function board(c, way: 1 | -1) {
+  c.fillStyle = "#f2c531";
+  c.fillRect(0, 48, 256, 160);
+  c.fillStyle = "#14161a";
+  c.save();
+  c.translate(128, 128);
+  c.scale(way, 1);
+  c.fillRect(-100, -20, 130, 40);
+  c.beginPath();
+  c.moveTo(20, -60);
+  c.lineTo(104, 0);
+  c.lineTo(20, 60);
+  c.fill();
+  c.restore();
+}
+
 /** A red-ringed prohibition: blue symbol, then the slash over it. */
 function ban(c, symbol: () => void) {
   circle(c, 126, "#fff");
