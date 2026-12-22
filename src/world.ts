@@ -1,6 +1,6 @@
 import { bridgeRoad } from "./bridge";
 import { junctions } from "./junction";
-import { makePath, groundHeight, flat } from "./network";
+import { makePath, groundHeight, flat, clearOfRoads } from "./network";
 import { poleFrame, cableSpan, pavement, asphaltMaterial } from "./roadside";
 import { lakeside, grassTexture, windows } from "./coast";
 import { markings } from "./markings";
@@ -155,9 +155,17 @@ export function build(scene, map, dem) {
   }
   const wire = [],
     utility = [];
-  const frames = pts.flatMap((point, i) =>
-    i % 12 === 0 ? [poleFrame(point, side[i])] : [],
-  );
+  // Poles that would stand on a crossing road are left out.
+  const frames = pts.flatMap((point, i) => {
+    if (i % 12) return [];
+    const frame = poleFrame(point, side[i]);
+    // The junction pads are wider than the roads that meet on them.
+    const blocked =
+      centers.some((c) => flat(c, frame.center) < 17) ||
+      (centers.some((c) => flat(c, point) < 60) &&
+        !clearOfRoads(frame.center, [bridge.path, ...links]));
+    return blocked ? [] : [frame];
+  });
   frames.forEach(({ center, arm, anchors }, i) => {
     const { x, z } = center;
     utility.push(

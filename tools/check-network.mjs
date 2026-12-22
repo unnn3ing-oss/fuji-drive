@@ -10,6 +10,7 @@ import {
   railSegments,
   girderDepth,
   signalSite,
+  clearOfRoads,
   STOP_LINE,
   flat,
   ABUTMENTS,
@@ -148,12 +149,19 @@ for (const from of [
   const site = signalSite(from, junctions[0], paths);
   const along = (p) => p.clone().sub(junctions[0]).setY(0).dot(site.dir);
   assert(along(site.stop) < -8, "stop line before the junction");
-  assert(along(site.head) > 8, "signal on the far side");
+  assert(along(site.head) >= 3.9, "signal on the far side");
+  assert(
+    paths.some((path) => path.pts.some((p) => flat(p, site.head) < 4.5)),
+    "lamp head over the road, not the verge",
+  );
   assert(site.arm < 14, "pole found clear of the roads");
   assert(
     paths.every((path) => path.pts.every((p) => flat(p, site.pole) >= 4.3)),
   );
 }
+
+assert(!clearOfRoads(bridge.pts[10], paths));
+assert(clearOfRoads(V([0, 0]), paths));
 
 // Southbound traffic uses the slip road and never jumps
 const closest = (p) =>

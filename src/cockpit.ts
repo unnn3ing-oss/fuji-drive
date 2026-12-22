@@ -396,7 +396,8 @@ export function steeringWheel(cabin: T.Group) {
   wheel.rotation.x = -0.436;
   return wheel;
 }
-export function instruments(cabin: T.Group) {
+// `squash` keeps the dials round in a cabin narrowed to fit a small car.
+export function instruments(cabin: T.Group, squash = 1) {
   const canvas = document.createElement("canvas");
   canvas.width = 1024;
   canvas.height = 512;
@@ -417,8 +418,8 @@ export function instruments(cabin: T.Group) {
   cabin.add(
     new T.Mesh(
       mergeGeometries([
-        screen(0.34, 0.113, eye.x, 0.336, -0.462, 1, edge, 1),
-        screen(0.226, 0.122, 0, 0.392, -0.4395, 318 / 1024, 0, edge),
+        screen(0.34, 0.113 * squash, eye.x, 0.336, -0.462, 1, edge, 1),
+        screen(0.226, 0.122 * squash, 0, 0.392, -0.4395, 318 / 1024, 0, edge),
       ]),
       new T.MeshBasicMaterial({ map: tex, toneMapped: false }),
     ),
@@ -468,9 +469,11 @@ export function instruments(cabin: T.Group) {
     c.fill();
     c.restore();
   }
-  return (gear, speed, rpm, blink, lights) => {
-    const now = new Date(),
-      clock = now.getHours() + ":" + String(now.getMinutes()).padStart(2, "0");
+  return (gear, speed, rpm, blink, lights, minutes) => {
+    const clock =
+      (Math.floor(minutes / 60) % 24) +
+      ":" +
+      String(minutes % 60).padStart(2, "0");
     const key = [gear, speed, rpm, blink, lights, clock].join("/");
     if (previous === key) return;
     previous = key;
