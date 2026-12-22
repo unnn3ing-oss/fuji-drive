@@ -25,11 +25,18 @@ export const LIMITS: [Point, Point, number][] = [
   [[1830, -189], [1976, 135], 50],
   [[1781, 1861], [1254, 1628], 40],
 ];
-export const NO_PASSING: [Point, Point] = [
-  [2050, 733],
-  [1413, 1789],
+// Solid yellow: the town section, and Route 137 from the bridge junction
+// through the tunnel (street photos).
+export const NO_PASSING: [Point, Point][] = [
+  [
+    [2050, 733],
+    [1413, 1789],
+  ],
+  [
+    [1692, 450],
+    [1552, 795],
+  ],
 ];
-
 /** Indices from a to b inclusive on a closed path of n points. */
 export function span(a: number, b: number, n: number) {
   const out = [];

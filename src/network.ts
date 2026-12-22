@@ -102,6 +102,11 @@ export function groundHeight(p: T.Vector3, bridge: Path) {
   return flat(p, q) < 7 && Math.abs(across) < 5.8 ? q.y : 0;
 }
 
+/** Whether a roadside post at p stands clear of every carriageway. */
+export function clearOfRoads(p: T.Vector3, paths: Path[], margin = 4.2) {
+  return paths.every((path) => path.pts.every((q) => flat(q, p) >= margin));
+}
+
 /** Guard rail pieces at a lateral offset, left open where roads meet. */
 export function railSegments(
   bridge: Path,
@@ -139,10 +144,13 @@ export function signalSite(
   const dir = junction.clone().sub(from).setY(0).normalize();
   const left = dir.clone().applyAxisAngle(new T.Vector3(0, 1, 0), Math.PI / 2);
   const stop = from.clone().addScaledVector(left, 1.62);
-  const head = junction
-    .clone()
-    .addScaledVector(dir, STOP_LINE)
-    .addScaledVector(left, 1.62);
+  const headAt = (beyond: number) =>
+    junction.clone().addScaledVector(dir, beyond).addScaledVector(left, 1.62);
+  const onRoad = (p: T.Vector3) =>
+    paths.some((path) => path.pts.some((q) => flat(q, p) < 4.5));
+  let beyond = STOP_LINE;
+  while (beyond > 4 && !onRoad(headAt(beyond))) beyond--;
+  const head = headAt(beyond);
   let arm = 3;
   const pole = () => head.clone().addScaledVector(left, arm);
   while (

@@ -73,10 +73,20 @@ export async function vehicle(scene, road, id: ModelId) {
   car.add(cabin);
   setPaint(spec.paint);
   frame(cabin);
-  const gauges = instruments(cabin),
+  // The cabin was drawn for a 1.7 m body; kei cars are 1.475 m wide.
+  const narrow = Math.min(1, spec.width / 1.695);
+  cabin.scale.x = narrow;
+  const gauges = instruments(cabin, narrow),
     wipe = wipers(cabin),
     rearViews = mirrors(cabin);
   const wheel = steeringWheel(cabin);
+  // The wheel keeps its real, round size.
+  const column = new T.Group();
+  column.position.copy(wheel.position);
+  column.scale.x = 1 / narrow;
+  wheel.position.set(0, 0, 0);
+  cabin.add(column);
+  column.add(wheel);
   const headlight = new T.SpotLight(0xfff2d6, 0, 48, 0.5, 0.55, 1.3);
   headlight.position.set(0, 0.2, front - 0.1);
   headlight.target.position.set(0, -0.65, -12);
@@ -127,7 +137,7 @@ export async function vehicle(scene, road, id: ModelId) {
     const a = body.linvel();
     return Math.hypot(a.x, a.z);
   }
-  function accessories(t, indicator, lights, wiper, dt, gear, rpm) {
+  function accessories(t, indicator, lights, wiper, dt, gear, rpm, minutes) {
     wipe(dt, wiper);
     gauges(
       gear,
@@ -135,6 +145,7 @@ export async function vehicle(scene, road, id: ModelId) {
       rpm,
       t % 900 < 450 ? indicator : 0,
       lights,
+      minutes,
     );
     headlight.intensity = lights ? 95 : 0;
     const blink = t % 900 < 450;
@@ -182,11 +193,15 @@ export async function vehicle(scene, road, id: ModelId) {
     }
     movers.forEach((actor, i) => {
       const { pos, forward } = road.flow.cars[i];
-      actor.setNextKinematicTranslation(vec(pos.x, 0.61, pos.z));
+      actor.setNextKinematicTranslation(vec(pos.x, pos.y + 0.6, pos.z));
       actor.setNextKinematicRotation(
-        new T.Quaternion().setFromAxisAngle(
-          vec(0, 1, 0),
-          Math.atan2(-forward.x, -forward.z),
+        new T.Quaternion().setFromEuler(
+          new T.Euler(
+            Math.atan2(forward.y, Math.hypot(forward.x, forward.z)),
+            Math.atan2(-forward.x, -forward.z),
+            0,
+            "YXZ",
+          ),
         ),
       );
     });

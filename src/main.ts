@@ -427,7 +427,10 @@ async function start() {
             (p) => p?.mapping === "standard",
           )
         : undefined;
-    v.accessories(t, indicator, lights, wiper, dt, gear, rpm());
+    // Dash clock: the time of day of the chosen light, running on from there.
+    const minutes =
+      [720, 410, 980][$("#light").selectedIndex] + Math.floor(t / 60000);
+    v.accessories(t, indicator, lights, wiper, dt, gear, rpm(), minutes);
     while (acc >= 1 / 60) {
       traffic.flow.advance(
         1 / 60,
@@ -457,7 +460,7 @@ async function start() {
     );
     if (drive) {
       camera.position
-        .copy(chase ? vec(0, 2.6, 6) : eye.clone())
+        .copy(chase ? vec(0, 2.6, 6) : eye.clone().multiply(v.cabin.scale))
         .applyQuaternion(v.car.quaternion)
         .add(v.car.position);
       camera.quaternion.copy(v.car.quaternion).multiply(rot);
@@ -512,7 +515,10 @@ async function start() {
       v.car.visible = false;
       const { target, cam, s, mount } = mirrors[mirrorIndex++ % 3];
       cam.position.copy(
-        (s === 0 ? vec(0, 0.92, 1.58) : mount.position.clone())
+        (s === 0
+          ? vec(0, 0.92, 1.58)
+          : mount.position.clone().multiply(v.cabin.scale)
+        )
           .applyQuaternion(v.car.quaternion)
           .add(v.car.position),
       );

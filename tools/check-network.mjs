@@ -10,6 +10,7 @@ import {
   railSegments,
   girderDepth,
   signalSite,
+  clearOfRoads,
   STOP_LINE,
   flat,
   ABUTMENTS,
@@ -148,12 +149,19 @@ for (const from of [
   const site = signalSite(from, junctions[0], paths);
   const along = (p) => p.clone().sub(junctions[0]).setY(0).dot(site.dir);
   assert(along(site.stop) < -8, "stop line before the junction");
-  assert(along(site.head) > 8, "signal on the far side");
+  assert(along(site.head) >= 3.9, "signal on the far side");
+  assert(
+    paths.some((path) => path.pts.some((p) => flat(p, site.head) < 4.5)),
+    "lamp head over the road, not the verge",
+  );
   assert(site.arm < 14, "pole found clear of the roads");
   assert(
     paths.every((path) => path.pts.every((p) => flat(p, site.pole) >= 4.3)),
   );
 }
+
+assert(!clearOfRoads(bridge.pts[10], paths));
+assert(clearOfRoads(V([0, 0]), paths));
 
 // Southbound traffic uses the slip road and never jumps
 const closest = (p) =>
@@ -188,6 +196,40 @@ for (let t = 0; t < 60 * 600; t++) {
     assert(!(crossed && red > 180), "ran the red at " + t);
   });
 }
+// Lane graph: cars turn onto the bridge and back, obey it, and never lock up.
+const bypass = makePath("bypass", sample(world.edges[2].pts, false).pts);
+const fork = closest(bypass.pts[0]),
+  join = detour.to;
+const full = trafficModel(
+  ring,
+  [],
+  0,
+  { from: fork, to: join, direction: 1, pts: bypass.pts },
+  { at: detour.from, bridge, stub, fork, join, slip },
+);
+const turns = ["inF", "ringB"].flatMap((id) => full.lanes[id].next);
+assert.equal(turns.filter((m) => m.yieldTo).length, 1, "one yielding turn");
+const seen = new Set(),
+  still = full.cars.map(() => 0);
+let held = 0;
+for (let step = 0; step < 60 * 900; step++) {
+  const before = full.cars.map((c) => [c.pos, c.lane, c.s]);
+  full.advance(1 / 60, []);
+  held = full.phase(true) === "red" ? held + 1 : 0;
+  full.cars.forEach((c, i) => {
+    const [pos, was, s] = before[i];
+    seen.add(c.lane.id);
+    if (was.id !== "south" || c.lane.id !== "north")
+      assert(c.pos.distanceTo(pos) < 0.6, `car ${i} jumped on ${c.lane.id}`);
+    still[i] = c.speed < 0.05 ? still[i] + 1 : 0;
+    assert(still[i] < 60 * 90, `car ${i} stuck on ${c.lane.id} at ${c.s}`);
+    if (held > 180 && was.id === "north" && c.lane.id !== "north")
+      assert(was.at.at(-1) - s <= 1.5, "bridge car ran the red");
+  });
+}
+for (const id of ["onF", "onB", "offF", "offB", "slipF", "throughF", "inF"])
+  assert(seen.has(id), "unused lane " + id);
+
 console.log("network ok", {
   bridge: Math.round(bridgeData.length),
   deck: +mid.y.toFixed(2),

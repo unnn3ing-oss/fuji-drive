@@ -11,7 +11,7 @@ import {
 } from "./network";
 import { trafficModel } from "./traffic";
 import { buildExterior } from "./vehicles";
-import { roadSign } from "./markings";
+import { roadSign, laneArrow } from "./markings";
 import { setback } from "./rules";
 const up = new T.Vector3(0, 1, 0),
   forward = new T.Vector3(0, 0, 1);
@@ -74,19 +74,27 @@ export function installTraffic(scene, road, origin) {
     index,
     setback: setback(index, road.paint.crossings, n),
   }));
-  const flow = trafficModel(road, [at, ...ringSignals], origin, {
-    from: at,
-    to: road.closest(slipEnd),
-    direction: 1,
-    pts: road.paths[2].pts,
-  });
+  const ramp = road.paths[2],
+    bypass = road.paths[4];
+  const fork = road.closest(bypass.pts[0]),
+    join = road.closest(slipEnd);
+  const flow = trafficModel(
+    road,
+    ringSignals,
+    origin,
+    { from: fork, to: join, direction: 1, pts: bypass.pts },
+    { at, bridge, stub: road.paths[3], fork, join, slip: ramp },
+  );
   const lamps = [];
   const signalGroup = new T.Group();
   scene.add(signalGroup);
   const steel = new T.MeshLambertMaterial({ color: 0x8b9296 }),
     casing = new T.MeshLambertMaterial({ color: 0x565d63 });
   const lens = new T.CircleGeometry(0.15, 16);
+  // The posts at the bridge junction are painted brown, as in street photos.
+  const brown = new T.MeshLambertMaterial({ color: 0x6b4535 });
   function signal(from: T.Vector3, node: T.Vector3, onBridge: boolean) {
+    const post = node === north ? brown : steel;
     const { dir, stop, head, arm } = signalSite(from, node, road.paths);
     const yaw = Math.atan2(-dir.x, -dir.z);
     // Local +Z faces the driver and local -X is the driver's left.
@@ -99,8 +107,8 @@ export function installTraffic(scene, road, origin) {
       root.add(mesh);
       return mesh;
     };
-    part(new T.CylinderGeometry(0.11, 0.14, 6, 10), steel, -arm, 3, -0.12);
-    part(new T.BoxGeometry(arm, 0.1, 0.1), steel, -arm / 2, 5.45, -0.12);
+    part(new T.CylinderGeometry(0.11, 0.14, 6, 10), post, -arm, 3, -0.12);
+    part(new T.BoxGeometry(arm, 0.1, 0.1), post, -arm / 2, 5.45, -0.12);
     part(new T.BoxGeometry(1.25, 0.45, 0.16), casing, 0, 5.15, 0);
     // Japanese horizontal heads: green left, amber centre, red right.
     for (const [j, phase] of ["green", "amber", "red"].entries()) {
@@ -143,6 +151,28 @@ export function installTraffic(scene, road, origin) {
         road.at(index),
         false,
       );
+  // Lane arrows on the approaches: ring index, travel direction, movements.
+  for (const [index, direction, ways] of [
+    [at - 9, 1, "S"],
+    [at + 9, -1, "LR"],
+    [fork - 7, 1, "LS"],
+  ] as const) {
+    const p = road.at(index),
+      way = road
+        .at(index + direction)
+        .clone()
+        .sub(p)
+        .normalize();
+    const lane = new T.Vector3(way.z, 0, -way.x);
+    scene.add(laneArrow(p.clone().addScaledVector(lane, 1.62), way, ways));
+  }
+  {
+    // Bridge approach heading north-east: straight on, or right to the south.
+    const p = bridge.pts[9],
+      way = bridge.pts[8].clone().sub(p).normalize();
+    const lane = new T.Vector3(way.z, 0, -way.x).setY(0).normalize();
+    scene.add(laneArrow(p.clone().addScaledVector(lane, 1.62), way, "SR"));
+  }
   // Wrong-way warning where the one-way slip leaves and rejoins the ring.
   const slip = road.paths[2].pts,
     travel = slip[1].clone().sub(slip[0]).normalize(),
@@ -178,7 +208,10 @@ export function installTraffic(scene, road, origin) {
       mesh.visible = view.distanceToSquared(car.pos) < 380 ** 2;
       if (!mesh.visible) continue;
       mesh.position.copy(car.pos);
-      mesh.rotation.y = Math.atan2(-car.forward.x, -car.forward.z);
+      const f = car.forward;
+      mesh.rotation.order = "YXZ";
+      mesh.rotation.y = Math.atan2(-f.x, -f.z);
+      mesh.rotation.x = Math.atan2(f.y, Math.hypot(f.x, f.z));
       rearLamps.emissive.set(car.speed < 4 ? 0xff1a10 : 0x330000);
     }
   }

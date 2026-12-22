@@ -1,6 +1,6 @@
 # Fuji Drive 開發交接
 
-先讀 [README](README.md) 和 [開發計畫](docs/ROADMAP.md)。本檔記錄 v0.3.5 的設計與限制，不需取得舊對話或原開發機即可接手。
+先讀 [README](README.md) 和 [開發計畫](docs/ROADMAP.md)。本檔記錄 v0.3.6 的設計與限制，不需取得舊對話或原開發機即可接手。
 
 ## 協作方式
 
@@ -45,8 +45,9 @@ CHROMIUM="$(node -p "require('playwright').chromium.executablePath()")" URL=http
 | src/vehicles.ts | 四款車外型（玩家高模、AI 低模）。不放任何廠徽、車名。換車會重新載入頁面。車艙共用，尚未依車款分開。 |
 | src/rules.ts、src/markings.ts | 號誌、斑馬線、速限、超車禁止路段的座標，以及日本制式標線與標誌的畫法。只放有資料依據的項目；黃實線範圍為航照推定。 |
 | src/world.ts、src/roadside.ts、src/coast.ts | 封閉環線、道路與標線、植被與房屋分區、北岸設施。橫臂和線段共用接點。道路封口需要額外 UV 行。 |
+| src/scenery.ts、src/hills.ts | 沿線 6 座隧道（含碰撞）、大橋北端步道與欄杆；沿湖山體依 DEM 重建（15 m 網格，靠路切成擋土牆）。地形模組把湖周壓平，只有這裡補回高度。建置在主執行緒，改查詢方式前先量時間。隧道位置依 OSM，尺寸為估計。 |
 | src/network.ts、src/junction.ts、tools/network.py | 橋面標高、道路查詢與重置容許值、路口鋪面與導流線。network.py 只改寫 world.json 兩端路口，需傳入 OSM 區塊目錄。 |
-| src/bridge.ts、src/traffic.ts | 升高橋面、橋墩、護欄、號誌與雙向環湖車流。南向車在北端改走單行匝道。車輛索引按環線每約 3 m 一點換算，變更取樣密度需一起修改速度與停車距離。橋面不可首尾相接。 |
+| src/bridge.ts、src/traffic.ts | 升高橋面、橋墩、護欄、號誌與雙向環湖車流。車流走車道圖（traffic.ts）：南向直行走左轉專用匝道，轉上大橋的車走路口；大橋往南走小匝道。車輛索引按環線每約 3 m 一點換算，變更取樣密度需一起修改速度與停車距離。橋面不可首尾相接。 |
 | src/worker.ts、src/terrain.ts | 背景讀取 world.json 和 dem.bin。地圖 X 向東，Y 向上，Z 向南，單位為公尺。標高為 801 × 801 小端序 uint16。 |
 | src/photo.ts | PNG 下載和 IndexedDB。本機照片依網頁來源隔離，localhost 與 GitHub Pages 不共用。 |
 | src/bench.ts、src/comparison.ts | 獨立合成效能測試。Babylon.js 是比較用途，實際遊戲走 Three.js。 |
@@ -62,6 +63,6 @@ CHROMIUM="$(node -p "require('playwright').chromium.executablePath()")" URL=http
 ## 尚未解決的風險
 
 - 地形在湖岸人工整平，鋪面是程式生成的深色透水柏油，號誌依日本慣例裝在路口對側（燈柱外形與時相未查證）。大橋與引道有實測標高和三角網格碰撞，其他路段地面仍是平的（真實湖岸高出湖面數公尺）。大橋外觀依使用者提供的街景照片，橋墩間距、梁高、拱起量、引道坡線為目測推定。橋上細部在 src/bridgework.ts。道路中心線和連通性來自 OSM，路寬、停車位置、號誌、速限、電桿與建物為示意，不能用於導航。更新 OSM 時需確認橋梁 way 26186130 和湖泊 relation 2313174 仍有效。
-- AI 沿環線行進，尚不轉入橋面。固定號誌週期與簡化跟車沒有完整路權、換道或事故處理。玩家離道路中心過遠會回到附近道路。建物、樹木和多數路邊設施尚無碰撞。步行無完整角色碰撞。
+- AI 只在大橋北端轉彎，大橋南端盡頭以消失再出現處理。固定號誌週期與簡化跟車沒有完整路權、換道或事故處理。玩家離道路中心過遠會回到附近道路。建物、樹木和多數路邊設施尚無碰撞。步行無完整角色碰撞。
 - 實機 Safari、Firefox、MacBook 長時間幀率、手把與 4K 相片仍需驗證。相簿無匯出全部或雲端備份。音效為合成引擎音。新裝置預設靜音，音量存 localStorage 的 fuji-volume。
 - 資料授權見 public/ATTRIBUTIONS.md，地理資料和素材不套用程式碼 MIT 授權。未採用 PLATEAU 城市模型，後續先重查富士河口湖町資料覆蓋與授權。

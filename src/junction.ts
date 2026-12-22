@@ -76,21 +76,70 @@ export function hatching(path: Path, center: T.Vector3) {
   return out;
 }
 
+/**
+ * Dashed guide lines carrying each centre line through the north junction, and
+ * the hatched wedge between them on the bridge side, as in the aerial photo.
+ */
+export function guides(ring: Path, bridge: Path, center: T.Vector3) {
+  const out: T.Matrix4[] = [];
+  const n = ring.pts.length;
+  let node = 0;
+  ring.pts.forEach((p, i) => {
+    if (flat(p, center) < flat(ring.pts[node], center)) node = i;
+  });
+  const deck = bridge.pts[4];
+  const arm = (k: number) => ring.pts[(node + k + n) % n];
+  // The arm most nearly opposite the bridge is the straight road.
+  const bend = (p: T.Vector3) =>
+    p.clone().sub(center).normalize().dot(deck.clone().sub(center).normalize());
+  const [straight, turn] =
+    bend(arm(4)) < bend(arm(-4)) ? [arm(4), arm(-4)] : [arm(-4), arm(4)];
+  const curve = (end: T.Vector3) =>
+    new T.QuadraticBezierCurve3(deck, center, end);
+  const main = curve(straight),
+    branch = curve(turn);
+  const bar = (a: T.Vector3, b: T.Vector3, width: number) =>
+    out.push(
+      new T.Matrix4().compose(
+        a.clone().lerp(b, 0.5).setY(0.026),
+        new T.Quaternion().setFromAxisAngle(
+          new T.Vector3(0, 1, 0),
+          Math.atan2(b.x - a.x, b.z - a.z),
+        ),
+        new T.Vector3(width, 0.008, a.distanceTo(b)),
+      ),
+    );
+  for (const c of [main, branch]) {
+    const steps = Math.round(c.getLength() / 1.5);
+    for (let i = 0; i < steps; i += 2)
+      bar(c.getPointAt(i / steps), c.getPointAt((i + 1) / steps), 0.12);
+  }
+  for (let t = 0.04; t < 0.6; t += 0.05) {
+    const a = main.getPoint(t),
+      b = branch.getPoint(t + 0.04),
+      gap = a.distanceTo(b);
+    if (gap < 0.7 || gap > 4) continue;
+    bar(a.clone().lerp(b, 0.1), a.clone().lerp(b, 0.9), 0.3);
+  }
+  return out;
+}
+
 export function junctions(
   scene: T.Scene,
   material: T.Material,
   paths: Path[],
   centers: T.Vector3[],
 ) {
-  const [, bridge, slip, stub] = paths;
+  const [ring, bridge, slip, stub, bypass] = paths;
   for (const center of centers.slice(0, 2))
     scene.add(new T.Mesh(junctionPad(center, paths, 13), material));
-  for (const path of [slip, stub]) {
+  for (const path of [slip, stub, bypass]) {
     const mesh = new T.Mesh(pavement(path.pts, path.side, false), material);
     mesh.position.y = -0.003;
     scene.add(mesh);
   }
   const paint = [
+    ...guides(ring, bridge, centers[0]),
     ...hatching(bridge, centers[0]),
     ...hatching(bridge, centers[1]),
     ...hatching(stub, centers[1]),
