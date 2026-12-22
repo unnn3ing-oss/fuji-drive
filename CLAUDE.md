@@ -1,6 +1,6 @@
 # Fuji Drive 開發交接
 
-先讀 [README](README.md) 和 [開發計畫](docs/ROADMAP.md)。本檔記錄 v0.3.7 的設計與限制，不需取得舊對話或原開發機即可接手。
+先讀 [README](README.md) 和 [開發計畫](docs/ROADMAP.md)。本檔記錄 v0.3.8 的設計與限制，不需取得舊對話或原開發機即可接手。
 
 ## 協作方式
 
@@ -47,6 +47,7 @@ CHROMIUM="$(node -p "require('playwright').chromium.executablePath()")" URL=http
 | src/world.ts、src/roadside.ts、src/coast.ts | 封閉環線、道路與標線、植被與房屋分區、北岸設施。橫臂和線段共用接點。道路封口需要額外 UV 行。 |
 | src/scenery.ts、src/hills.ts | 沿線 6 座隧道（含碰撞）、大橋北端步道與欄杆；沿湖山體依 DEM 重建（15 m 網格，靠路切成草坡）。地形模組把湖周壓平，只有這裡補回高度。建置在主執行緒，改查詢方式前先量時間。隧道位置依 OSM，尺寸為估計。 |
 | src/elevation.ts、src/ground.ts、tools/elevation.py | 道路高低差。public/profile.json 是各路段沿弧長的實測標高，public/ground.bin 是道路周邊 15 m 地面格點（皆由 tools/elevation.py 從 GSI 圖磚產生，參數是圖磚快取目錄）。地面是一張無重疊的四分樹網格，近路加密；路塹一律是草坡，由地形推生成的擋土牆已移除（沿線實際擋土牆未查證）。改高度函式後跑 tools/check-profile.mjs（蓋住路面、破洞、裂縫、碎三角、坡度）。改道路、路口或碰撞後跑 tools/check-collision.mjs（碰撞面與路面高度一致、路口無破洞、路口轉向實車模擬）。 |
+| src/south.ts | 大橋南端路口：路口內標線、護欄、石牆、號誌桿（靜態）、標誌與轉角建物。建物輪廓依 OSM，其餘依 2024-10 街景與航照估計。 |
 | src/tunnels.ts | 隧道洞口座標。tools/elevation.py 有同一份清單，需同步修改。 |
 | src/network.ts、src/junction.ts、tools/network.py | 橋面標高、道路查詢與重置容許值、路口鋪面與導流線。network.py 只改寫 world.json 兩端路口，需傳入 OSM 區塊目錄。 |
 | src/bridge.ts、src/traffic.ts | 升高橋面、橋墩、護欄、號誌與雙向環湖車流。車流走車道圖（traffic.ts）：南向直行走左轉專用匝道，轉上大橋的車走路口；大橋往南走小匝道。車輛索引按環線每約 3 m 一點換算，變更取樣密度需一起修改速度與停車距離。橋面不可首尾相接。 |

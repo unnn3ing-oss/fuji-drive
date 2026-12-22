@@ -21,6 +21,7 @@ import { poleFrame, cableSpan, pavement, asphaltMaterial } from "./roadside";
 import { lakeside, grassTexture, windows } from "./coast";
 import { markings } from "./markings";
 import { scenery } from "./scenery";
+import { southJunction, southCovered } from "./south";
 import { NO_PASSING, NORTH_STOPS, NORTH, LAKESIDE, span } from "./rules";
 import * as T from "three/webgpu";
 import { terrain, farHeight } from "./terrain";
@@ -296,7 +297,11 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
       ) ||
       (centers.some((c) => flat(c, point) < 60) &&
         !clearOfRoads(frame.center, [bridge.path, ...links]));
-    return blocked || gate.covered(point.x, point.z) ? [] : [frame];
+    return blocked ||
+      gate.covered(point.x, point.z) ||
+      southCovered(frame.center.x, frame.center.z)
+      ? []
+      : [frame];
   });
   frames.forEach(({ center, arm, anchors }, i) => {
     const { x, z } = center;
@@ -341,7 +346,8 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     if (junction(p)) continue;
     if (i % 4 === 0) {
       const t = p.clone().addScaledVector(side[i], 9 + random() * 18);
-      if (!nearBridge(t) && !gate.covered(t.x, t.z)) tree(t.x, t.z);
+      if (!nearBridge(t) && !gate.covered(t.x, t.z) && !southCovered(t.x, t.z))
+        tree(t.x, t.z);
     }
     if (i % 2 === 0) {
       const r = p.clone().addScaledVector(side[i], -4);
@@ -361,6 +367,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     if (
       safe(x, z) &&
       !gate.covered(x, z) &&
+      !southCovered(x, z) &&
       Math.abs(z) < 2600 &&
       !(x > -490 && x < -320 && z > -400 && z < -210)
     ) {
@@ -478,8 +485,19 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     }
     return inside;
   }
+  const corner = southJunction(
+    scene,
+    centers[1],
+    (p) => model.surface(p),
+    paved,
+  );
   return {
-    barriers: [...coast.barriers, ...gate.barriers, ...bridge.barriers],
+    barriers: [
+      ...coast.barriers,
+      ...gate.barriers,
+      ...bridge.barriers,
+      ...corner.barriers,
+    ],
     bridge,
     paint,
     paths,

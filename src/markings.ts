@@ -100,6 +100,54 @@ const FACES = {
       c.stroke();
     }
   },
+  // No U-turn, no parking or stopping, no overtaking.
+  noUTurn(c) {
+    ban(c, () => {
+      c.beginPath();
+      c.moveTo(154, 196);
+      c.lineTo(154, 108);
+      c.arc(128, 108, 26, 0, Math.PI, true);
+      c.lineTo(102, 164);
+      c.stroke();
+      c.beginPath();
+      c.moveTo(78, 150);
+      c.lineTo(102, 190);
+      c.lineTo(126, 150);
+      c.fill();
+    });
+  },
+  noStopping(c) {
+    circle(c, 126, "#fff");
+    circle(c, 120, "#cb302d");
+    circle(c, 96, "#1757a6");
+    c.strokeStyle = "#cb302d";
+    c.lineWidth = 22;
+    for (const [a, b] of [
+      [60, 196],
+      [196, 60],
+    ]) {
+      c.beginPath();
+      c.moveTo(a, 60);
+      c.lineTo(b, 196);
+      c.stroke();
+    }
+  },
+  noOvertaking(c) {
+    ban(c, () => {
+      for (const x of [98, 158]) {
+        c.beginPath();
+        c.moveTo(x, 194);
+        c.lineTo(x, x === 98 ? 96 : 130);
+        if (x === 158) c.lineTo(112, 92);
+        c.stroke();
+      }
+      c.beginPath();
+      c.moveTo(72, 108);
+      c.lineTo(98, 62);
+      c.lineTo(124, 108);
+      c.fill();
+    });
+  },
   // 303 no entry
   noEntry(c) {
     circle(c, 126, "#fff");
@@ -122,6 +170,21 @@ const FACES = {
     c.fill();
   },
 };
+/** A red-ringed prohibition: blue symbol, then the slash over it. */
+function ban(c, symbol: () => void) {
+  circle(c, 126, "#fff");
+  circle(c, 120, "#cb302d");
+  circle(c, 96, "#fff");
+  c.strokeStyle = c.fillStyle = "#1757a6";
+  c.lineWidth = 16;
+  symbol();
+  c.strokeStyle = "#cb302d";
+  c.lineWidth = 18;
+  c.beginPath();
+  c.moveTo(62, 62);
+  c.lineTo(194, 194);
+  c.stroke();
+}
 function limitFace(c, text: string) {
   circle(c, 126, "#fff");
   circle(c, 120, "#cb302d");

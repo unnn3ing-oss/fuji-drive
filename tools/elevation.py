@@ -235,24 +235,27 @@ if "bridge-south" not in level:
 south = level["bridge-south"]
 level["slip-end"] = float(h[nearest(ring, nodes["slip-end"])[0]])
 
-# The bridge approaches lie on land: follow the tiles up to the abutments,
-# whose deck heights are measured (the same figures as src/network.ts).
+# The bridge approaches, up to the abutments, whose deck heights are measured
+# (the same figures as src/network.ts).
 pts, s = even(world["bridge"], False, 3)
 measured = measure(pts, s, False)
 along = np.arange(len(pts)) * s
 ends = [nearest(pts, np.array(v))[0] for v in world["abutments"]]
 a = measured.copy()
-for abutment, deck, node, run in (
-    (ends[0], 837.75, "bridge-north", slice(0, ends[0] + 1)),
-    (ends[1], 838.42, "bridge-south", slice(ends[1], None)),
-):
-    part = smooth(measured[run], False, s, 12)
-    d = along[run]
-    # Level beside the junction, and onto the abutment at its own height.
-    k = ease((np.abs(d - (0 if node == "bridge-north" else along[-1])) - FLAT) / 30)
-    part = part * k + level[node] * (1 - k)
-    j = ease(np.abs(d - along[abutment]) / 50)
-    a[run] = part * j + deck * (1 - j)
+# North: follow the tiles. The ring runs alongside at the same height, so the
+# approach cannot be raised away from it.
+run = slice(0, ends[0] + 1)
+d = along[run]
+k = ease((d - FLAT) / 30)
+part = smooth(measured[run], False, s, 12) * k + level["bridge-north"] * (1 - k)
+j = ease(np.abs(d - along[ends[0]]) / 50)
+a[run] = part * j + 837.75 * (1 - j)
+# South: a gentle grade, eased in at the junction. The tiles here read the
+# wooded mound and the road passing underneath, which made a 0.9 m hump.
+run = slice(ends[1], None)
+d, L = along[-1] - along[run], along[-1] - along[ends[1]]
+t = np.clip((d / L) ** 1.2, 0, 1)
+a[run] = level["bridge-south"] + (838.42 - level["bridge-south"]) * t
 a[ends[0] : ends[1] + 1] = np.linspace(837.75, 838.42, ends[1] - ends[0] + 1)
 
 paths = {"ring": h, "bridge": a}
