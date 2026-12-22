@@ -86,7 +86,10 @@ export function installTraffic(scene, road, origin) {
   const fork = road.closest(bypass.pts[0]),
     join = road.closest(slipEnd);
   // Posts keep off the junction surfaces as well as the carriageways.
-  const paved = roadway(road.paths, junctionAreas(road.junctions[1]));
+  const paved = roadway(road.paths, [
+    ...junctionAreas(road.junctions[1]),
+    ...NORTH.fill,
+  ]);
   const flow = trafficModel(
     road,
     ringSignals,
@@ -212,13 +215,19 @@ export function installTraffic(scene, road, origin) {
     const lane = new T.Vector3(way.z, 0, -way.x);
     scene.add(laneArrow(p.clone().addScaledVector(lane, across), way, ways));
   }
-  {
-    // Bridge approach heading north-east: straight on, or right to the south.
-    const p = bridge.pts[11],
-      way = bridge.pts[10].clone().sub(p).normalize();
-    const lane = new T.Vector3(way.z, 0, -way.x).setY(0).normalize();
-    // Kept clear of the hatched median beside it.
-    scene.add(laneArrow(p.clone().addScaledVector(lane, 2.05), way, "SR"));
+  // Bridge approach heading north-east: one lane, straight on or right, until
+  // it parts into a lane for each.
+  for (const [index, w, ways] of [
+    [34, -1.62, "SR"],
+    [20, -1.62, "S"],
+    [20, 1.5, "R"],
+    [12, -1.62, "S"],
+    [12, 1.5, "R"],
+  ] as const) {
+    const p = bridge.pts[index],
+      way = bridge.pts[index - 1].clone().sub(p).normalize();
+    const to = new T.Vector3(way.z, 0, -way.x).setY(0).normalize();
+    scene.add(laneArrow(p.clone().addScaledVector(to, -w), way, ways));
   }
   // Signs stand near the junctions and are hidden far from them.
   const signs = new T.Group();

@@ -1,3 +1,4 @@
+import { northShift } from "./rules";
 // Everything on and under the deck, modelled after street photos of the real
 // bridge. Dimensions not visible in a source are estimates.
 import * as T from "three/webgpu";
@@ -144,17 +145,20 @@ export function furnish(
     steel = lambert(0xdde5ee);
   // Beside the south junction the kerbs and walks move out around its
   // widened surface. The bridge's +side is the south-east.
-  const surface = junctionAreas(junctions[1])[2];
+  const areas = junctionAreas(junctions[1]),
+    surfaces = [areas[2], areas[3]];
   const moved = [-1, 1].map((sign) =>
     pts.map((p, i) => {
       let w = KERB;
-      if (flat(p, junctions[1]) < 90)
+      if (flat(p, junctions[1]) < 90 || flat(p, junctions[0]) < 100)
         while (
           w < 16 &&
-          inPolygon(
-            p.x + side[i].x * sign * w,
-            p.z + side[i].z * sign * w,
-            surface,
+          surfaces.some((o) =>
+            inPolygon(
+              p.x + side[i].x * sign * w,
+              p.z + side[i].z * sign * w,
+              o,
+            ),
           )
         )
           w += 0.1;
@@ -162,9 +166,21 @@ export function furnish(
     }),
   );
   const out = (i: number, sign: number) => moved[sign < 0 ? 0 : 1][i];
+  // Beside the widened north approach the hill side has a bare kerb and
+  // gravel: no footway and no fence.
+  const bare = (i: number, sign: number) =>
+    sign > 0 && flat(pts[i], junctions[0]) < 100;
   for (const sign of [-1, 1]) {
     const w = (v: number) => (i: number) => (v + out(i, sign)) * sign;
-    add(ribbon(path, clear, [w(KERB), top(0.16)], [w(5.7), top(0.16)]), paving);
+    add(
+      ribbon(
+        path,
+        (i) => clear(i) && !bare(i, sign),
+        [w(KERB), top(0.16)],
+        [w(5.7), top(0.16)],
+      ),
+      paving,
+    );
     add(ribbon(path, clear, [w(KERB), top(0)], [w(KERB), top(0.16)]), stone);
     add(ribbon(path, raised, [w(5.7), top(0.16)], [w(5.7), top(-0.45)]), stone);
     // Girder web, set back under the slab: abutment walls where on land.
@@ -238,14 +254,24 @@ export function furnish(
     if (!clear(i) || !clear(i + 1)) continue;
     const a = pts[i],
       b = pts[i + 1];
-    for (const w of [-3.25, 3.25])
-      beam(offset(i, w), offset(i + 1, w), 0.022, 0.15, 0.01, lists.paint);
+    // Towards the north junction the hill side and centre line move out.
+    const shift = (k: number) => northShift(flat(junctions[0], pts[k]));
+    for (const w of [-3.25, 3.25]) {
+      const at = (k: number) => offset(k, w + (w > 0 ? shift(k) : 0));
+      beam(at(i), at(i + 1), 0.022, 0.15, 0.01, lists.paint);
+    }
     // Solid orange centre line with flexible posts, outside the hatched ends.
-    // Only the north end has a hatched median, tapering into this line.
     const north = flat(junctions[0], a);
-    const hatched = north > HATCH[0] - 1 && north < HATCH[1] - 1;
-    if (!hatched) {
-      beam(a, b, 0.024, 0.3, 0.01, lists.orange);
+    const widened = north < HATCH[1] - 1;
+    beam(
+      offset(i, shift(i)),
+      offset(i + 1, shift(i + 1)),
+      0.024,
+      0.3,
+      0.01,
+      lists.orange,
+    );
+    if (!widened) {
       if (i % 3 === 0) {
         block(lists.post, a.clone().setY(a.y + 0.38), i, 0.1, 0.75, 0.1);
         for (const y of [0.6, 0.7])
@@ -255,8 +281,10 @@ export function furnish(
     // Kerb collision: taller than the visible kerb so the car cannot mount it.
     for (const w of [-KERB, KERB]) {
       const sign = Math.sign(w),
-        p = offset(i, w + sign * out(i, sign)),
-        q = offset(i + 1, w + sign * out(i + 1, sign));
+        // A little outside the kerb face, clear of the widened paving.
+        spare = bare(i, sign) ? 0.25 : 0,
+        p = offset(i, w + sign * (out(i, sign) + spare)),
+        q = offset(i + 1, w + sign * (out(i + 1, sign) + spare));
       if (p.y - land[i] > 1) barriers.push(beam(p, q, 0.45, 0.001, 0.001, []));
     }
     // Girder stiffeners every third segment.
@@ -299,7 +327,7 @@ export function furnish(
     )) {
       // White parapet on the bridge only; a dark fence carries on south.
       const along = s[nearest(sign, a)];
-      if (along > at[1]) continue;
+      if (along > at[1] || (sign > 0 && flat(a, junctions[0]) < 100)) continue;
       // The northern approach has a dark two-rail fence instead.
       if (along < at[0]) {
         barriers.push(beam(a, b, 0.8, 0.1, 0.1, []));

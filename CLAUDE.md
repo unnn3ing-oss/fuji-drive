@@ -1,6 +1,6 @@
 # Fuji Drive 開發交接
 
-先讀 [README](README.md) 和 [開發計畫](docs/ROADMAP.md)。本檔記錄 v0.3.9 的設計與限制，不需取得舊對話或原開發機即可接手。
+先讀 [README](README.md) 和 [開發計畫](docs/ROADMAP.md)。本檔記錄 v0.3.10 的設計與限制，不需取得舊對話或原開發機即可接手。
 
 ## 協作方式
 
@@ -49,6 +49,7 @@ CHROMIUM="$(node -p "require('playwright').chromium.executablePath()")" URL=http
 | src/elevation.ts、src/ground.ts、tools/elevation.py | 道路高低差。public/profile.json 是各路段沿弧長的實測標高，public/ground.bin 是道路周邊 15 m 地面格點（皆由 tools/elevation.py 從 GSI 圖磚產生，參數是圖磚快取目錄）。地面是一張無重疊的四分樹網格，近路加密；路塹一律是草坡，由地形推生成的擋土牆已移除（沿線實際擋土牆未查證）。改高度函式後跑 tools/check-profile.mjs（蓋住路面、破洞、裂縫、碎三角、坡度）。改道路、路口或碰撞後跑 tools/check-collision.mjs（碰撞面與路面高度一致、路口無破洞、路口轉向實車模擬）。 |
 | src/south.ts | 大橋南端路口：路口內標線、護欄、石牆、號誌桿（靜態）、標誌與轉角建物。建物輪廓依 OSM，其餘依 2024-10 街景與航照估計。 |
 | src/north.ts、src/furniture.ts | 大橋北端路口設施、山側擋土牆（街景估計）；furniture.ts 是兩端路口共用的建模小工具。 |
+| src/roadpaint.ts | 日本道路標線幾何（虛實線、接合、導流帶、停止線、斑馬線、箭頭）。尺寸依二手資料，未對照標識令原圖；目前只有路口實線與引導線使用。 |
 | src/tunnels.ts | 隧道洞口座標。tools/elevation.py 有同一份清單，需同步修改。 |
 | src/network.ts、src/junction.ts、tools/network.py | 橋面標高、道路查詢與重置容許值、路口鋪面與導流線。network.py 只改寫 world.json 兩端路口，需傳入 OSM 區塊目錄。 |
 | src/bridge.ts、src/traffic.ts | 升高橋面、橋墩、護欄、號誌與雙向環湖車流。車流走車道圖（traffic.ts）：南向直行走左轉專用匝道，轉上大橋的車走路口；大橋往南走小匝道。車輛索引按環線每約 3 m 一點換算，變更取樣密度需一起修改速度與停車距離。橋面不可首尾相接。 |

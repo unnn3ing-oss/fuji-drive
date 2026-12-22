@@ -44,7 +44,63 @@ export const NO_PASSING: [Point, Point][] = [
 /** Metres from the north junction node back to each approach's stop line. */
 export const NORTH_STOPS = { northEast: 21, leg: 18, bridge: 24 };
 
+// The bridge's centreline from the north node towards the abutment.
+const APPROACH: Point[] = [
+  [1615.8, 539.8],
+  [1603.9, 550.2],
+  [1587.3, 567.6],
+  [1559, 596.7],
+  [1545.2, 611.4],
+  [1530.5, 628],
+  [1512.5, 651.6],
+];
+/** The place `d` metres down the approach, `w` metres towards the hill. */
+export function northAt(d: number, w: number): Point {
+  let i = 0,
+    run = 0;
+  const step = () =>
+    Math.hypot(
+      APPROACH[i + 1][0] - APPROACH[i][0],
+      APPROACH[i + 1][1] - APPROACH[i][1],
+    );
+  while (i < APPROACH.length - 2 && run + step() < d) {
+    run += step();
+    i++;
+  }
+  const [ax, az] = APPROACH[i],
+    [bx, bz] = APPROACH[i + 1],
+    length = step(),
+    x = (bx - ax) / length,
+    z = (bz - az) / length;
+  return [ax + x * (d - run) + z * w, az + z * (d - run) - x * w];
+}
+/** Extra width on the hill side of the approach, for the right-turn lane. */
+export const WIDEN = 3;
+export function northShift(d: number) {
+  if (d >= 95) return 0;
+  const k = Math.min(1, (95 - d) / 25);
+  return WIDEN * k * k * (3 - 2 * k);
+}
+const WIDE = Array.from({ length: 31 }, (_, i) => 6 + (i * 89) / 30);
+
 export const NORTH = {
+  // The widening itself, laid as paving beside the bridge's own.
+  widen: [
+    ...WIDE.map((d) => northAt(d, 3.6)),
+    ...WIDE.map((d) => northAt(d, 3.76 + northShift(d))).reverse(),
+  ],
+  // The gravel island in the corner between the approach and the ring leg.
+  gravel: [
+    [1613.4, 554],
+    [1616.4, 555.6],
+    [1618.2, 560.5],
+    [1616.8, 567],
+    [1612.8, 573.2],
+    [1606, 579],
+    northAt(33, 7),
+    northAt(24, 7),
+    northAt(15, 7.1),
+  ] as Point[],
   // Carriageway between the mouths of the four roads.
   pad: [
     [1595.4, 552.8],
@@ -132,6 +188,25 @@ export const NORTH = {
   ] as Point[][],
   // Asphalt only: the ground between the roads around those islands.
   fill: [
+    // The band round the gravel island.
+    [
+      [1612, 548.5],
+      [1620, 552],
+      [1622, 560],
+      [1619.5, 570],
+      [1612, 579],
+      [1606, 579],
+      [1612.8, 573.2],
+      [1616.8, 567],
+      [1618.2, 560.5],
+      [1616.4, 555.6],
+      [1613.4, 554],
+      northAt(15, 7.1),
+      northAt(24, 7),
+      northAt(36, 7),
+      northAt(36, 5.8),
+      northAt(20, 5.8),
+    ],
     [
       [1646, 511],
       [1634, 525],
@@ -173,18 +248,33 @@ export const NORTH = {
     [1616.8, 537.9],
     [1619, 539],
   ] as Point[],
-  // Dashed turn guides: start, control and end of each curve.
+  // Edge line and hatched band along island kerbs; `out` picks the island side.
+  bands: [
+    {
+      edge: [
+        northAt(36, 6.25),
+        northAt(24, 6.25),
+        northAt(15, 6.4),
+        [1612.2, 552.6],
+        [1614.8, 553.4],
+        [1617.8, 556.5],
+        [1619.3, 560.8],
+        [1617.9, 567.3],
+        [1613.8, 573.9],
+      ],
+      out: -1,
+    },
+  ] as { edge: Point[]; out: number }[],
+  // Dashed guide lines: start, control and end of each curve.
   guides: [
-    [
-      [1616, 542.8],
-      [1622, 540.2],
-      [1629.8, 545.4],
-    ],
-    [
-      [1612.5, 546.6],
-      [1620, 544.4],
-      [1627, 549.6],
-    ],
+    // The two right turns out of the waiting lane into the slip.
+    [northAt(24, 0.1), [1616, 540], [1629.8, 545.4]],
+    [northAt(24, 2.9), [1616, 546], [1627, 549.6]],
+    // Left from the ring leg onto the bridge.
+    [[1619, 556], [1611, 549], northAt(23, 6.2)],
+    // The main road carried across the mouths: its edge and its centre.
+    [northAt(13, 6.2), [1618.5, 546], [1629.7, 531.1]],
+    [northAt(23, 3), [1612, 545], [1626.5, 529.8]],
   ] as Point[][],
   lines: [
     [
@@ -193,12 +283,7 @@ export const NORTH = {
       [1613.7, 537.4],
       [1627.9, 522.8],
     ],
-    [
-      [1600.5, 558.3],
-      [1608, 554],
-      [1617.2, 551],
-      [1620.4, 555.2],
-    ],
+    [northAt(23, 6.3), northAt(13, 6.3), [1617, 553.5], [1620.4, 555.2]],
   ] as Point[][],
   // Metres of the bypass, by map z, hatched along its right-hand side.
   strip: [524, 559],
@@ -206,7 +291,7 @@ export const NORTH = {
   signs: [
     ["oneWay", [1631, 537.6], [0.9, 0.45]],
     ["oneWay", [1629.3, 552], [0.9, 0.45]],
-    ["noEntry", [1618.8, 555.2], [0.1, 1]],
+    ["noEntry", [1616, 558], [0.1, 1]],
   ] as ["oneWay" | "noEntry", Point, Point][],
 };
 
