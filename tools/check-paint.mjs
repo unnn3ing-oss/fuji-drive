@@ -1,0 +1,243 @@
+// Paint of the north junction: no solid lines crossing or doubled, no colour
+// over colour, nothing solid or hatched in a lane, guides ending on lines.
+import { readFileSync, writeFileSync } from "node:fs";
+import assert from "node:assert/strict";
+import { CatmullRomCurve3, Vector3 } from "three/webgpu";
+import { registerHooks } from "node:module";
+registerHooks({
+  resolve: (name, context, next) =>
+    next(/^\.{1,2}\/[a-z0-9]+$/.test(name) ? name + ".ts" : name, context),
+});
+const { makePath, half, onOtherRoad, inPolygon, flat } =
+  await import("../src/network.ts");
+const { trafficModel } = await import("../src/traffic.ts");
+const { northPaint, ringCovered, ringSpans, MOUTH } =
+  await import("../src/northpaint.ts");
+const { snapLines } = await import("../src/roadpaint.ts");
+const { NORTH, northShift } = await import("../src/rules.ts");
+
+const world = JSON.parse(readFileSync("public/world.json", "utf8"));
+const V = ([x, z]) => new Vector3(x, 0, z);
+const sample = (coords, closed) => {
+  const curve = new CatmullRomCurve3(coords.map(V), closed);
+  curve.arcLengthDivisions = 16000;
+  const n = closed
+    ? Math.round(curve.getLength() / 3)
+    : Math.ceil(curve.getLength() / 3);
+  const pts = curve.getSpacedPoints(n);
+  if (closed) pts.pop();
+  return pts;
+};
+const ring = makePath("ring", sample(world.road, true), true);
+const [bridge, slip, stub, bypass] = [
+  ["bridge", world.bridge],
+  ["slip", world.edges[0].pts],
+  ["stub", world.edges[1].pts],
+  ["bypass", world.edges[2].pts],
+].map(([id, pts]) => makePath(id, sample(pts, false)));
+const paths = [ring, bridge, slip, stub, bypass];
+const centers = world.nodes.map((n) => V([n.x, n.z]));
+const node = centers[0];
+const closest = (p) =>
+  ring.pts.reduce((b, q, i) => (flat(q, p) < flat(ring.pts[b], p) ? i : b), 0);
+const flow = trafficModel(
+  ring,
+  [],
+  0,
+  {
+    from: closest(bypass.pts[0]),
+    to: closest(centers[2]),
+    direction: 1,
+    pts: bypass.pts,
+  },
+  {
+    at: closest(node),
+    bridge,
+    stub,
+    fork: closest(bypass.pts[0]),
+    join: closest(centers[2]),
+    slip,
+  },
+);
+
+const paint = northPaint(paths, node);
+const gap = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+const near = ([x, z]) => Math.hypot(x - node.x, z - node.z) < 110;
+const white = snapLines(paint.solid, 0.6).map((s) => s.points);
+paint.zones.forEach(({ outline }) => white.push([...outline, outline[0]]));
+// The ring's and the bridge's own edge lines, as world.ts and bridgework.ts
+// lay them, their segments chained into lines.
+const run = (segment) => {
+  const last = white[white.length - 1];
+  if (last && gap(last[last.length - 1], segment[0]) < 0.01)
+    last.push(segment[1]);
+  else white.push(segment);
+};
+const spans = ringSpans(ring),
+  areas = [NORTH.pad, NORTH.gore, NORTH.widen];
+for (const s of [-1, 1]) {
+  const at = (i) => ring.pts[i].clone().addScaledVector(ring.side[i], s * 3.3);
+  const open = ring.pts.map(
+    (_, i) =>
+      !onOtherRoad(at(i), ring, paths) &&
+      !areas.some((o) => inPolygon(at(i).x, at(i).z, o)),
+  );
+  for (let i = 0; i < ring.pts.length - 1; i++)
+    if (open[i] && open[i + 1] && !ringCovered(spans, s, i))
+      run([at(i), at(i + 1)].map((p) => [p.x, p.z]));
+}
+for (const w of [-3.25, 3.25])
+  for (let i = 0; i < bridge.pts.length - 1; i++) {
+    if (flat(node, bridge.pts[i]) <= MOUTH) continue;
+    run(
+      [i, i + 1].map((k) => {
+        const off = w + (w > 0 ? northShift(flat(node, bridge.pts[k])) : 0);
+        const p = bridge.pts[k].clone().addScaledVector(bridge.side[k], off);
+        return [p.x, p.z];
+      }),
+    );
+  }
+
+// Only what is near the junction is looked at.
+white.splice(0, white.length, ...white.filter((l) => l.some(near)));
+
+const dist = ([x, z], [a, b], [c, d]) => {
+  const u = c - a,
+    v = d - b;
+  const t = Math.min(
+    1,
+    Math.max(0, ((x - a) * u + (z - b) * v) / (u * u + v * v || 1)),
+  );
+  return Math.hypot(x - a - u * t, z - b - v * t);
+};
+const toLine = (p, line) =>
+  Math.min(...line.slice(1).map((b, i) => dist(p, line[i], b)));
+/** Points every `step` metres along a line. */
+const walk = (line, step = 0.25) =>
+  line.slice(1).flatMap((b, i) => {
+    const a = line[i],
+      n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step) || 1;
+    return Array.from({ length: n + 1 }, (_, k) => [
+      a[0] + ((b[0] - a[0]) * k) / n,
+      a[1] + ((b[1] - a[1]) * k) / n,
+    ]);
+  });
+const ends = (line) => [line[0], line[line.length - 1]];
+const faults = [];
+const fault = (what, p) => {
+  if (!faults.some((f) => f.what === what && gap(f.p, p) < 2))
+    faults.push({ what, p: p.map((v) => +v.toFixed(1)) });
+};
+
+// Solid white lines neither cross nor run doubled. Lines may meet at an end.
+for (let i = 0; i < white.length; i++)
+  for (let j = 0; j < white.length; j++) {
+    if (i === j) continue;
+    for (const p of walk(white[i])) {
+      if (!near(p)) continue;
+      // Clear of where either line starts or stops.
+      if ([...ends(white[i]), ...ends(white[j])].some((e) => gap(e, p) < 1.6))
+        continue;
+      if (toLine(p, white[j]) < 0.35) fault(`lines ${i} and ${j} touch`, p);
+    }
+  }
+// The ring's orange centre line stops 21 m short of the node (world.ts).
+const nodeAt = closest(node);
+const ringCentre = [];
+for (let i = nodeAt - 30; i < nodeAt - 7; i++)
+  ringCentre.push([i, i + 1].map((k) => [ring.pts[k].x, ring.pts[k].z]));
+// Colour never lies over colour.
+for (const orange of [...paint.orange, ...ringCentre])
+  for (const line of white)
+    for (const p of walk(line))
+      if (dist(p, ...orange) < 0.15 + 0.075 + 0.02) fault("white on orange", p);
+// Hatch blocks stop short of the orange line.
+for (const bar of paint.bars)
+  for (const orange of paint.orange)
+    for (const p of walk(bar, 0.1))
+      if (dist(p, ...orange) < 0.15 + 0.1) fault("bar on orange", p);
+// A guide meets a line at its ends; it does not run along one.
+for (const [k, guide] of paint.guides.entries())
+  for (const p of walk(guide))
+    if (
+      ends(guide).every((e) => gap(e, p) > 2) &&
+      [...white, ...paint.orange].some((l) => toLine(p, l) < 0.2) &&
+      walk(guide, 0.5).filter((q) =>
+        [...white, ...paint.orange].some((l) => toLine(q, l) < 0.2),
+      ).length > 8
+    )
+      fault(`guide ${k} runs along a line`, p);
+// Nothing solid or hatched within a lane's 1.4 m either side.
+const lanes = Object.values(flow.lanes).filter((l) =>
+  l.pts.some((p) => near([p.x, p.z])),
+);
+const solid = [
+  ...white,
+  ...paint.bars,
+  ...paint.orange,
+  ...paint.zones.flatMap(({ outline }) =>
+    // The inside of each zone, a point every half metre.
+    Array.from({ length: 80 * 80 }, (_, k) => [
+      node.x - 20 + (k % 80) / 2,
+      node.z - 20 + Math.floor(k / 80) / 2,
+    ])
+      .filter((p) => inPolygon(...p, outline))
+      .map((p) => [p, p]),
+  ),
+];
+let least = Infinity;
+for (const lane of lanes) {
+  const line = lane.pts.map((p) => [p.x, p.z]);
+  for (const stroke of solid)
+    for (const p of walk(stroke)) {
+      if (!near(p)) continue;
+      const d = toLine(p, line);
+      least = Math.min(least, d);
+      if (d < 1.38) fault(`paint in lane ${lane.id}`, p);
+    }
+}
+// Guides start and end on a line or a corner of a zone, and keep off hatching.
+for (const [k, guide] of paint.guides.entries()) {
+  for (const e of ends(guide))
+    if (
+      Math.min(...[...white, ...paint.orange].map((l) => toLine(e, l))) > 0.15
+    )
+      fault(`guide ${k} ends on nothing`, e);
+  for (const p of walk(guide))
+    for (const { outline } of paint.zones)
+      if (
+        inPolygon(...p, outline) &&
+        toLine(p, [...outline, outline[0]]) > 0.15
+      )
+        fault(`guide ${k} crosses hatching`, p);
+}
+// Hatch bars stay between their line and the gravel kerb.
+for (const bar of paint.bars)
+  for (const p of walk(bar))
+    if (inPolygon(...p, NORTH.gravel)) fault("bar over the kerb", p);
+for (const [i, a] of paint.bars.entries())
+  for (const b of paint.bars.slice(i + 1))
+    if (Math.min(...walk(a, 0.1).map((p) => dist(p, ...b))) < 0.5)
+      fault("bars run together", a[0]);
+assert(paint.bars.length > 5, "no hatched band");
+
+if (process.argv[2])
+  writeFileSync(
+    process.argv[2],
+    JSON.stringify({
+      white,
+      orange: paint.orange,
+      guides: paint.guides,
+      zones: paint.zones,
+      bars: paint.bars,
+      lanes: lanes.map((l) => l.pts.map((p) => [p.x, p.z])),
+      kerbs: [NORTH.gravel, ...NORTH.islands],
+      faults,
+    }),
+  );
+assert.deepEqual(faults, [], `${faults.length} paint faults`);
+console.log("paint ok", {
+  lines: white.length,
+  bars: paint.bars.length,
+  closestToLane: +least.toFixed(2),
+});

@@ -1,5 +1,6 @@
 import { bridgeRoad } from "./bridge";
 import { junctions, junctionAreas } from "./junction";
+import { ringCovered, ringSpans } from "./northpaint";
 import {
   makePath,
   deckAt,
@@ -201,6 +202,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
   );
   strip(-0.08, 0.08, 0.023, 0xe89a2c, (i) => banned.has(i) && clear(i));
   // Edge lines stop at junction outlines and where another road joins.
+  const spans = ringSpans(ring);
   for (let s of [-1, 1]) {
     const open = pts.map((p, i) => {
       const q = p.clone().addScaledVector(side[i], s * 3.3);
@@ -214,7 +216,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
       s * 3.36,
       0.02,
       0xfaf8ea,
-      (i) => open[i] && open[(i + 1) % n],
+      (i) => open[i] && open[(i + 1) % n] && !ringCovered(spans, s, i),
     );
   }
   const start = closest(vec(-384, 0, -321)),
