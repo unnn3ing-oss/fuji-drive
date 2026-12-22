@@ -110,7 +110,7 @@ export function northJunction(
     ["noStopping", 1644.2, -0.85],
     ["noOvertaking", 1645, -0.85],
   ] as [Face, number, number][])
-    sign(face, x, 519.5, [-0.7, 0.7], y);
+    sign(face, x, 523.5, [-0.7, 0.7], y);
 
   // The warning that the road parts, by the lake rail short of the lanes.
   {
@@ -212,7 +212,7 @@ export function northJunction(
     const travel = new T.Vector3(-0.7, 0, 0.7).normalize(),
       yaw = Math.atan2(-travel.x, -travel.z);
     const reach = new T.Vector3(-0.71, 0, -0.71);
-    const base = spot(1642.5, 521.5);
+    const base = spot(1642.8, 523.8);
     const up = (y: number, far = 0) =>
       base
         .clone()

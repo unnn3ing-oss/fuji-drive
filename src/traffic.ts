@@ -76,6 +76,9 @@ const UP = new T.Vector3(0, 1, 0);
 const CUT = 4;
 // Bridge points from the north node at which the right-turn lane parts.
 const SPLIT = 22;
+// The bow of the southbound movement through the north junction: metres to the
+// hill, between these distances down the bridge approach.
+const SWING = { by: 2.2, from: -22, to: 12 };
 
 // `gate` marks a stop line of the bridge junction: a green there also waits
 // for the other group's cars to have left it.
@@ -183,12 +186,18 @@ export function trafficModel(
     start: number,
     count: number,
     direction: number,
-    via: Detour | undefined = detour,
+    // null: keep to the ring. (undefined would fall back to the detour.)
+    via: Detour | null | undefined = detour,
   ) => {
     const pts = Array.from(
       { length: count + 1 },
       (_, k) =>
-        sampleLane(path, wrap(start + k * direction), direction, via).pos,
+        sampleLane(
+          path,
+          wrap(start + k * direction),
+          direction,
+          via ?? undefined,
+        ).pos,
     );
     const l = lane(id, pts, spacing);
     l.ring = { start, direction };
@@ -202,7 +211,7 @@ export function trafficModel(
       const { fork, join, at } = branch;
       main = ringLane("ringF", join, wrap(fork - join), 1);
       const through = ringLane("throughF", fork, wrap(join - fork), 1);
-      const into = ringLane("inF", fork, wrap(at - CUT - fork), 1, undefined);
+      const into = ringLane("inF", fork, wrap(at - CUT - fork), 1, null);
       main.next = [through, into];
       // Lanes end CUT points before the node; the stop lines are further back.
       into.stops.push({
@@ -304,6 +313,28 @@ export function trafficModel(
     const into = lanes.inF,
       onF = (lanes.onF = connector("onF", into, south));
     into.next = [onF];
+    // Through the junction it swings towards the hill, leaving room for the
+    // hatched wedge beside the northbound lane.
+    {
+      const node = branch.bridge.pts[0];
+      const down = branch.bridge.pts[1].clone().sub(node).setY(0).normalize();
+      for (const l of [into, onF]) {
+        for (const q of l.pts) {
+          // Metres down the bridge approach from the node.
+          const d = (q.x - node.x) * down.x + (q.z - node.z) * down.z;
+          if (d > SWING.from && d < SWING.to)
+            q.addScaledVector(
+              branch.bridge.side[0],
+              SWING.by *
+                Math.sin(
+                  (Math.PI * (d - SWING.from)) / (SWING.to - SWING.from),
+                ) **
+                  2,
+            );
+        }
+      }
+      onF.at = lane("onF", onF.pts).at;
+    }
     // The ramp is a single lane; its last metres ease into the ring lane.
     const ramp = lane(
       "slipF",

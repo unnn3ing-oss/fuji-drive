@@ -1,21 +1,12 @@
-import { LINES, roadPaint, snapLines } from "./roadpaint";
 // Surfaces and paint where the bridge meets the lakeshore roads. Outlines are
 // in rules.ts.
 import * as T from "three/webgpu";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { flat, half, onOtherRoad, inPolygon, type Path } from "./network";
+import { flat, half, inPolygon, type Path } from "./network";
+import { LINES, roadPaint, snapLines } from "./roadpaint";
+import { northPaint } from "./northpaint";
 import { pavement } from "./roadside";
-import {
-  fromSouth,
-  NORTH,
-  northAt,
-  northShift,
-  SOUTH,
-  type Point,
-} from "./rules";
-
-/** Metres from the north node between which the bridge median is hatched. */
-export const HATCH = [70, 95];
+import { fromSouth, NORTH, northAt, SOUTH, type Point } from "./rules";
 
 type Height = (x: number, z: number) => number;
 
@@ -261,44 +252,6 @@ export function painter(height: Height) {
   return { out, bar, line, hatch, chevrons };
 }
 
-/** The median of the bridge, tapering into the centre line at both ends. */
-function median(
-  bridge: Path,
-  center: T.Vector3,
-  paint: ReturnType<typeof painter>,
-) {
-  // The wedge that opens into the right-turn lane as the road widens.
-  const pts = bridge.pts.filter((p) => {
-    const d = flat(p, center);
-    return d >= HATCH[0] && d <= HATCH[1];
-  });
-  const side = (p: T.Vector3, w: number): Point => {
-    const s = bridge.side[bridge.pts.indexOf(p)];
-    return [p.x + s.x * w, p.z + s.z * w];
-  };
-  const a = pts[0],
-    b = pts[pts.length - 1];
-  paint.hatch(
-    [
-      ...pts.map((p) => side(p, 0)),
-      ...pts.map((p) => side(p, northShift(flat(p, center)))).reverse(),
-    ],
-    Math.atan2(b.x - a.x, b.z - a.z) + 0.78,
-    1.5,
-    0.3,
-  );
-  // Its left edge runs on to the stop line, parting the two lanes.
-  const near = bridge.pts.filter((p) => {
-    const d = flat(p, center);
-    // Open short of the wedge: the way into the waiting lane.
-    return d >= 23 && d <= 52;
-  });
-  paint.line(
-    near.map((p) => side(p, 0)),
-    0.15,
-  );
-}
-
 export function junctions(
   scene: T.Scene,
   material: T.Material,
@@ -306,7 +259,7 @@ export function junctions(
   paths: Path[],
   centers: T.Vector3[],
 ) {
-  const [ring, bridge, , , bypass] = paths;
+  const [ring, , , , bypass] = paths;
   const height = roadHeight(paths);
   const south = { x: centers[1].x, z: centers[1].z };
   const areas = junctionAreas(south);
@@ -324,68 +277,12 @@ export function junctions(
 
   // Solid lines are gathered first, so that ends meeting each other or the
   // side of another line are joined.
-  const solid: Point[][] = [];
-  // Edge lines of the link roads, left open where they run into other roads.
-  for (const path of paths.slice(2))
-    for (const sign of [-1, 1]) {
-      const at = (i: number) =>
-        path.pts[i]
-          .clone()
-          .addScaledVector(path.side[i], sign * (half(path) - 0.4));
-      const open = path.pts.map((_, i) => {
-        if (!i) return false;
-        const m = at(i - 1).lerp(at(i), 0.5);
-        return (
-          !onOtherRoad(m, path, [ring, bridge, ...paths.slice(2)]) &&
-          !areas.some((o) => inPolygon(m.x, m.z, o))
-        );
-      });
-      let run: Point[] = [];
-      for (let i = 1; i <= path.pts.length; i++) {
-        // A single piece left between two roads would be a stray stub.
-        if (open[i] && (open[i - 1] || open[i + 1])) {
-          if (!run.length) run.push([at(i - 1).x, at(i - 1).z]);
-          run.push([at(i).x, at(i).z]);
-        } else if (run.length) {
-          solid.push(run);
-          run = [];
-        }
-      }
-    }
-  // Hatched bands between an edge line and the kerb of an island.
-  for (const { edge, out } of NORTH.bands) {
-    solid.push(edge);
-    for (let i = 1; i < edge.length; i++) {
-      const [a, b] = [edge[i - 1], edge[i]],
-        length = Math.hypot(b[0] - a[0], b[1] - a[1]),
-        u = [(b[0] - a[0]) / length, (b[1] - a[1]) / length],
-        n = [u[1] * out, -u[0] * out];
-      for (let d = 1; d < length - 0.8; d += 2)
-        paint.bar(
-          [a[0] + u[0] * d, a[1] + u[1] * d],
-          [
-            a[0] + u[0] * (d + 0.6) + n[0] * 0.9,
-            a[1] + u[1] * (d + 0.6) + n[1] * 0.9,
-          ],
-          0.45,
-        );
-    }
-  }
-
-  // North junction.
-  solid.push(...NORTH.lines, NORTH.goreBase);
+  const north = northPaint(paths, centers[0]);
+  const solid: Point[][] = [...north.solid];
   const dashes = roadPaint(height);
-  for (const [a, b, c] of NORTH.guides) {
-    const bend = new T.QuadraticBezierCurve(
-      new T.Vector2(...a),
-      new T.Vector2(...b),
-      new T.Vector2(...c),
-    );
-    dashes.line(
-      bend.getSpacedPoints(24).map((p): Point => [p.x, p.y]),
-      { width: 0.2, dash: 2.4, gap: 2.4 },
-    );
-  }
+  for (const guide of north.guides)
+    dashes.line(guide, { width: 0.15, dash: 1.5, gap: 1.5 });
+  for (const bar of north.bars) dashes.line(bar, { width: 0.45 });
   // The road edge lines on both sides frame the gore; only its base is drawn.
   paint.chevrons(NORTH.gore, NORTH.gore[0], [-0.55, 0.835]);
   // The long hatched strip on the right of the bypass, pointed at both ends.
@@ -403,7 +300,12 @@ export function junctions(
     1.4,
     0.35,
   );
-  median(bridge, centers[0], paint);
+  // Hatched wedge that opens into the right-turn lane as the road widens.
+  dashes.hatch(north.median.outline, north.median.along, {
+    width: 0.3,
+    pitch: 1.5,
+    border: 0,
+  });
 
   // South junction: hatched zones, stop line and zebra crossing.
   const at = (t: number, w: number) => fromSouth(south, [t, w]);
@@ -444,7 +346,8 @@ export function junctions(
       0.48,
     );
 
-  dashes.hatch(NORTH.wedge, [0.72, -0.694], { pitch: 1.4 });
+  for (const { outline, along } of north.zones)
+    dashes.hatch(outline, along, { pitch: 1.4 });
   for (const stroke of snapLines(solid, 0.6)) dashes.line(stroke, LINES.edge);
   scene.add(
     new T.Mesh(

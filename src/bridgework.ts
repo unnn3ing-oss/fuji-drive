@@ -3,7 +3,8 @@ import { northShift } from "./rules";
 // bridge. Dimensions not visible in a source are estimates.
 import * as T from "three/webgpu";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { HATCH, junctionAreas } from "./junction";
+import { junctionAreas } from "./junction";
+import { centreLine, HATCH, MOUTH } from "./northpaint";
 import {
   flat,
   girderDepth,
@@ -258,23 +259,13 @@ export function furnish(
     const shift = (k: number) => northShift(flat(junctions[0], pts[k]));
     for (const w of [-3.25, 3.25]) {
       const at = (k: number) => offset(k, w + (w > 0 ? shift(k) : 0));
-      // Inside the north junction only the lake side keeps its edge line.
-      if (w > 0 && flat(junctions[0], pts[i]) < 22) continue;
+      // Inside the north junction its own lines take over (northpaint.ts).
+      if (flat(junctions[0], pts[i]) <= MOUTH) continue;
       beam(at(i), at(i + 1), 0.022, 0.15, 0.01, lists.paint);
     }
     // Solid orange centre line with flexible posts, outside the hatched ends.
     const north = flat(junctions[0], a);
     const widened = north < HATCH[1] - 1;
-    // The centre line stops at the junction's mouth.
-    if (north > 22)
-      beam(
-        offset(i, shift(i)),
-        offset(i + 1, shift(i + 1)),
-        0.024,
-        0.3,
-        0.01,
-        lists.orange,
-      );
     if (!widened) {
       if (i % 3 === 0) {
         block(lists.post, a.clone().setY(a.y + 0.38), i, 0.1, 0.75, 0.1);
@@ -304,6 +295,21 @@ export function furnish(
           0.14,
         );
       }
+  }
+
+  // Solid orange centre line; it stops at the north junction's mouth.
+  const flatAt = ([x, z]: number[], y: number) => new T.Vector3(x, y, z);
+  for (const [a, b] of centreLine(path, junctions[0])) {
+    const i = pts.findIndex((p) => Math.hypot(p.x - a[0], p.z - a[1]) < 3.1);
+    if (!clear(i) || !clear(i + 1)) continue;
+    beam(
+      flatAt(a, pts[i].y),
+      flatAt(b, pts[i + 1].y),
+      0.024,
+      0.3,
+      0.01,
+      lists.orange,
+    );
   }
 
   function nearest(sign: number, a: T.Vector3) {

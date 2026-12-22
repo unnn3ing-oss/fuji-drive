@@ -89,23 +89,28 @@ export const NORTH = {
     ...WIDE.map((d) => northAt(d, 3.6)),
     ...WIDE.map((d) => northAt(d, 3.76 + northShift(d))).reverse(),
   ],
-  // The gravel island in the corner between the approach and the ring leg.
+  // The gravel island in the corner between the approach and the ring leg:
+  // its nose follows the road edges of the GSI vector map.
   gravel: [
-    [1613.4, 554],
-    [1616.4, 555.6],
-    [1618.2, 560.5],
-    [1616.8, 567],
-    [1612.8, 573.2],
-    [1606, 579],
-    northAt(33, 7),
-    northAt(24, 7),
-    northAt(15, 7.1),
+    northAt(36, 7),
+    [1600.5, 564.2],
+    [1605.7, 560.8],
+    [1609.4, 559.6],
+    [1612.5, 559.9],
+    [1616, 562.1],
+    [1617.5, 565.9],
+    [1617.4, 569.8],
+    [1614.6, 573],
+    [1610.2, 577.4],
+    [1605.6, 580.8],
   ] as Point[],
   // Carriageway between the mouths of the four roads.
   pad: [
     [1595.4, 552.8],
     [1601.4, 547.5],
-    [1613.4, 537],
+    northAt(6, -4.4),
+    northAt(0, -5.3),
+    northAt(-7, -6),
     [1627.4, 522.8],
     [1632.6, 528],
     [1629, 535.8],
@@ -152,11 +157,13 @@ export const NORTH = {
   // verge short of the lines, with asphalt under them so no sliver of grass or
   // gap shows between kerb and road.
   islands: [
+    // The large triangle: GSI road edges, except the south-west side, which is
+    // held back from the right-turn lane.
     [
-      [1645.3, 516.2],
-      [1649.3, 519.8],
-      [1650.7, 520.7],
-      [1647.8, 529.3],
+      [1643.6, 521.9],
+      [1645.4, 521.8],
+      [1646.9, 523.3],
+      [1647.1, 527],
       [1645.8, 535],
       [1643.9, 540.6],
       [1641.9, 546.2],
@@ -167,10 +174,10 @@ export const NORTH = {
       [1633.3, 545.3],
       [1631, 543],
       [1628.4, 540.8],
-      [1629, 536],
-      [1633.9, 527],
-      [1638.6, 522.9],
-      [1643.2, 518.6],
+      [1627, 539],
+      [1627.1, 537.3],
+      [1632, 532.2],
+      [1642.1, 522.6],
     ],
     [
       [1628.3, 550.4],
@@ -188,24 +195,25 @@ export const NORTH = {
   ] as Point[][],
   // Asphalt only: the ground between the roads around those islands.
   fill: [
-    // The band round the gravel island.
+    // The band round the gravel island: outside, then back along its kerb.
     [
-      [1612, 548.5],
+      [1608, 549],
       [1620, 552],
       [1622, 560],
       [1619.5, 570],
       [1612, 579],
       [1606, 579],
-      [1612.8, 573.2],
-      [1616.8, 567],
-      [1618.2, 560.5],
-      [1616.4, 555.6],
-      [1613.4, 554],
-      northAt(15, 7.1),
-      northAt(24, 7),
+      [1614.6, 573],
+      [1617.4, 569.8],
+      [1617.5, 565.9],
+      [1616, 562.1],
+      [1612.5, 559.9],
+      [1609.4, 559.6],
+      [1605.7, 560.8],
+      [1600.5, 564.2],
       northAt(36, 7),
       northAt(36, 5.8),
-      northAt(20, 5.8),
+      northAt(15, 5.8),
     ],
     [
       [1646, 511],
@@ -242,61 +250,55 @@ export const NORTH = {
       [1628.9, 545.3],
     ],
   ] as Point[][],
-  // Hatched wedge inside the junction, measured off rectified street photos:
-  // straight beside the through lane, curved towards the turning traffic.
+  // Paint inside the junction, as [metres down the approach, metres towards
+  // the hill] for northAt. Shapes from the street photos, placed by the road
+  // edges of the GSI vector map and kept clear of the lanes.
+  //
+  // Hatched wedge between the two streams: its point towards the bridge,
+  // straight beside the northbound lane, curved towards the turning traffic.
+  // It points out along the centre line of the north-east arm.
   wedge: [
-    northAt(18, 0),
-    northAt(8, 0),
-    northAt(-3, 0),
-    northAt(-3, 2.3),
-    northAt(3, 2.3),
-    northAt(9, 1.8),
-    northAt(14, 0.9),
-  ] as Point[],
-  // Edge line and hatched band along island kerbs; `out` picks the island side.
-  bands: [
-    {
-      edge: [
-        northAt(36, 6.25),
-        northAt(24, 6.25),
-        northAt(15, 6.4),
-        [1612.2, 552.6],
-        [1614.8, 553.4],
-        [1617.8, 556.5],
-        [1619.3, 560.8],
-        [1617.9, 567.3],
-        [1613.8, 573.9],
-      ],
-      out: -1,
-    },
-  ] as { edge: Point[]; out: number }[],
-  // Dashed guide lines: start, control and end of each curve.
-  guides: [
-    // The two sides of the right turn into the slip, swung wide as painted.
-    [northAt(13, 2.7), northAt(-4, 3.5), [1629.8, 545.4]],
-    [northAt(16, 5.4), northAt(2, 7), [1627, 549.6]],
-    // Left from the ring leg onto the bridge.
-    [[1619, 556], [1611, 549], northAt(23, 6.2)],
-    // The main road carried across the mouths: its edge and its centre.
-    [northAt(13, 6.2), [1618.5, 546], [1629.7, 531.1]],
-    [northAt(23, 3), northAt(2, 3.1), [1626.5, 529.8]],
-  ] as Point[][],
-  lines: [
-    [
-      [1595.9, 553.8],
-      [1601.7, 547.9],
-      [1613.7, 537.4],
-      [1627.9, 522.8],
-    ],
-    [northAt(23, 6.3), northAt(13, 6.3), [1617, 553.5], [1620.4, 555.2]],
-  ] as Point[][],
+    [-0.6, -0.4],
+    [-4, -1.5],
+    [-9, -2.1],
+    [-15, -2.05],
+    [-19, -1.75],
+    [-15, -1.25],
+    [-10, -0.7],
+    [-6, -0.1],
+    [-3, 0.4],
+  ] as [number, number][],
+  // Lake-side edge line, from the end of the bridge's to the ring's.
+  lake: [
+    [12, -3.25],
+    [6, -3.9],
+    [0, -4.7],
+    [-7, -5.4],
+    [-15, -5.35],
+  ] as [number, number][],
+  // The one edge line round the nose of the gravel island, from the end of the
+  // bridge's to the ring leg's.
+  corner: [
+    [20.5, 7.3],
+    [16.5, 9.7],
+    [14, 13],
+    [13, 16.5],
+    [14, 19.6],
+    [16.6, 22],
+  ] as [number, number][],
+  // The line along the large island: from the north-east arm's edge round its
+  // nose. Its south-west side follows the island's kerb.
+  nose: [
+    [-15, 2.6],
+    [-9, 4.4],
+  ] as [number, number][],
   // Metres of the bypass, by map z, hatched along its right-hand side.
   strip: [524, 559],
   // Signs on the island noses: face, position, heading of the drivers it faces.
   signs: [
     ["oneWay", [1631, 537.6], [0.9, 0.45]],
     ["oneWay", [1629.3, 552], [0.9, 0.45]],
-    ["noEntry", [1616, 558], [0.1, 1]],
+    ["noEntry", [1612.5, 562.5], [0.1, 1]],
   ] as ["oneWay" | "noEntry", Point, Point][],
 };
 
