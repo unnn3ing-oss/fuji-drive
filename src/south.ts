@@ -3,12 +3,11 @@
 // corners. Buildings follow OpenStreetMap footprints; the rest is placed after
 // street photos (2024-10) and is an estimate. The signals do not run a cycle.
 import * as T from "three/webgpu";
-import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { builder, canvas, nameplate } from "./furniture";
 import { inPolygon } from "./network";
 import { laneArrow, roadSign, type Face } from "./markings";
 import { fromSouth, SOUTH, SOUTH_AXES, type Point } from "./rules";
 
-type Barrier = { p: T.Vector3; angle: number; length: number };
 type Roof = { wall: number; roof: number; eaves: number; rise: number };
 
 // Footprints (OpenStreetMap), with walls and roofs as the photos show them.
@@ -96,50 +95,13 @@ export function southJunction(
   ground: (p: T.Vector3) => number,
   paved: (x: number, z: number, margin: number) => boolean,
 ) {
-  const barriers: Barrier[] = [];
-  const parts = new Map<T.Material, T.BufferGeometry[]>();
-  const add = (g: T.BufferGeometry, m: T.Material) => {
-    if (!parts.has(m)) parts.set(m, []);
-    parts.get(m)!.push(g.index ? g.toNonIndexed() : g);
-  };
-  const flat = (color: number) =>
-    new T.MeshLambertMaterial({ color, side: T.DoubleSide });
-  const height = (x: number, z: number) => ground(new T.Vector3(x, 0, z));
-  const spot = (x: number, z: number, y = 0) =>
-    new T.Vector3(x, height(x, z) + y, z);
+  const kit = builder(scene, ground);
+  const { add, flat, height, spot, box, beam, block } = kit;
   const at = ([t, w]: Point, y = 0) => spot(...fromSouth(node, [t, w]), y);
   const [ax, az] = SOUTH_AXES.along,
     [cx, cz] = SOUTH_AXES.across;
   const along = new T.Vector3(ax, 0, az),
     across = new T.Vector3(cx, 0, cz);
-  /** A box between two places, `tall` high from `lift` above the ground. */
-  const beam = (
-    a: T.Vector3,
-    b: T.Vector3,
-    lift: number,
-    tall: number,
-    thick: number,
-    m: T.Material,
-  ) => {
-    const way = b.clone().sub(a),
-      flatLength = Math.hypot(way.x, way.z);
-    const g = new T.BoxGeometry(thick, tall, way.length() + 0.02)
-      .rotateX(-Math.atan2(way.y, flatLength))
-      .rotateY(Math.atan2(way.x, way.z));
-    const mid = a.clone().lerp(b, 0.5);
-    add(g.translate(mid.x, mid.y + lift + tall / 2, mid.z), m);
-    return g;
-  };
-  const block = (a: T.Vector3, b: T.Vector3) =>
-    barriers.push({
-      p: a
-        .clone()
-        .lerp(b, 0.5)
-        .setY((a.y + b.y) / 2 + 0.45),
-      angle: Math.atan2(b.x - a.x, b.z - a.z),
-      length: a.distanceTo(b),
-    });
-
   // Paint inside the junction.
   const white = new T.MeshBasicMaterial({
     color: 0xf1f0e8,
@@ -299,18 +261,7 @@ export function southJunction(
     snow = flat(0xf4f4f0);
   const green = new T.MeshBasicMaterial({ color: 0x35e0a8 }),
     red = new T.MeshBasicMaterial({ color: 0xff3b30 });
-  const plate = new T.MeshBasicMaterial({
-    map: nameplate(),
-    side: T.DoubleSide,
-  });
-  const box = (
-    p: T.Vector3,
-    x: number,
-    y: number,
-    z: number,
-    yaw: number,
-    m: T.Material,
-  ) => add(new T.BoxGeometry(x, y, z).rotateY(yaw).translate(p.x, p.y, p.z), m);
+  const plate = nameplate("河口湖大橋南", "Kawaguchikoohashi Bridge S");
   const signal = (
     corner: Point,
     reach: T.Vector3,
@@ -449,28 +400,12 @@ export function southJunction(
     });
   }
 
-  for (const [m, list] of parts)
-    scene.add(new T.Mesh(mergeGeometries(list), m));
+  kit.finish();
   return {
-    barriers,
+    barriers: kit.barriers,
     inBuilding: (x: number, z: number) =>
       BUILDINGS.some(([o]) => inPolygon(x, z, o)),
   };
-}
-
-function canvas(
-  w: number,
-  h: number,
-  draw: (c: CanvasRenderingContext2D) => void,
-) {
-  const el = document.createElement("canvas");
-  el.width = w;
-  el.height = h;
-  draw(el.getContext("2d")!);
-  const t = new T.CanvasTexture(el);
-  t.colorSpace = T.SRGBColorSpace;
-  t.anisotropy = 8;
-  return t;
 }
 
 /** The diamond-laid stone facing of the walls, 2 m to a tile. */
@@ -490,17 +425,4 @@ function masonry() {
   });
   t.wrapS = t.wrapT = T.RepeatWrapping;
   return t;
-}
-
-function nameplate() {
-  return canvas(400, 120, (c) => {
-    c.fillStyle = "#16324f";
-    c.fillRect(0, 0, 400, 120);
-    c.fillStyle = "#fff";
-    c.textAlign = "center";
-    c.font = "bold 52px sans-serif";
-    c.fillText("河口湖大橋南", 200, 62);
-    c.font = "26px Arial";
-    c.fillText("Kawaguchikoohashi Bridge S", 200, 100);
-  });
 }

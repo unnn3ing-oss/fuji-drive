@@ -1,3 +1,4 @@
+import { nameplate } from "./furniture";
 import * as T from "three/webgpu";
 import { lift, deckCollider } from "./elevation";
 import { pavement } from "./roadside";
@@ -101,6 +102,18 @@ export function installTraffic(scene, road, origin) {
   const lens = new T.CircleGeometry(0.15, 16);
   // The posts at the bridge junction are painted brown, as in street photos.
   const brown = new T.MeshLambertMaterial({ color: 0x6b4535 });
+  const crest = new T.ShapeGeometry(
+    new T.Shape(
+      [
+        [-0.75, 0],
+        [0.75, 0],
+        [0.2, 0.5],
+        [-0.2, 0.5],
+      ].map(([x, y]) => new T.Vector2(x, y)),
+    ),
+  );
+  const plate = new T.PlaneGeometry(1.7, 0.5),
+    named = nameplate("河口湖大橋北", "Kawaguchiko-ohashi Bridge N");
   function signal(approach) {
     const { from, node, heading, width, across, onBridge } = approach;
     const post = node === north ? brown : steel;
@@ -131,6 +144,12 @@ export function installTraffic(scene, road, origin) {
       -0.12,
     );
     part(new T.BoxGeometry(1.25, 0.45, 0.16), casing, 0, 5.15, 0);
+    if (post === brown) {
+      // The bridge junction's poles: a spike, a crest on the arm and the name.
+      part(new T.ConeGeometry(0.12, 0.9, 8), post, -arm, 6.45, -0.12);
+      part(crest, post, -arm * 0.6, 5.5, -0.12);
+      part(plate, named, -arm * 0.78, 4.85, -0.02);
+    }
     // Japanese horizontal heads: green left, amber centre, red right.
     for (const [j, phase] of ["green", "amber", "red"].entries()) {
       const x = -0.4 + j * 0.4;

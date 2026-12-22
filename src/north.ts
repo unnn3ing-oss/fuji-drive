@@ -1,0 +1,263 @@
+// Furniture of the junction at the north end of the bridge (河口湖大橋北) and
+// the concrete wall under the hill, after street photos (2024-10) and the GSI
+// aerial. Places and sizes are estimates; kerbs and paint are in rules.ts.
+import * as T from "three/webgpu";
+import { builder, canvas } from "./furniture";
+import { inPolygon, type Path } from "./network";
+import { roadSign, type Face } from "./markings";
+import { NORTH } from "./rules";
+
+/** How far up the eastern arm the wall runs from the junction, in metres. */
+const REACH = 170;
+
+/** Places just outside the paving on the hill side, from south to north. */
+export function hillFoot(
+  ring: Path,
+  bypass: Path,
+  paved: (x: number, z: number, margin: number) => boolean,
+) {
+  // The bypass hugs the hill; past its fork the eastern arm does.
+  const run = bypass.pts.map((p, i) => ({ p, s: bypass.side[i] }));
+  if (run[0].p.z < run[run.length - 1].p.z) run.reverse();
+  const fork = run[run.length - 1].p;
+  let from = 0;
+  ring.pts.forEach((p, i) => {
+    if (p.distanceTo(fork) < ring.pts[from].distanceTo(fork)) from = i;
+  });
+  const step = ring.pts[from + 5].z < ring.pts[from].z ? 1 : -1;
+  for (let k = 1; k * 3 < REACH; k++) {
+    const i = from + k * step;
+    run.push({ p: ring.pts[i], s: ring.side[i] });
+  }
+  return run.map(({ p, s }) => {
+    // The hill lies to the south-east.
+    const out = s.x + s.z > 0 ? 1 : -1;
+    let w = 4.5;
+    const at = () => ({ x: p.x + s.x * w * out, z: p.z + s.z * w * out });
+    while (w < 12 && paved(at().x, at().z, 1.4)) w += 0.3;
+    return {
+      ...at(),
+      y: p.y,
+      out: new T.Vector3(s.x * out, 0, s.z * out),
+    };
+  });
+}
+
+export function northJunction(
+  scene: T.Scene,
+  ground: (p: T.Vector3) => number,
+  paved: (x: number, z: number, margin: number) => boolean,
+  foot: ReturnType<typeof hillFoot>,
+) {
+  const kit = builder(scene, ground);
+  const { add, flat, spot, box, beam, block } = kit;
+  const concrete = new T.MeshLambertMaterial({
+      map: stains(),
+      side: T.DoubleSide,
+    }),
+    brown = flat(0x5a3a2a),
+    black = flat(0x1d1a19);
+
+  // Battered concrete wall with a dark fence on top.
+  let run = 0;
+  for (let i = 1; i < foot.length; i++) {
+    const [a, b] = [foot[i - 1], foot[i]];
+    const low = (f: typeof a) => new T.Vector3(f.x, f.y - 0.3, f.z);
+    const high = (f: typeof a) =>
+      new T.Vector3(f.x, f.y + 2.8, f.z).addScaledVector(f.out, 0.9);
+    const quad = [low(a), low(b), high(b), high(a)];
+    if (quad.some((p) => paved(p.x, p.z, 0.3))) continue;
+    const g = new T.BufferGeometry().setFromPoints(
+      [0, 1, 2, 0, 2, 3].map((k) => quad[k]),
+    );
+    const next = run + Math.hypot(b.x - a.x, b.z - a.z) / 6;
+    g.setAttribute(
+      "uv",
+      new T.Float32BufferAttribute(
+        [run, 0, next, 0, next, 1, run, 0, next, 1, run, 1],
+        2,
+      ),
+    );
+    run = next;
+    g.computeVertexNormals();
+    add(g, concrete);
+    const [p, q] = [high(a), high(b)];
+    beam(p, q, -0.05, 0.14, 0.4, concrete);
+    for (const y of [0.7, 1.3]) beam(p, q, y, 0.07, 0.06, brown);
+    box(p.clone().setY(p.y + 0.75), 0.1, 1.5, 0.1, 0, brown);
+    block(spot(a.x, a.z), spot(b.x, b.z));
+  }
+
+  /** A sign facing traffic that travels towards `travel`. */
+  const sign = (face: Face, x: number, z: number, travel: number[], y = 0) =>
+    scene.add(
+      roadSign(
+        face,
+        spot(x, z, y),
+        new T.Vector3(travel[0], 0, travel[1]).normalize(),
+      ),
+    );
+  // Yellow boards on the islands, and keep-left at the splitter's nose.
+  sign("boardRight", 1634.5, 537, [-0.3, -1], -0.6);
+  sign("boardLeft", 1630, 556, [-0.6, 0.8], -0.6);
+  sign("keepLeft", 1629.6, 564.5, [-0.2, -1]);
+  // The sign cluster where the eastern arm forks.
+  for (const [face, x, y] of [
+    ["noUTurn", 1644.2, 0],
+    ["40", 1645, 0],
+    ["noStopping", 1644.2, -0.85],
+    ["noOvertaking", 1645, -0.85],
+  ] as [Face, number, number][])
+    sign(face, x, 519.5, [-0.7, 0.7], y);
+
+  // Equipment cabinets on the large island.
+  for (const [x, z, h] of [
+    [1636.5, 534, 1.5],
+    [1635.2, 536, 1.1],
+  ])
+    box(spot(x, z, h / 2), 0.8, h, 0.55, 0.7, black);
+
+  // Twin-armed curved lamps.
+  for (const [x, z] of [
+    [1640.5, 530],
+    [1630.2, 561],
+  ]) {
+    const base = spot(x, z);
+    const up = (y: number, far = 0) =>
+      new T.Vector3(x - far * 0.7, base.y + y, z - far * 0.7);
+    box(up(3.6), 0.18, 7.2, 0.18, 0, brown);
+    for (const s of [-1, 1]) {
+      const arm = new T.CatmullRomCurve3([
+        up(7),
+        up(8.1, 0.5 * s),
+        up(8.4, 1.8 * s),
+      ]);
+      add(new T.TubeGeometry(arm, 8, 0.06, 6), brown);
+      box(up(8.35, 2 * s), 0.3, 0.14, 0.6, Math.PI / 4, black);
+    }
+  }
+
+  // The bridge's name over the road, from a pole at the island's tip.
+  {
+    const travel = new T.Vector3(-0.7, 0, 0.7).normalize(),
+      yaw = Math.atan2(-travel.x, -travel.z);
+    const reach = new T.Vector3(-0.71, 0, -0.71);
+    const base = spot(1642.5, 521.5);
+    const up = (y: number, far = 0) =>
+      base
+        .clone()
+        .addScaledVector(reach, far)
+        .setY(base.y + y);
+    box(up(3.4), 0.24, 6.8, 0.24, yaw, brown);
+    beam(up(0), up(0, 6.5), 6.3, 0.16, 0.16, brown);
+    const p = up(6, 4.6).addScaledVector(travel, -0.14);
+    add(
+      new T.PlaneGeometry(3.6, 0.85).rotateY(yaw).translate(p.x, p.y, p.z),
+      new T.MeshBasicMaterial({ map: bridgeName() }),
+    );
+    block(up(0, -0.2), up(0, 0.2));
+  }
+
+  // Direction sign on the lake side, facing those who come up the eastern shore.
+  {
+    let w = 6;
+    const at = () => [1616 - 0.71 * w, 540 - 0.71 * w];
+    while (w < 20 && paved(at()[0], at()[1], 1.2)) w += 0.3;
+    const [x, z] = at();
+    const yaw = Math.atan2(0.71, 0.71);
+    const across = new T.Vector3(0.71, 0, -0.71);
+    for (const s of [-1, 1]) {
+      const p = spot(x, z, 2.2).addScaledVector(across, s * 0.9);
+      box(p, 0.14, 4.4, 0.14, yaw, brown);
+    }
+    const p = spot(x, z, 5.4);
+    add(
+      new T.PlaneGeometry(2.6, 2.6)
+        .rotateY(yaw)
+        .translate(p.x + 0.08, p.y, p.z + 0.08),
+      new T.MeshBasicMaterial({ map: directions() }),
+    );
+    block(spot(x - 0.7, z + 0.7), spot(x + 0.7, z - 0.7));
+  }
+
+  kit.finish();
+  return {
+    barriers: kit.barriers,
+    onIsland: (x: number, z: number) =>
+      NORTH.islands.some((o) => inPolygon(x, z, o)),
+  };
+}
+
+/** Weathered concrete, a few metres to a tile. */
+function stains() {
+  const t = canvas(256, 128, (c) => {
+    c.fillStyle = "#9a988f";
+    c.fillRect(0, 0, 256, 128);
+    for (let i = 0; i < 260; i++) {
+      const x = (i * 97) % 256,
+        y = (i * 53) % 128;
+      c.fillStyle = i % 3 ? "rgba(60,66,44,.10)" : "rgba(235,232,220,.12)";
+      c.fillRect(x, y, 3 + (i % 7), 6 + (i % 23));
+    }
+    c.fillStyle = "rgba(50,50,46,.35)";
+    c.fillRect(0, 0, 2, 128);
+  });
+  t.wrapS = T.RepeatWrapping;
+  return t;
+}
+
+function bridgeName() {
+  return canvas(512, 120, (c) => {
+    c.fillStyle = "#e9ebe6";
+    c.fillRect(0, 0, 512, 120);
+    c.fillStyle = "#173c63";
+    c.font = "bold 58px sans-serif";
+    c.fillText("河口湖大橋", 18, 66);
+    c.font = "28px Arial";
+    c.fillText("Kawaguchiko-ohashi Brg.", 18, 102);
+    c.strokeStyle = "#5d6b78";
+    c.lineWidth = 5;
+    c.beginPath();
+    c.moveTo(350, 76);
+    c.quadraticCurveTo(425, 20, 500, 66);
+    c.moveTo(350, 84);
+    c.lineTo(500, 74);
+    c.stroke();
+  });
+}
+
+/** 国道139号・河口湖大橋 to the left, 甲府・笛吹 to the right. */
+function directions() {
+  return canvas(256, 256, (c) => {
+    c.fillStyle = "#1d5fbf";
+    c.fillRect(0, 0, 256, 256);
+    c.strokeStyle = c.fillStyle = "#fff";
+    c.lineWidth = 4;
+    c.strokeRect(5, 5, 246, 246);
+    c.textAlign = "center";
+    c.font = "bold 25px sans-serif";
+    c.fillText("国道139号", 70, 42);
+    c.fillText("河口湖大橋", 70, 112);
+    c.fillText("甲府", 190, 42);
+    c.fillText("笛吹", 190, 112);
+    c.font = "17px Arial";
+    c.fillText("ROUTE139", 70, 64);
+    c.fillText("Kawaguchi-ohashi", 70, 133);
+    c.fillText("Kofu", 190, 64);
+    c.fillText("Fuefuki", 190, 133);
+    c.lineWidth = 10;
+    c.beginPath();
+    c.moveTo(128, 236);
+    c.lineTo(128, 180);
+    c.moveTo(44, 180);
+    c.lineTo(212, 180);
+    c.stroke();
+    for (const s of [-1, 1]) {
+      c.beginPath();
+      c.moveTo(128 + s * 108, 180);
+      c.lineTo(128 + s * 78, 162);
+      c.lineTo(128 + s * 78, 198);
+      c.fill();
+    }
+  });
+}
