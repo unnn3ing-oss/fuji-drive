@@ -364,7 +364,8 @@ export function deckCollider({ pts, side }: Path) {
 /**
  * How far to each side of every path point its level strip may reach: 10 m,
  * but never over another road at a different height, where it would stand as
- * an invisible step.
+ * an invisible step. Where it stops short for that reason, `ramp` slopes it to
+ * the other road's edge, so a wheel over the kerb cannot hang the car up.
  */
 function reaches(paths: Path[], others: Path[]) {
   type Piece = { a: T.Vector3; b: T.Vector3; path: Path; i: number };
@@ -399,10 +400,10 @@ function reaches(paths: Path[], others: Path[]) {
           }
       return [-1, 1].map((sign) => {
         const step = 0.25;
-        let w = half(path);
-        for (; w < 10; w += step) {
-          const q = p.clone().addScaledVector(path.side[k], (w + step) * sign);
-          const clash = near.some(({ a, b, path: other }) => {
+        // The other road lying under or over a place `w` out, with `margin`.
+        const other = (w: number, margin: number) => {
+          const q = p.clone().addScaledVector(path.side[k], w * sign);
+          for (const { a, b, path: road } of near) {
             const x = b.x - a.x,
               z = b.z - a.z;
             const t = Math.min(
@@ -413,14 +414,19 @@ function reaches(paths: Path[], others: Path[]) {
               ),
             );
             const d = Math.hypot(q.x - a.x - x * t, q.z - a.z - z * t);
-            const wide = other.id === "bridge" ? DECK : half(other);
-            return (
-              d < wide + 0.3 && Math.abs(a.y + (b.y - a.y) * t - p.y) > 0.04
-            );
-          });
-          if (clash) break;
+            const wide = road.id === "bridge" ? DECK : half(road);
+            const y = a.y + (b.y - a.y) * t;
+            if (d < wide + margin && Math.abs(y - p.y) > 0.04) return y;
+          }
+        };
+        let w = half(path);
+        while (w < 10 && other(w + step, 0.3) === undefined) w += step;
+        let ramp: { w: number; y: number } | undefined;
+        for (let u = w + step; w < 10 && u <= w + 4 && !ramp; u += step) {
+          const y = other(u, 0);
+          if (y !== undefined) ramp = { w: sign * u, y: y - 0.01 };
         }
-        return sign * Math.min(w, 10);
+        return { w: sign * Math.min(w, 10), ramp };
       });
     }),
   );
@@ -443,12 +449,33 @@ export function roadColliders(
   for (const [k, { pts, side, closed }] of paths.entries()) {
     const base = vertices.length / 3;
     pts.forEach((p, i) => {
-      for (const w of reach[k][i]) push(p.clone().addScaledVector(side[i], w));
+      for (const { w } of reach[k][i])
+        push(p.clone().addScaledVector(side[i], w));
       const next = i + 1 < pts.length ? i + 1 : closed ? 0 : -1;
       if (next < 0) return;
       const a = base + i * 2,
         b = base + next * 2;
       triangles.push(a, b, a + 1, a + 1, b, b + 1);
+    });
+    // The sloped fillers, wound to face up like the strip.
+    pts.forEach((p, i) => {
+      const next = i + 1 < pts.length ? i + 1 : closed ? 0 : -1;
+      if (next < 0) return;
+      for (const s of [0, 1]) {
+        const ramps = [i, next].map((j) => reach[k][j][s].ramp);
+        if (!ramps[0] && !ramps[1]) continue;
+        const [a, b] = [i, next].map((j) => base + j * 2 + s);
+        const [c, d] = [i, next].map((j, e) => {
+          const ramp = ramps[e];
+          if (!ramp) return base + j * 2 + s;
+          const q = pts[j].clone().addScaledVector(side[j], ramp.w);
+          return push(q.setY(ramp.y));
+        });
+        const quad = s ? [a, b, c, c, b, d] : [c, d, a, a, d, b];
+        for (let t = 0; t < 6; t += 3)
+          if (new Set(quad.slice(t, t + 3)).size === 3)
+            triangles.push(...quad.slice(t, t + 3));
+      }
     });
   }
   for (const node of nodes) {
