@@ -233,3 +233,366 @@ main.seated #dash {
     flex-wrap: wrap;
   }
 }
+
+/* Start menu */
+#loading {
+  overflow: auto;
+  letter-spacing: 2px;
+  text-align: center;
+}
+#menu {
+  display: grid;
+  gap: 10px;
+  width: min(560px, 100%);
+  padding: max(12px, env(safe-area-inset-top))
+    max(20px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom))
+    max(20px, env(safe-area-inset-left));
+}
+#menu h2,
+#menu p {
+  margin: 0;
+}
+#choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  text-align: left;
+}
+#choices label {
+  display: grid;
+  gap: 4px;
+}
+#loading:not(.ready) #choices {
+  visibility: hidden;
+}
+#load {
+  width: 100%;
+  accent-color: #ffb17c;
+}
+#start {
+  font-size: 18px;
+  letter-spacing: 8px;
+  background: #f6a672;
+  color: #172734;
+}
+#start:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* Touch devices */
+#touch,
+#rotate {
+  display: none;
+}
+body.touch {
+  --left: max(12px, env(safe-area-inset-left));
+  --right: max(12px, env(safe-area-inset-right));
+  --top: max(8px, env(safe-area-inset-top));
+  --bottom: max(14px, env(safe-area-inset-bottom));
+}
+body.touch,
+body.touch canvas,
+#touch {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+body.touch #loading,
+body.touch dialog {
+  touch-action: pan-y;
+}
+/* Frosted glass over a live 3D canvas is costly on phones. */
+body.touch button,
+body.touch select,
+body.touch #dash {
+  backdrop-filter: none;
+}
+body.touch button:hover:not(.active, #start) {
+  background: #102435dc;
+  color: white;
+}
+body.touch header,
+body.touch #hint,
+body.touch #settings,
+body.touch #place label {
+  display: none;
+}
+body.touch #place {
+  top: calc(var(--top) + 46px);
+  bottom: auto;
+  left: var(--left);
+}
+body.touch h1 {
+  font-size: 16px;
+  letter-spacing: 2px;
+  margin: 0;
+}
+body.touch #spots {
+  display: none;
+}
+body.touch #dash {
+  display: block;
+  top: calc(var(--top) + 46px);
+  bottom: auto;
+  right: var(--right);
+  padding: 4px 12px;
+  font-size: 13px;
+}
+body.touch main.seated #dash {
+  display: none;
+}
+body.touch #dash b {
+  font-size: 17px;
+}
+body.touch footer {
+  bottom: 1px;
+  right: auto;
+  left: 50%;
+  translate: -50% 0;
+  white-space: nowrap;
+  font-size: 9px;
+}
+body.touch pre {
+  top: 90px;
+  font-size: 11px;
+}
+/* The menu button's panel: settings above, spots below. */
+body.touch.panel #settings {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  top: calc(var(--top) + 52px);
+  left: var(--left);
+  right: var(--right);
+  pointer-events: auto;
+}
+body.touch.panel #place {
+  top: auto;
+  bottom: 24%;
+  right: var(--right);
+  z-index: 1;
+}
+body.touch.panel #place h1 {
+  display: none;
+}
+body.touch.panel #spots {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+body.touch.panel #dash,
+body.touch.panel pre {
+  display: none;
+}
+body.touch.panel main {
+  z-index: 3;
+  background: #0013248c;
+}
+body.touch.panel #touch > :not(#t-menu) {
+  display: none !important;
+}
+body.touch.panel #t-menu {
+  z-index: 4;
+}
+
+body.touch #touch {
+  display: block;
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+#touch {
+  z-index: 2;
+}
+/* Above main, which is z-index 2, so the panel can be closed again. */
+body.touch.panel #touch {
+  z-index: 3;
+}
+#touch button,
+#t-steer,
+#t-stick {
+  pointer-events: auto;
+  touch-action: none;
+}
+#touch button {
+  min-width: 44px;
+  min-height: 40px;
+  padding: 6px 10px;
+  font: 13px system-ui;
+  background: #102435a8;
+}
+#touch button.down,
+#touch button.active {
+  background: #f6a672;
+  color: #172734;
+}
+#touch button.off {
+  opacity: 0.45;
+}
+#touch > div {
+  position: absolute;
+  display: none;
+  gap: 6px;
+}
+#touch:not([data-mode]) > .drive,
+#touch[data-mode="drive"] > .drive,
+#touch[data-mode="walk"] > .walk,
+#touch[data-mode="photo"] > .photo {
+  display: flex;
+}
+#t-menu {
+  position: absolute;
+  top: var(--top);
+  left: var(--left);
+}
+#t-gears {
+  top: var(--top);
+  left: 50%;
+  translate: -50% 0;
+}
+#t-extras {
+  top: var(--top);
+  right: var(--right);
+}
+#t-steer {
+  left: var(--left);
+  bottom: var(--bottom);
+  width: min(30vw, 260px);
+  height: 66px;
+  border-radius: 33px;
+  background: #10243580;
+  border: 1px solid #ffffff50;
+  align-items: center;
+  justify-content: center;
+}
+#t-steer::before {
+  content: "◀　　　　▶";
+  position: absolute;
+  color: #fff9;
+  white-space: nowrap;
+}
+#t-steer i,
+#t-stick i {
+  width: 58px;
+  height: 58px;
+  flex: none;
+  border-radius: 50%;
+  background: #ffffffc0;
+  position: relative;
+}
+#t-signals {
+  left: var(--left);
+  bottom: calc(var(--bottom) + 76px);
+}
+#t-signals button {
+  width: 56px;
+}
+#t-pedals {
+  right: var(--right);
+  bottom: var(--bottom);
+  align-items: flex-end;
+}
+#touch #t-pedals button {
+  width: 74px;
+  height: 74px;
+  border-radius: 50%;
+}
+#touch #t-pedals button[data-hold="throttle"] {
+  height: 104px;
+  border-radius: 37px;
+}
+#t-stick {
+  left: var(--left);
+  bottom: var(--bottom);
+  width: 120px;
+  height: 120px;
+  border-radius: 50%;
+  background: #10243580;
+  border: 1px solid #ffffff50;
+  align-items: center;
+  justify-content: center;
+}
+#t-places {
+  top: var(--top);
+  left: 50%;
+  translate: -50% 0;
+  white-space: nowrap;
+}
+#t-walk {
+  right: var(--right);
+  bottom: var(--bottom);
+}
+#touch #t-walk button {
+  width: 74px;
+  height: 56px;
+}
+#t-camera {
+  right: var(--right);
+  top: var(--top);
+  flex-direction: column;
+}
+#touch #t-camera button {
+  min-height: 34px;
+  padding: 4px 10px;
+}
+#t-shoot {
+  right: calc(var(--right) + 92px);
+  bottom: var(--bottom);
+  align-items: flex-end;
+}
+#touch #t-shutter {
+  width: 76px;
+  height: 76px;
+  border-radius: 50%;
+  border: 4px solid white;
+}
+
+@media (orientation: portrait) {
+  body.touch #rotate {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    position: fixed;
+    inset: 0;
+    z-index: 5;
+    background: #172836;
+    font-size: 18px;
+    letter-spacing: 3px;
+    touch-action: none;
+  }
+  #rotate b {
+    font-size: 64px;
+  }
+}
+/* The camera buttons take the right edge, so the readout moves to the middle. */
+body.touch main.photo #dash {
+  right: auto;
+  left: 50%;
+  translate: -50% 0;
+  white-space: nowrap;
+}
+/* Narrow phones: centred gears would run into the buttons on the right. */
+@media (orientation: landscape) and (max-width: 780px) {
+  #t-gears {
+    left: auto;
+    right: calc(var(--right) + 274px);
+    translate: none;
+  }
+}
+@media (orientation: landscape) and (max-width: 620px) {
+  #t-extras {
+    top: calc(var(--top) + 46px);
+  }
+  #t-gears {
+    right: var(--right);
+  }
+  body.touch main #dash {
+    top: calc(var(--top) + 92px);
+  }
+}

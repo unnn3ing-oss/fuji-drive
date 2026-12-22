@@ -18,9 +18,24 @@ import { vehicle } from "./car";
 import type { ModelId } from "./vehicles";
 import { eye } from "./cockpit";
 import { db, download, album } from "./photo";
+import { recall, remember, stage, startMenu } from "./menu";
+import { isTouch, portrait, touchControls, type TouchInput } from "./touch";
 const $ = (s: string): any => document.querySelector(s);
 const param = new URLSearchParams(location.search);
 async function start() {
+  // Phones start lighter unless the player has chosen otherwise.
+  for (const [id, key, phone] of [
+    ["#light", "fuji-light"],
+    ["#quality", "fuji-quality", "Economy"],
+    ["#fps", "fuji-fps", "30 FPS"],
+  ]) {
+    const select = $(id) as HTMLSelectElement,
+      first = select.value;
+    select.value = recall(key!) ?? (isTouch && phone ? phone : first);
+    if (!select.value) select.value = first;
+    select.addEventListener("change", () => remember(key!, select.value));
+  }
+  await stage(0.1, "下載地圖與地形…");
   const worker = new Worker(new URL("./worker.ts", import.meta.url), {
     type: "module",
   });
@@ -33,6 +48,7 @@ async function start() {
   const { map, profile, dem, ground } = await data;
   worker.terminate();
   if (param.has("bench")) return (await import("./bench")).run(map, dem, param);
+  await stage(0.45, "啟動繪圖…");
   const adapter = param.has("gl")
     ? null
     : await navigator.gpu?.requestAdapter().catch(() => null);
@@ -53,25 +69,46 @@ async function start() {
   document.body.append(renderer.domElement);
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera(64, 1, 0.06, 48000);
+  await stage(0.6, "建立道路、地形與景物…");
   const road: any = build(scene, map, dem, profile, ground);
+  await stage(0.9, "配置車流…");
   const traffic = installTraffic(scene, road, road.closest(vec(-384, 0, -321)));
   road.flow = traffic.flow;
   const picker = $("#car") as HTMLSelectElement;
   let chosen = param.get("car");
-  try {
-    chosen ??= localStorage.getItem("fuji-car");
-  } catch {}
+  chosen ??= recall("fuji-car");
   // An unknown value leaves the select empty; fall back to the first car.
   picker.value = chosen ?? "";
   if (!picker.value) picker.selectedIndex = 0;
   picker.onchange = () => {
+    remember("fuji-car", picker.value);
+    // Body size, wheels and paint differ, so the car is rebuilt from scratch,
+    // and the reload goes straight back to the road.
     try {
-      localStorage.setItem("fuji-car", picker.value);
+      sessionStorage.setItem("fuji-resume", "1");
     } catch {}
-    // Body size, wheels and paint differ, so the car is rebuilt from scratch.
     param.set("car", picker.value);
     location.search = param.toString();
   };
+  const stops = [
+    ["大石公園", -384, -321],
+    // The park is at the tip of the cape, off this road; the tunnel passes
+    // under it, so the car starts just past the east mouth.
+    ["長崎公園", 684, -382],
+    ["美術館", 1836, 69],
+    ["船津", 1650, 1770],
+    ["八木崎", 537, 1027],
+    ["勝山", -1870, 2020],
+  ];
+  let resume = param.has("autostart");
+  try {
+    resume ||= !!sessionStorage.getItem("fuji-resume");
+    sessionStorage.removeItem("fuji-resume");
+  } catch {}
+  const spot = await startMenu(
+    [...stops.map(([name]) => String(name)), "河口湖大橋"],
+    resume,
+  );
   const v = await vehicle(scene, road, picker.value as ModelId);
   const normalWater = road.water.material,
     shiny = new T.MeshBasicNodeMaterial();
@@ -200,16 +237,7 @@ async function start() {
   const keys = new Set<string>(),
     walk = vec(),
     dialog = $("dialog");
-  const stops = [
-    ["大石公園", -384, -321],
-    // The park is at the tip of the cape, off this road; the tunnel passes
-    // under it, so the car starts just past the east mouth.
-    ["長崎公園", 684, -382],
-    ["美術館", 1836, 69],
-    ["船津", 1650, 1770],
-    ["八木崎", 537, 1027],
-    ["勝山", -1870, 2020],
-  ];
+  let touch: ReturnType<typeof touchControls> | undefined;
   const ids = stops.map(([name, x, z], i) => {
     const button = document.createElement("button");
     button.textContent = String(name);
@@ -228,8 +256,9 @@ async function start() {
     gear = "D";
     yaw = pitch = 0;
     chase = false;
+    touch?.release();
   }
-  jump(0);
+  jump(spot === stops.length ? -1 : spot);
   // For the browser test, which sweeps the scene for things on the road.
   if (param.has("check"))
     (window as any).__check = { T, scene, camera, road, v, traffic };
@@ -250,11 +279,14 @@ async function start() {
     $("article").innerHTML = html;
     dialog.showModal();
     keys.clear();
+    touch?.release();
   }
   $("#close").onclick = () => dialog.close();
   $("#help").onclick = () =>
     show(
-      '<h2>湖畔自駕</h2>W 加速　S 煞車　A / D 轉向　空白鍵 手煞車<br>P 停車　R 倒車　N 空檔　Shift+D 前進（D、R 放開煞車會緩慢蠕行，換檔前按住 S 停穩）<br>拖曳環顧　V 切換視角　T 回正　E 上下車（先停穩入 P 檔）<br>步行 WASD　C 攝影　L 湖畔　G 回車旁　F 面向富士山　B 景深　[ ] 對焦　滾輪變焦　＋ / − 曝光　Enter 拍照　Shift+Enter 4K<br>Q / Z 左右方向燈　H 車燈　J 雨刷　手把左搖桿、RT 油門、LT 煞車<br>F3 效能　Esc 暫停　點景點快速移動<br><a href="?bench=three">Three.js 測試</a>　<a href="?bench=babylon">Babylon.js 測試</a>',
+      isTouch
+        ? "<h2>湖畔自駕</h2>左下滑桿轉向　右下油門、煞車<br>P 停車　R 倒車　N 空檔　D 前進（先踩煞車停穩再換檔；D、R 放開煞車會緩慢蠕行）<br>拖曳畫面環顧　停穩入 P 檔後按「下車」<br>步行用左下搖桿　「攝影」後可變焦、曝光、景深與拍照<br>「☰ 選單」可換景點、車款、畫質與音效"
+        : '<h2>湖畔自駕</h2>W 加速　S 煞車　A / D 轉向　空白鍵 手煞車<br>P 停車　R 倒車　N 空檔　Shift+D 前進（D、R 放開煞車會緩慢蠕行，換檔前按住 S 停穩）<br>拖曳環顧　V 切換視角　T 回正　E 上下車（先停穩入 P 檔）<br>步行 WASD　C 攝影　L 湖畔　G 回車旁　F 面向富士山　B 景深　[ ] 對焦　滾輪變焦　＋ / − 曝光　Enter 拍照　Shift+Enter 4K<br>Q / Z 左右方向燈　H 車燈　J 雨刷　手把左搖桿、RT 油門、LT 煞車<br>F3 效能　Esc 暫停　點景點快速移動<br><a href="?bench=three">Three.js 測試</a>　<a href="?bench=babylon">Babylon.js 測試</a>',
     );
   $("#album").onclick = () => {
     show("讀取中…");
@@ -267,6 +299,18 @@ async function start() {
     const k = e.key.toLowerCase();
     if ((k === "enter" && mode === "photo") || (k === " " && mode === "drive"))
       e.preventDefault();
+    if (k === "f3") e.preventDefault();
+    if (press(k, e.shiftKey)) keys.add(k);
+  };
+  /** One key or on-screen button press; true if the key should stay held. */
+  function press(k: string, shift = false) {
+    const before = mode;
+    const hold = command(k, shift);
+    // Touch controls change with the mode, so let go of what was held.
+    if (mode !== before) touch?.release();
+    return hold;
+  }
+  function command(k: string, shift: boolean) {
     if (mode === "drive") {
       if (k === "q" || k === "z") {
         const next = k === "q" ? -1 : 1;
@@ -276,7 +320,6 @@ async function start() {
       if (k === "j") wiper = !wiper;
     }
     if (k === "f3") {
-      e.preventDefault();
       $("pre").hidden = !$("pre").hidden;
     }
     if (k === "escape") {
@@ -316,7 +359,7 @@ async function start() {
     if (mode === "drive") {
       if (
         v.speed() < 0.4 &&
-        (["p", "r", "n"].includes(k) || (e.shiftKey && k === "d"))
+        (["p", "r", "n"].includes(k) || (shift && k === "d"))
       ) {
         gear = k.toUpperCase();
         return;
@@ -344,7 +387,7 @@ async function start() {
     } else if (k === "c") {
       mode = mode === "walk" ? "photo" : "walk";
     } else if (mode === "photo") {
-      if (k === "enter") snap(e.shiftKey);
+      if (k === "enter") snap(shift);
       if (k === "b") depth = !depth;
       if (k === "[" || k === "]")
         focus.value = T.MathUtils.clamp(
@@ -355,14 +398,33 @@ async function start() {
       if (["=", "+", "-"].includes(k))
         ev = T.MathUtils.clamp(ev + (k === "-" ? -0.33 : 0.33), -3, 3);
     }
-    keys.add(k);
+    return true;
+  }
+  function look(dx: number, dy: number) {
+    yaw -= dx * 0.004;
+    pitch = T.MathUtils.clamp(pitch - dy * 0.004, -1.35, 1.35);
+  }
+  // A finger reports positions, not movement, and other fingers may be on the
+  // controls: follow the one that started the drag.
+  let finger: { id: number; x: number; y: number } | null = null;
+  const canvas = renderer.domElement;
+  canvas.onpointerdown = (e) => {
+    if (e.pointerType !== "mouse" && !finger)
+      finger = { id: e.pointerId, x: e.clientX, y: e.clientY };
   };
-  renderer.domElement.onpointermove = (e) => {
-    if (e.buttons === 1) {
-      yaw -= e.movementX * 0.004;
-      pitch = T.MathUtils.clamp(pitch - e.movementY * 0.004, -1.35, 1.35);
+  canvas.onpointermove = (e) => {
+    if (e.pointerType === "mouse") {
+      if (e.buttons === 1) look(e.movementX, e.movementY);
+    } else if (finger?.id === e.pointerId) {
+      look(e.clientX - finger.x, e.clientY - finger.y);
+      finger.x = e.clientX;
+      finger.y = e.clientY;
     }
   };
+  canvas.onpointerup = canvas.onpointercancel = (e) => {
+    if (finger?.id === e.pointerId) finger = null;
+  };
+  touch = isTouch ? touchControls(press) : undefined;
   window.onwheel = (e) => {
     if (mode === "photo")
       focal = T.MathUtils.clamp(focal - e.deltaY * 0.08, 24, 200);
@@ -417,7 +479,7 @@ async function start() {
     );
   }
   function tick(t) {
-    if (busy || document.hidden || dialog.open) {
+    if (busy || document.hidden || dialog.open || portrait()) {
       last = t;
       return;
     }
@@ -441,7 +503,9 @@ async function start() {
         1 / 60,
         mode === "drive" ? [v.car.position] : [v.car.position, walk],
       );
-      v.step(mode === "drive" ? keys : new Set(), gear, pad);
+      const held: TouchInput | undefined =
+        mode === "drive" ? touch?.input : undefined;
+      v.step(mode === "drive" ? keys : new Set(), gear, pad, held);
       acc -= 1 / 60;
     }
     if (audio) {
@@ -476,9 +540,10 @@ async function start() {
           +keys.has("d") - +keys.has("a"),
           0,
           +keys.has("s") - +keys.has("w"),
-        )
-          .normalize()
-          .applyAxisAngle(vec(0, 1), yaw);
+        ).normalize();
+        // The stick gives a partial step for a partial push.
+        if (touch && !d.lengthSq()) d.set(touch.input.x, 0, touch.input.y);
+        d.applyAxisAngle(vec(0, 1), yaw);
         const p = walk.clone().addScaledVector(d, dt * 4);
         // Step height limits how the deck can be entered and left.
         const floor = road.ground(p);
@@ -492,6 +557,12 @@ async function start() {
       camera.position.copy(walk);
       camera.quaternion.copy(rot);
     }
+    if (photo && touch?.input.zoom)
+      focal = T.MathUtils.clamp(
+        focal * Math.exp(touch.input.zoom * dt),
+        24,
+        200,
+      );
     camera.fov = photo
       ? T.MathUtils.radToDeg(2 * Math.atan(18 / (camera.aspect * focal)))
       : seated
@@ -599,6 +670,17 @@ async function start() {
           ? "L 湖畔　F 富士山　B 景深　滾輪變焦　± 曝光　Enter 拍照　C 返回"
           : "WASD 步行　L 湖畔　G 回車旁　C 攝影　E 上車";
     }
+    touch?.update({
+      mode,
+      gear,
+      stopped: v.speed() < 0.4,
+      canEnter: walk.distanceTo(v.car.position) < 4,
+      indicator,
+      lights,
+      wiper,
+      chase,
+      depth,
+    });
     $("#loading")?.remove();
   }
   renderer.setAnimationLoop(tick);
