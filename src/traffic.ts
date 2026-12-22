@@ -72,7 +72,8 @@ function sampleDetour(
 const MODELS = ["tallwagon", "hatch", "offroad", "crossover"] as const;
 export function trafficModel(
   path: Lane,
-  junctions: number[],
+  // A ring index, with the metres from it to the stop line for each direction.
+  junctions: (number | { index: number; setback: number[] })[],
   origin: number,
   detour?: Detour,
 ) {
@@ -100,9 +101,11 @@ export function trafficModel(
       let gap = Infinity;
       if (signalPhase(time) !== "green")
         for (const j of junctions) {
-          const ahead = distance(j);
+          const plain = typeof j === "number";
+          const ahead = distance(plain ? j : j.index),
+            back = plain ? 12 : j.setback[direction > 0 ? 0 : 1];
           // Past the stop line a car clears the junction.
-          if (ahead > 13) gap = Math.min(gap, ahead - 14.5);
+          if (ahead > back + 1) gap = Math.min(gap, ahead - back - 2.5);
         }
       for (const other of cars)
         if (other !== car && other.direction === direction)

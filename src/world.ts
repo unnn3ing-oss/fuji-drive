@@ -3,6 +3,8 @@ import { junctions } from "./junction";
 import { makePath, groundHeight, flat } from "./network";
 import { poleFrame, cableSpan, pavement, asphaltMaterial } from "./roadside";
 import { lakeside, grassTexture, windows } from "./coast";
+import { markings } from "./markings";
+import { NO_PASSING, span } from "./rules";
 import * as T from "three/webgpu";
 import { terrain } from "./terrain";
 export const vec = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
@@ -70,7 +72,7 @@ export function build(scene, map, dem) {
     [bridge.path, ...links].some((path) =>
       path.pts.some((v) => flat(v, p) < 7),
     );
-  function strip(a, b, y, color, dash = false) {
+  function strip(a, b, y, color, keep = (_i) => true) {
     const uv = [],
       pos = [],
       idx = [];
@@ -82,7 +84,7 @@ export function build(scene, map, dem) {
       }
       let j = i * 2,
         k = (j + 2) % (2 * n);
-      if ((y < 0 || !junction(pts[i])) && (!dash || i % 3 === 0))
+      if ((y < 0 || !junction(pts[i])) && keep(i))
         idx.push(j, k, j + 1, k, k + 1, j + 1);
     }
     const g = new T.BufferGeometry();
@@ -101,7 +103,27 @@ export function build(scene, map, dem) {
   }
   strip(-5.5, 5.5, -0.04, 0x99978c);
 
-  strip(-0.07, 0.07, 0.022, 0xffcd76, true);
+  const paint = markings(scene, pts, side, closest);
+  // Centre line: white dashes, solid yellow where passing across is banned.
+  const banned = new Set(
+    span(
+      closest(vec(NO_PASSING[0][0], 0, NO_PASSING[0][1])),
+      closest(vec(NO_PASSING[1][0], 0, NO_PASSING[1][1])),
+      n,
+    ),
+  );
+  const clear = (i) =>
+    paint.crossings.every(
+      (c) => Math.min((c - i + n) % n, (i - c + n) % n) > 1,
+    );
+  strip(
+    -0.07,
+    0.07,
+    0.022,
+    0xfaf8ea,
+    (i) => i % 4 < 2 && !banned.has(i) && clear(i),
+  );
+  strip(-0.08, 0.08, 0.023, 0xe89a2c, (i) => banned.has(i) && clear(i));
   for (let s of [-1, 1]) strip(s * 3.23, s * 3.36, 0.02, 0xfaf8ea);
   const start = closest(vec(-384, 0, -321)),
     end = closest(vec(685, 0, -180));
@@ -301,6 +323,7 @@ export function build(scene, map, dem) {
   return {
     barriers: [...coast.barriers, ...bridge.barriers],
     bridge,
+    paint,
     paths,
     junctions: centers,
     ground: (p) => groundHeight(p, bridge.path),

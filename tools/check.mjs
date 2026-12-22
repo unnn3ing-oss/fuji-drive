@@ -101,3 +101,38 @@ assert(
 );
 for (let i = 0; i < 60 * 12; i++) flow.advance(1 / 60, []);
 assert(driver.index > 400, "depart after green");
+
+// Road rules: stop lines clear the crossings and cars hold at ring signals.
+const { setback, span: run } = await import("../src/rules.ts");
+assert.deepEqual(run(30, 1, 32), [30, 31, 0, 1]);
+assert.deepEqual(setback(100, [], 1000), [12, 12]);
+// A crossing 12 m before the node, seen only by the forward direction.
+assert.deepEqual(setback(100, [96], 1000), [18, 12]);
+
+// No car may run a red light at a ring signal, in either direction.
+const ringPts = Array.from(
+  { length: 600 },
+  (_, i) =>
+    new Vector3(
+      Math.cos((i * Math.PI) / 300) * 286,
+      0,
+      Math.sin((i * Math.PI) / 300) * 286,
+    ),
+);
+const loop = { pts: ringPts, side: ringPts.map((p) => p.clone().normalize()) };
+const gate = { index: 300, setback: [18, 12] };
+const held = trafficModel(loop, [gate], 0);
+let run_red = 0;
+for (let step = 0; step < 60 * 200; step++) {
+  const before = held.cars.map(
+    (c) => (((300 - c.index) * c.direction + 600) % 600) * 3,
+  );
+  held.advance(1 / 60, []);
+  if (held.phase() !== "red") continue;
+  held.cars.forEach((c, i) => {
+    const after = (((300 - c.index) * c.direction + 600) % 600) * 3;
+    const line = gate.setback[c.direction > 0 ? 0 : 1];
+    if (before[i] > line + 1 && after <= line + 1) run_red++;
+  });
+}
+assert.equal(run_red, 0);

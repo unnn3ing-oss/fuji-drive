@@ -11,6 +11,8 @@ import {
 } from "./network";
 import { trafficModel } from "./traffic";
 import { buildExterior } from "./vehicles";
+import { roadSign } from "./markings";
+import { setback } from "./rules";
 const up = new T.Vector3(0, 1, 0),
   forward = new T.Vector3(0, 0, 1);
 // 7.4 m of road with a 2 m sidewalk on each side, after street photos.
@@ -66,9 +68,14 @@ export function installTraffic(scene, road, origin) {
   const bridge = road.bridge;
   // Only the north junction has a signal; see the OSM control tags.
   const [north, , slipEnd] = road.junctions;
-  const junctions = [road.closest(north)];
-  const flow = trafficModel(road, junctions, origin, {
-    from: junctions[0],
+  const at = road.closest(north),
+    n = road.pts.length;
+  const ringSignals = road.paint.signals.map((index) => ({
+    index,
+    setback: setback(index, road.paint.crossings, n),
+  }));
+  const flow = trafficModel(road, [at, ...ringSignals], origin, {
+    from: at,
     to: road.closest(slipEnd),
     direction: 1,
     pts: road.paths[2].pts,
@@ -79,8 +86,8 @@ export function installTraffic(scene, road, origin) {
   const steel = new T.MeshLambertMaterial({ color: 0x8b9296 }),
     casing = new T.MeshLambertMaterial({ color: 0x565d63 });
   const lens = new T.CircleGeometry(0.15, 16);
-  function signal(from: T.Vector3, onBridge: boolean) {
-    const { dir, stop, head, arm } = signalSite(from, north, road.paths);
+  function signal(from: T.Vector3, node: T.Vector3, onBridge: boolean) {
+    const { dir, stop, head, arm } = signalSite(from, node, road.paths);
     const yaw = Math.atan2(-dir.x, -dir.z);
     // Local +Z faces the driver and local -X is the driver's left.
     const root = new T.Group();
@@ -119,13 +126,35 @@ export function installTraffic(scene, road, origin) {
     );
     line.position.set(stop.x, stop.y + 0.035, stop.z);
     line.rotation.y = yaw;
-    signalGroup.add(root, line);
+    const pair = new T.Group();
+    pair.position.copy(node);
+    for (const o of [root, line]) o.position.sub(node);
+    pair.add(root, line);
+    signalGroup.add(pair);
   }
-  const at = junctions[0],
-    back = Math.round(STOP_LINE / 3);
-  signal(road.at(at - back), false);
-  signal(road.at(at + back), false);
-  signal(bridge.pts[back], true);
+  const back = Math.round(STOP_LINE / 3);
+  signal(road.at(at - back), north, false);
+  signal(road.at(at + back), north, false);
+  signal(bridge.pts[back], north, true);
+  for (const { index, setback } of ringSignals)
+    for (const [k, direction] of [1, -1].entries())
+      signal(
+        road.at(index - direction * Math.round(setback[k] / 3)),
+        road.at(index),
+        false,
+      );
+  // Wrong-way warning where the one-way slip leaves and rejoins the ring.
+  const slip = road.paths[2].pts,
+    travel = slip[1].clone().sub(slip[0]).normalize(),
+    exit = slip.length - 4,
+    out = slip[exit + 1].clone().sub(slip[exit]).normalize();
+  const kerb = (p, way, w) =>
+    p.clone().add(new T.Vector3(way.z, 0, -way.x).multiplyScalar(w));
+  scene.add(
+    roadSign("oneWay", kerb(slip[3], travel, 3.6), travel),
+    // Faces drivers who would turn into the slip from its far end.
+    roadSign("noEntry", kerb(slip[exit], out, 3.6), out.clone().negate()),
+  );
   const cars = flow.cars.map((car, i) => {
     const { group, rearLamps } = buildExterior(car.model, {
       detail: "low",
@@ -135,9 +164,12 @@ export function installTraffic(scene, road, origin) {
     return { mesh: group, rearLamps, car };
   });
   function update(view) {
-    signalGroup.visible = bridge.group.visible =
+    bridge.group.visible =
       view.distanceToSquared(bridge.pts[Math.floor(bridge.pts.length / 2)]) <
       2500 ** 2;
+    for (const pair of signalGroup.children)
+      pair.visible = view.distanceToSquared(pair.position) < 500 ** 2;
+    road.paint.update(view);
     for (const { lamp, phase, onBridge, color } of lamps)
       lamp.material.color.set(
         flow.phase(onBridge) === phase ? color : 0x252e33,

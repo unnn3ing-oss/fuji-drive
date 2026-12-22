@@ -60,80 +60,50 @@ export function lakeside(
   const group = new T.Group();
   scene.add(group);
   const rails: T.Matrix4[] = [],
-    stripes: T.Matrix4[] = [],
     barriers = [];
   const shift = (i, w) => pts[i].clone().addScaledVector(side[i], w);
   const white = new T.MeshLambertMaterial({ color: 0xf3eee4 });
   const yaw = (i) =>
     Math.atan2(pts[i + 1].x - pts[i].x, pts[i + 1].z - pts[i].z);
-  function board(i: number, text: string, sub: string, limit = false) {
+  function board(i: number, text: string, sub: string) {
     // Keep the shoulder clear of the utility poles and the travel lane.
     if (Math.min(i % 12, 12 - (i % 12)) < 2) i += 3;
-    const p = shift(i, limit ? 4.36 : 5.55);
-    const map = paint(512, limit ? 512 : 192, (c) => {
+    const map = paint(512, 192, (c) => {
       c.fillStyle = "white";
-      if (limit) {
-        c.beginPath();
-        c.arc(256, 256, 250, 0, Math.PI * 2);
-        c.fill();
-        c.lineWidth = 48;
-        c.strokeStyle = "#cb302d";
-        c.beginPath();
-        c.arc(256, 256, 224, 0, Math.PI * 2);
-        c.stroke();
-        c.fillStyle = "#1c3956";
-        c.font = "bold 256px Arial";
-        c.textAlign = "center";
-        c.fillText(text, 256, 346);
-      } else {
-        c.fillRect(0, 0, 512, 192);
-        c.fillStyle = "#15569a";
-        c.fillRect(5, 5, 502, 182);
-        c.fillStyle = "white";
-        c.font = "bold 66px sans-serif";
-        c.fillText(text, 22, 88);
-        c.font = "40px sans-serif";
-        c.fillText(sub, 25, 151);
-      }
+      c.fillRect(0, 0, 512, 192);
+      c.fillStyle = "#15569a";
+      c.fillRect(5, 5, 502, 182);
+      c.fillStyle = "white";
+      c.font = "bold 66px sans-serif";
+      c.fillText(text, 22, 88);
+      c.font = "40px sans-serif";
+      c.fillText(sub, 25, 151);
     });
     const sign = new T.Group();
-    sign.name = limit ? "speed-limit" : "direction";
-    sign.position.copy(p);
+    sign.name = "direction";
+    sign.position.copy(shift(i, 5.55));
     sign.rotation.y = yaw(i) + Math.PI;
-    const height = limit ? 2.4 : 3.2;
     const face = new T.Mesh(
-      limit ? new T.CircleGeometry(0.425, 64) : new T.PlaneGeometry(3.2, 1.2),
-      new T.MeshBasicMaterial({ map, alphaTest: 0.5 }),
+      new T.PlaneGeometry(3.2, 1.2),
+      new T.MeshBasicMaterial({ map }),
     );
-    face.position.set(0, height, 0.105);
+    face.position.set(0, 3.2, 0.105);
     const backing = new T.Mesh(
-      limit
-        ? new T.CylinderGeometry(0.425, 0.425, 0.052, 64).rotateX(Math.PI / 2)
-        : new T.BoxGeometry(3.2, 1.2, 0.052),
+      new T.BoxGeometry(3.2, 1.2, 0.052),
       new T.MeshLambertMaterial({ color: 0x91979a }),
     );
-    backing.position.set(0, height, 0.075);
+    backing.position.set(0, 3.2, 0.075);
     const pole = new T.Mesh(
-      new T.CylinderGeometry(0.05, 0.065, height + 0.5, 12),
+      new T.CylinderGeometry(0.05, 0.065, 3.7, 12),
       white,
     );
-    pole.position.y = (height - 0.5) / 2;
+    pole.position.y = 1.35;
     sign.add(face, backing, pole);
     group.add(sign);
   }
   board(start + 10, "長崎公園 ↑", "Nagasaki Park");
   board(end - 18, "河口湖美術館 ↑", "Kawaguchiko Museum");
   for (let i = start; i <= end; i++) {
-    if ((i - start) % 95 === 24) board(i, "40", "", true);
-    if ((i - start) % 110 === 42) {
-      for (let j = -4; j <= 4; j++)
-        stripes.push(
-          new T.Matrix4()
-            .makeRotationY(yaw(i))
-            .scale(new T.Vector3(0.38, 0.008, 2.8))
-            .setPosition(shift(i, j * 0.73).setY(0.03)),
-        );
-    }
     if ((i - start) % 78 < 9) continue;
     const a = shift(i, -4),
       b = shift(i + 1, -4),
@@ -148,7 +118,7 @@ export function lakeside(
     );
     barriers.push({ p, angle, length });
   }
-  for (const list of [rails, stripes]) {
+  for (const list of [rails]) {
     const mesh = new T.InstancedMesh(new T.BoxGeometry(), white, list.length);
     list.forEach((m, i) => mesh.setMatrixAt(i, m));
     group.add(mesh);
