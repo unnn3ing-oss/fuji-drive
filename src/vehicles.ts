@@ -1,6 +1,6 @@
 // Exterior bodies for the player car ("high") and traffic ("low"). The four
-// cars are original designs in common Japanese size classes. They carry no
-// badges or lettering and do not depict any production model.
+// cars follow photographs of their classes in body shape, glass and lamps, and
+// carry no badges or lettering. Wheels and grille patterns are our own.
 //
 // Coordinates: metres, origin at ground level midway between the axles.
 // Front is local -Z, the car's right is +X, Y is up. Wheels touch y = 0, so a
@@ -25,58 +25,59 @@ export type Spec = {
   paint: number;
   roof: number;
 };
-// Rounded dimensions typical of each class. Width excludes the mirrors.
+// Published dimensions; width excludes the mirrors. Track is the mean of front
+// and rear, wheel radius the unloaded radius of the tyre size beside it.
 export const SPECS: Record<ModelId, Spec> = {
   tallwagon: {
     name: "高頂輕旅",
-    length: 3.39,
-    width: 1.47,
-    height: 1.78,
-    wheelbase: 2.5,
-    track: 1.3,
-    wheelRadius: 0.28,
-    paint: 0xdfe4e2,
-    roof: 0x34393d,
+    length: 3.395,
+    width: 1.475,
+    height: 1.79,
+    wheelbase: 2.52,
+    track: 1.295,
+    wheelRadius: 0.281, // 165/55R15
+    paint: 0xdde6e8,
+    roof: 0x0f1113,
   },
   hatch: {
     name: "掀背小車",
-    length: 4,
-    width: 1.69,
-    height: 1.52,
-    wheelbase: 2.55,
+    length: 4.08,
+    width: 1.695,
+    height: 1.54,
+    wheelbase: 2.53,
     track: 1.48,
-    wheelRadius: 0.3,
+    wheelRadius: 0.3015, // 185/60R15, assumed
     paint: 0xe6e8ea,
-    roof: 0x24282c,
+    roof: 0xe6e8ea,
   },
   offroad: {
     name: "方盒越野",
-    length: 3.39,
-    width: 1.47,
-    height: 1.72,
-    wheelbase: 2.3,
+    length: 3.395,
+    width: 1.475,
+    height: 1.725,
+    wheelbase: 2.25,
     track: 1.27,
-    wheelRadius: 0.34,
-    paint: 0xd8c99a,
-    roof: 0xd8c99a,
+    wheelRadius: 0.343, // 175/80R16
+    paint: 0xdccb92,
+    roof: 0x15181a,
   },
   crossover: {
     name: "跨界輕旅",
-    length: 3.39,
-    width: 1.47,
-    height: 1.67,
-    wheelbase: 2.45,
-    track: 1.29,
-    wheelRadius: 0.3,
-    paint: 0xc6b68c,
-    roof: 0x3f4245,
+    length: 3.395,
+    width: 1.475,
+    height: 1.68,
+    wheelbase: 2.46,
+    track: 1.29, // Not found in a published source
+    wheelRadius: 0.2895, // 165/60R15
+    paint: 0xd3c48e,
+    roof: 0xd3c48e,
   },
 };
-// Distance from the front axle to the front bumper.
+// Distance from the front axle to the front bumper, measured on side views.
 const FRONT: Record<ModelId, number> = {
-  tallwagon: 0.48,
-  hatch: 0.82,
-  offroad: 0.52,
+  tallwagon: 0.481,
+  hatch: 0.865,
+  offroad: 0.524,
   crossover: 0.5,
 };
 
@@ -539,6 +540,102 @@ class Builder {
         });
       }
   }
+  // Lay a shape round a corner of the body, on both sides of the car. Points
+  // are (angle, y) about a vertical axis through pivot (x, z); see round().
+  wrap(
+    mat: Mat | ((x: number) => Mat),
+    color: number,
+    [px, pz]: P2,
+    shape: P2[],
+    up: number,
+  ) {
+    const { hi } = this;
+    const poly = hi ? rounded(shape, 5) : shape.map((p) => [p[0], p[1]]);
+    const put = ([angle, y]: P2, s: number): V3 => {
+      const dx = Math.sin(angle),
+        dz = Math.cos(angle) * Math.sign(pz);
+      const d = this.reach(px, y, pz, dx, dz) + up;
+      return [s * (px + dx * d), y, pz + dz * d];
+    };
+    if (!hi) {
+      // Seen square to the corner the shape is flat enough to drape exactly.
+      const yaw = Math.PI / 4,
+        [c, q] = [Math.cos(yaw), Math.sin(yaw)];
+      const turned = new Builder(false, 0, 0);
+      const s = this.surface,
+        d = Math.sign(pz);
+      for (let i = 0; i < s.length; i += 3)
+        turned.surface.push(
+          s[i] * c - s[i + 2] * d * q,
+          s[i + 1],
+          -(s[i] * q + s[i + 2] * d * c),
+        );
+      const flat = poly.map((p) => {
+        const [x, y, z] = put(p, 1);
+        return [x * c - z * d * q, y];
+      });
+      turned.drape(
+        "front",
+        "paint",
+        color,
+        flat,
+        1,
+        up > 0.0065 ? 0.016 : 0.009,
+      );
+      const { pos } = turned.buckets.get("paint");
+      const at = (i: number, m: number): V3 => {
+        const [u, y, w] = [pos[i], pos[i + 1], -pos[i + 2]];
+        return [m * (u * c + w * q), y, d * (w * c - u * q)];
+      };
+      for (let i = 0; i < pos.length; i += 9)
+        for (const m of [1, -1])
+          this.tri(
+            typeof mat === "string" ? mat : mat(m),
+            at(i, m),
+            at(i + 3, m),
+            at(i + 6, m),
+            [m, 0, d],
+            color,
+          );
+      return;
+    }
+    const us = cuts(poly, 0, 0.07),
+      vs = cuts(poly, 1, 0.045);
+    for (const f of tessellate(poly, us, vs)) {
+      const angle = (f[0][0] + f[1][0] + f[2][0]) / 3;
+      for (const s of [1, -1]) {
+        const [a, b, c] = f.map((p) => put(p, s));
+        const out: V3 = [
+          s * Math.sin(angle),
+          0,
+          Math.cos(angle) * Math.sign(pz),
+        ];
+        this.tri(typeof mat === "string" ? mat : mat(s), a, b, c, out, color);
+      }
+    }
+  }
+  // Distance from a point inside the body to its skin, level in (dx, dz).
+  reach(px: number, y: number, pz: number, dx: number, dz: number) {
+    const s = this.surface;
+    let best = 0;
+    for (let i = 0; i < s.length; i += 9) {
+      // Across the ray and up, relative to the ray's origin
+      const [a, b, c] = [0, 3, 6].map((k) => [
+        (s[i + k] - px) * dz - (s[i + k + 2] - pz) * dx,
+        s[i + k + 1] - y,
+      ]);
+      const p = b[0] * c[1] - b[1] * c[0],
+        q = c[0] * a[1] - c[1] * a[0],
+        r = a[0] * b[1] - a[1] * b[0],
+        sum = p + q + r;
+      if (Math.abs(sum) < 1e-10) continue;
+      if (Math.min(p / sum, q / sum, r / sum) < -1e-5) continue;
+      const along = (k: number) =>
+        (s[i + k] - px) * dx + (s[i + k + 2] - pz) * dz;
+      best = Math.max(best, (p * along(0) + q * along(3) + r * along(6)) / sum);
+    }
+    return best;
+  }
   // Shut line, or any thin strip following the surface.
   line(side: Side | "sides", points: P2[], width = 0.007, color = 0x33363a) {
     const { hi } = this;
@@ -637,26 +734,20 @@ const flip = (p: P2[]) => p.slice().reverse();
 // Indicator material for a lamp at x.
 const amber = (x: number): Mat => (x > 0 ? "right" : "left");
 
-function plate(b: Builder, side: Side, color: number, y: number) {
+function plate(b: Builder, side: Side, color: number, y: number, x = 0) {
   // Japanese plate size, 330 x 165 mm, left blank.
   const up = b.hi ? 0.022 : 0.03;
   // A plate is flat: it hangs from the surface behind its centre.
-  const z = b.place(side, 0, y, up)[2],
+  const z = b.place(side, x, y, up)[2],
     s = side === "front" ? -1 : 1;
-  const at = (x: number, v: number): V3 => [x * 0.165, y + v * 0.0825, z];
-  if (!b.hi)
-    return b.quad(
-      "trim",
-      at(-1, -1),
-      at(1, -1),
-      at(1, 1),
-      at(-1, 1),
-      [0, 0, s],
-      color,
-    );
-  b.box("trim", color, [0.33, 0.165, 0.006], [0, y, z]);
-  for (const x of [-0.1, 0.1])
-    b.box("trim", 0x777777, [0.016, 0.016, 0.01], [x, y + 0.062, z]);
+  const at = (u: number, v: number): V3 => [x + u * 0.165, y + v * 0.0825, z];
+  if (!b.hi) {
+    const [p, q, r, t] = [at(-1, -1), at(1, -1), at(1, 1), at(-1, 1)];
+    return b.quad("trim", p, q, r, t, [0, 0, s], color);
+  }
+  b.box("trim", color, [0.33, 0.165, 0.006], [x, y, z]);
+  for (const u of [-0.1, 0.1])
+    b.box("trim", 0x777777, [0.016, 0.016, 0.01], [x + u, y + 0.062, z]);
 }
 function doorMirrors(b: Builder, at: V3, size: V3, color: number, foot: V3) {
   for (const s of [-1, 1]) {
@@ -703,357 +794,622 @@ function handle(b: Builder, z: number, y: number, color: number, l = 0.17) {
   });
 }
 
-// Tall kei wagon: body-colour pillars, three soft-cornered windows a side,
-// upright capsule lamps and a plain nose.
+// Angle of a point round a corner pivot, 0 straight ahead (or astern) and
+// growing towards the flank.
+const round = (pivot: P2) => (x: number, z: number) =>
+  Math.atan2(x - pivot[0], (z - pivot[1]) * Math.sign(pivot[1]));
+
+// Tall kei wagon: near-vertical body, blacked-out cabin sides under a black
+// roof, wide lamps joined by a light bar and full-height tail lamps.
 function tallwagon(b: Builder) {
   const { hi, paint, roof } = b;
   const half: Half = (y, z) =>
     table(
       [
-        [0.18, 0.71],
-        [0.34, 0.735],
-        [0.78, 0.735],
-        [1.08, 0.724],
-        [1.66, 0.658],
-        [1.78, 0.64],
+        [0.18, 0.712],
+        [0.34, 0.7375],
+        [0.72, 0.7375],
+        [1.06, 0.729],
+        [1.19, 0.716],
+        [1.65, 0.662],
+        [1.79, 0.642],
       ],
       y,
     ) -
     0.05 * Math.max(0, (-z - 1.15) / 0.59) ** 2 -
     0.03 * Math.max(0, (z - 1.2) / 0.45) ** 2;
   const n = hi ? 20 : 6;
-  const front = arch(-1.25, 0.28, 0.35, 0.2, n),
-    rear = arch(1.25, 0.28, 0.35, 0.21, n);
+  const front = arch(-1.26, 0.281, 0.352, 0.2, n),
+    rear = arch(1.26, 0.281, 0.352, 0.21, n);
   b.hull({
     outline: [
-      [-1.68, 0.19],
-      [-1.73, 0.25, 0.05],
-      [-1.73, 0.5, 0.1],
-      [-1.71, 0.82, 0.1],
-      [-1.64, 1.03, 0.16],
-      [-1.4, 1.12, 0.16],
-      [-1.16, 1.165],
-      [-0.86, 1.66, 0.1],
-      [-0.42, 1.765, 0.25],
-      [0, 1.78, 0.2],
-      [0.8, 1.775, 0.2],
-      [1.42, 1.735, 0.1],
-      [1.53, 1.62, 0.08],
-      [1.6, 1.15, 0.2],
-      [1.62, 0.72],
-      [1.66, 0.66, 0.03],
-      [1.66, 0.36, 0.08],
-      [1.61, 0.24],
+      [-1.69, 0.19],
+      [-1.735, 0.24, 0.04],
+      [-1.741, 0.46],
+      [-1.728, 0.74],
+      [-1.722, 0.98],
+      [-1.69, 1.085, 0.09],
+      [-1.52, 1.128, 0.1],
+      [-1.225, 1.168],
+      [-0.925, 1.685, 0.09],
+      [-0.52, 1.772, 0.25],
+      [-0.1, 1.79, hi ? 0.2 : 0],
+      [0.7, 1.788, hi ? 0.2 : 0],
+      [1.4, 1.755, 0.08],
+      [1.505, 1.67, 0.05],
+      [1.575, 1.3, 0.1],
+      [1.598, 0.82],
+      [1.648, 0.77, 0.03],
+      [1.654, 0.4, 0.06],
+      [1.62, 0.25],
     ],
-    hubs: [-1.25, 1.25],
+    hubs: [-1.26, 1.26],
     under: [...flip(rear), ...flip(front)],
     half,
     edge: (z, y) =>
-      z < -1.55
-        ? [0.34, 0.11]
-        : z < -1.1
-          ? [0.24, 0.06]
-          : z < -0.8
-            ? [0.15, 0.05]
-            : y > 1.7
-              ? [0.22, 0.07]
-              : [0.16, 0.07],
-    color: (z, y) => (y > 1.69 ? roof : paint),
+      z < -1.6 && y < 1.1
+        ? [0.3, 0.085]
+        : z < -1.2
+          ? [0.22, 0.05]
+          : z < -0.9
+            ? [0.14, 0.045]
+            : y > 1.72
+              ? [0.2, 0.06]
+              : [0.12, 0.05],
+    color: (z, y) => (y > 1.655 || (y > 1.175 && z < -0.3) ? roof : paint),
     rows: hi
-      ? [0.34, 0.55, 0.78, 0.93, 1.08, 1.3, 1.5, 1.66, 1.69]
-      : [0.34, 0.78, 1.08, 1.69],
-    columns: hi ? 0.28 : 1.75,
+      ? [0.34, 0.55, 0.72, 0.9, 1.06, 1.19, 1.42, 1.655]
+      : [0.72, 1.19, 1.655],
+    columns: hi ? 0.28 : 9,
   });
   b.well(front, half);
   b.well(rear, half);
   b.floor(-1.65, 1.6, 0.21, 0.66);
 
-  const cell = hi ? 0.09 : 0.7;
-  const windows: [P2[], number][] = [
+  const cell = hi ? 0.09 : 0.6;
+  // The painted tail pillar sweeps up behind the black cabin side.
+  b.panel(
+    "sides",
+    "paint",
+    roof,
     [
-      [
-        [-0.98, 1.17, 0.03],
-        [-0.78, 1.17, 0.03],
-        [-0.68, 1.5, 0.05],
-        [-0.79, 1.5, 0.05],
-      ],
-      SCREEN,
+      [-1.18, 1.172],
+      [0.99, 1.218],
+      [1.2, 1.22, 0.05],
+      [1.335, 1.37, hi ? 0.14 : 0],
+      [1.33, 1.62, 0.04],
+      [1.3, 1.7],
+      [-0.85, 1.7],
+      [-0.93, 1.66],
     ],
+    { up: 0.003, cell },
+  );
+  const glass = (shape: P2[], tint: number) =>
+    b.panel("sides", "glass", tint, shape, { up: 0.007, cell });
+  glass(
     [
-      [
-        [-0.66, 1.17, 0.07],
-        [0.02, 1.17, 0.07],
-        [0.02, 1.63, 0.08],
-        [-0.5, 1.63, 0.08],
-      ],
-      SCREEN,
+      [-1.13, 1.185],
+      [-0.77, 1.187],
+      [-0.6, 1.645],
+      [-0.83, 1.645],
     ],
-    [rect(0.24, 0.92, 1.17, 1.63, 0.08), PRIVACY],
-    [rect(1.1, 1.4, 1.28, 1.6, 0.08), PRIVACY],
-  ];
-  for (const [shape, tint] of windows)
-    b.panel("sides", "glass", tint, shape, { up: 0.005, cell });
+    SCREEN,
+  );
+  glass(
+    [
+      [-0.7, 1.192],
+      [-0.515, 1.685],
+      [0.09, 1.685],
+      [0.057, 1.2],
+    ],
+    SCREEN,
+  );
+  glass(
+    [
+      [0.275, 1.205],
+      [0.29, 1.69],
+      [0.86, 1.69],
+      [0.86, 1.215],
+    ],
+    PRIVACY,
+  );
+  glass(
+    [
+      [1.03, 1.228],
+      [1.02, 1.69],
+      [1.24, 1.68, 0.05],
+      [1.315, 1.54, 0.06],
+      [1.315, 1.36, 0.06],
+      [1.21, 1.235, 0.03],
+    ],
+    PRIVACY,
+  );
+  if (hi)
+    b.line(
+      "sides",
+      [
+        [-0.75, 1.19],
+        [-0.565, 1.69],
+      ],
+      0.055,
+      roof,
+    );
   b.panel(
     "front",
     "glass",
     SCREEN,
     [
-      [-0.63, 1.19, 0.09],
-      [0.63, 1.19, 0.09],
-      [0.565, 1.63, 0.1],
-      [-0.565, 1.63, 0.1],
+      [-0.665, 1.19, 0.03],
+      [0.665, 1.19, 0.03],
+      [0.605, 1.635, 0.03],
+      [-0.605, 1.635, 0.03],
     ],
     { cell },
   );
-  wiper(b, 0.42, -0.15, 1.2, 1.225);
-  wiper(b, -0.06, -0.5, 1.2, 1.225);
+  wiper(b, 0.42, -0.2, 1.2, 1.215);
+  wiper(b, -0.06, -0.52, 1.2, 1.215);
 
-  // Nose: one thin slot, a low rounded intake and upright capsule lamps.
-  b.panel("front", "trim", BLACK, rect(-0.36, 0.36, 0.8, 0.832, 0.015), {
+  // Lamps wrap round the corners and meet in a light bar.
+  const pivot = [0.45, -1.45],
+    at = round(pivot);
+  const inner = at(0.476, -1.72),
+    back = at(0.71, -1.43);
+  const lamp = (
+    mat: Mat | typeof amber,
+    color: number,
+    shape: P2[],
+    up: number,
+  ) => b.wrap(mat, color, pivot, shape, up);
+  lamp(
+    "trim",
+    0x1b1e21,
+    [
+      [inner, 0.79],
+      [back - 0.22, 0.797, 0.02],
+      [back, 0.86, 0.04],
+      [back, 1.0],
+      [inner, 0.985],
+    ],
+    0.004,
+  );
+  if (hi)
+    lamp(
+      "head",
+      CLEAR,
+      [
+        [inner + 0.03, 0.915],
+        [back - 0.05, 0.925],
+        [back - 0.05, 0.952],
+        [inner + 0.03, 0.948],
+      ],
+      0.009,
+    );
+  lamp(
+    amber,
+    0xdfe6e8,
+    [
+      [inner + 0.35, 0.956],
+      [back - 0.05, 0.958],
+      [back - 0.05, 0.988],
+      [inner + 0.5, 0.982],
+    ],
+    0.009,
+  );
+  lamp(
+    "metal",
+    0x6d767c,
+    [
+      [inner + 0.06, 0.803],
+      [back - 0.26, 0.808],
+      [back - 0.05, 0.86],
+      [back - 0.05, 0.905],
+      [inner + 0.06, 0.9],
+    ],
+    0.007,
+  );
+  if (hi)
+    for (const [x, w] of [
+      [0.52, 0.05],
+      [0.595, 0.05],
+    ])
+      for (const y of [0.828, 0.868])
+        b.panel(
+          "front",
+          "head",
+          CLEAR,
+          rect(x, x + w, y - 0.012, y + 0.012, 0.004),
+          { up: 0.012, mirror: true },
+        );
+  b.panel("front", "metal", 0x8d9296, rect(-0.472, 0.472, 0.905, 0.968), {
     up: 0.005,
+    cell: hi ? 0.07 : 9,
   });
-  b.panel("front", "trim", BLACK, rect(-0.44, 0.44, 0.27, 0.44, 0.07), {
-    up: 0.005,
+  b.panel("front", "head", 0xffffff, rect(-0.465, 0.465, 0.918, 0.95), {
+    up: 0.01,
+    cell: hi ? 0.07 : 9,
   });
+  // Metal-coloured face frame around plain dark openings.
+  const frame: P2[] = [
+    [-0.645, 0.495],
+    [0.645, 0.495],
+    [0.475, 0.655],
+    [0.475, 0.9],
+    [-0.475, 0.9],
+    [-0.475, 0.655],
+  ];
+  b.panel("front", "metal", 0x8f877c, frame, { up: 0.004 });
+  b.panel(
+    "front",
+    "trim",
+    BLACK,
+    [
+      [-0.39, 0.755, 0.02],
+      [0.39, 0.755, 0.02],
+      [0.43, 0.868],
+      [-0.43, 0.868],
+    ],
+    { up: 0.008 },
+  );
+  b.panel(
+    "front",
+    "trim",
+    BLACK,
+    [
+      [-0.36, 0.575, 0.02],
+      [0.36, 0.575, 0.02],
+      [0.4, 0.668],
+      [-0.4, 0.668],
+    ],
+    { up: 0.008 },
+  );
+  b.panel(
+    "front",
+    "trim",
+    BLACK,
+    [
+      [-0.6, 0.285, 0.03],
+      [0.6, 0.285, 0.03],
+      [0.645, 0.4],
+      [0.645, 0.485],
+      [-0.645, 0.485],
+      [-0.645, 0.4],
+    ],
+    { up: 0.005 },
+  );
   if (hi) {
-    for (const y of [0.31, 0.355, 0.4])
+    for (const y of [0.6, 0.63, 0.79, 0.83])
       b.panel(
         "front",
         "metal",
-        0x33373a,
-        rect(-0.4, 0.4, y - 0.004, y + 0.004),
+        0x3a3f43,
+        rect(-0.365, 0.365, y - 0.005, y + 0.005),
+        { up: 0.011 },
+      );
+    for (const y of [0.325, 0.365, 0.405, 0.445])
+      b.panel(
+        "front",
+        "metal",
+        0x2b2f32,
+        rect(-0.59, 0.59, y - 0.005, y + 0.005),
         { up: 0.009 },
       );
-    b.line(
-      "front",
-      [
-        [-0.55, 0.985],
-        [0.55, 0.985],
-      ],
-      0.005,
-    );
+    b.panel("front", "head", CLEAR, rect(0.49, 0.6, 0.422, 0.452), {
+      up: 0.012,
+      mirror: true,
+    });
   }
-  b.panel("front", "trim", 0x30353a, rect(0.49, 0.62, 0.65, 0.95, 0.06), {
-    up: 0.004,
-    mirror: true,
-  });
-  b.panel("front", "head", CLEAR, rect(0.51, 0.6, 0.79, 0.93, 0.045), {
-    up: 0.009,
-    mirror: true,
-  });
-  b.panel("front", amber, 0xd8b184, rect(0.51, 0.6, 0.67, 0.76, 0.04), {
-    up: 0.009,
-    mirror: true,
-  });
-  plate(b, "front", KEI_PLATE, 0.56);
+  plate(b, "front", KEI_PLATE, 0.385, 0.19);
 
-  b.line("sides", [
-    [-0.98, 1.1],
-    [-0.8, 0.9, 0.2],
-    [-0.8, 0.27, 0.06],
-    [0.78, 0.27, 0.12],
-    [0.92, 0.65, 0.2],
-    [1.01, 0.8, 0.05],
-    [1.01, 1.66],
-  ]);
-  b.line("sides", [
-    [0.13, 1.67],
-    [0.13, 0.27],
-  ]);
-  b.panel(
+  b.line(
     "sides",
-    "trim",
-    0x5b6266,
-    [
-      [-0.86, 0.23],
-      [0.86, 0.24],
-      [0.86, 0.3],
-      [-0.86, 0.29],
-    ],
-    { up: 0.005, cell: hi ? 0.2 : 2 },
+    hi
+      ? [
+          [-0.83, 1.16],
+          [-0.832, 0.3, 0.04],
+          [-0.79, 0.265],
+          [0.79, 0.265, 0.1],
+          [0.86, 0.36],
+          [0.93, 0.6, 0.2],
+          [1.022, 0.72, 0.05],
+          [1.022, 1.2],
+        ]
+      : [
+          [-0.83, 1.16],
+          [-0.83, 0.268],
+          [0.8, 0.268],
+          [1.022, 0.74],
+          [1.022, 1.2],
+        ],
   );
+  b.line("sides", [
+    [0.152, 1.19],
+    [0.152, 0.268],
+  ]);
+  if (hi)
+    b.line(
+      "sides",
+      [
+        [1.02, 0.757],
+        [1.57, 0.76],
+      ],
+      0.02,
+      BLACK,
+    );
   if (hi) {
-    b.line(
+    b.panel(
       "sides",
+      "metal",
+      0xa9adb0,
       [
-        [1.02, 0.95],
-        [1.52, 0.95],
+        [-0.88, 0.235],
+        [0.88, 0.25],
+        [0.88, 0.262],
+        [-0.88, 0.25],
       ],
-      0.012,
-      0x8b9293,
+      { up: 0.005, cell: 0.2 },
     );
     b.line(
       "sides",
       [
-        [-0.72, 0.6, 0.05],
-        [0.05, 0.6],
+        [-1.42, 1.04],
+        [-0.84, 1.055],
+        [0.98, 1.075, 0.2],
+        [1.2, 1.19, 0.1],
+        [1.36, 1.36],
       ],
       0.005,
-      0xa3a9a8,
+      0x8f979a,
     );
     b.line(
       "sides",
       [
-        [0.2, 0.6],
-        [0.85, 0.6],
+        [1.02, 0.915],
+        [1.56, 0.93],
       ],
       0.005,
-      0xa3a9a8,
+      0x7b8386,
     );
     b.line(
       "left",
-      [...rounded(rect(1.2, 1.36, 0.99, 1.14, 0.03), 4), [1.2, 1.02]],
+      [...circle(1.373, 1.035, 0.085, 20), [1.458, 1.035]],
       0.005,
       0x7b8386,
     );
   }
-  handle(b, -0.02, 1.03, 0x4a4f53, 0.18);
-  handle(b, 0.29, 1.03, 0x4a4f53, 0.18);
+  handle(b, -0.05, 1.045, SILVER, 0.25);
+  handle(b, 0.3, 1.05, SILVER, 0.23);
 
-  // Tail: soft-cornered window and low horizontal lamps.
+  // Tail: full-width glass over a dark band, upright lamps on the corners.
   b.panel(
     "rear",
     "glass",
     PRIVACY,
     [
-      [-0.54, 1.18, 0.1],
-      [0.54, 1.18, 0.1],
-      [0.5, 1.58, 0.1],
-      [-0.5, 1.58, 0.1],
+      [-0.6, 1.19, 0.03],
+      [0.6, 1.19, 0.03],
+      [0.585, 1.63, 0.03],
+      [-0.585, 1.63, 0.03],
     ],
     { cell },
   );
-  b.panel("rear", "trim", 0x24282b, rect(0.36, 0.67, 0.75, 0.9, 0.05), {
-    up: 0.004,
-    mirror: true,
-  });
-  b.panel("rear", "rear", RED, rect(0.51, 0.655, 0.765, 0.885, 0.04), {
-    up: 0.009,
-    mirror: true,
-  });
-  b.panel("rear", amber, 0xcf9a68, rect(0.375, 0.495, 0.765, 0.885, 0.04), {
-    up: 0.009,
-    mirror: true,
-  });
-  b.panel("rear", "rear", RED, rect(-0.12, 0.12, 1.635, 1.655), { up: 0.006 });
-  b.panel("rear", "trim", 0x5b6266, rect(-0.56, 0.56, 0.27, 0.38, 0.04), {
+  b.panel("rear", "paint", BLACK, rect(-0.575, 0.575, 1.075, 1.19), {
     up: 0.005,
+  });
+  b.panel("rear", "metal", 0x8b8378, rect(-0.575, 0.575, 1.14, 1.175), {
+    up: 0.009,
+    raise: hi ? 0.01 : 0,
+  });
+  const tail = [0.5, 1.38],
+    from = round(tail);
+  const t0 = from(0.592, 1.59),
+    t1 = from(0.7, 1.5);
+  const lampBack = (
+    mat: Mat | typeof amber,
+    color: number,
+    shape: P2[],
+    up: number,
+  ) => b.wrap(mat, color, tail, shape, up);
+  lampBack(
+    "trim",
+    0x15171a,
+    [
+      [t0, 0.83, 0.02],
+      [t1 - 0.08, 0.825, 0.02],
+      [t1, 0.88],
+      [t1 - 0.03, 1.29, 0.02],
+      [t0 + 0.12, 1.315, 0.03],
+      [t0, 1.24],
+    ],
+    0.005,
+  );
+  const lens = 0xa7abad;
+  // Clear lenses stacked in blocks: red-lit sections, then the indicator.
+  const bars: [number, number, Mat | typeof amber, number][] = [
+    [0.86, 0.925, "metal", CLEAR],
+    [0.935, 1.0, amber, 0xc9c0b2],
+    [1.01, 1.09, "rear", lens],
+    [1.1, 1.17, "rear", lens],
+    [1.18, 1.23, "rear", lens],
+    [1.24, 1.275, "rear", lens],
+  ];
+  for (const [y0, y1, mat, color] of hi
+    ? bars
+    : [bars[1], [1.01, 1.275, "rear", lens] as (typeof bars)[0]])
+    lampBack(
+      mat,
+      color,
+      [
+        [t0 + 0.08, y0],
+        [t1 - 0.12, y0],
+        [t1 - 0.12, y1],
+        [t0 + 0.08 + Math.max(0, y1 - 1.2) * 1.2, y1],
+      ],
+      0.01,
+    );
+  if (hi)
+    lampBack(
+      "rear",
+      RED,
+      [
+        [t0 + 0.04, 0.86],
+        [t0 + 0.065, 0.86],
+        [t0 + 0.065, 1.2],
+        [t0 + 0.04, 1.2],
+      ],
+      0.01,
+    );
+  b.panel("rear", "paint", RED, rect(0.605, 0.645, 0.5, 0.72, 0.008), {
+    up: 0.006,
+    mirror: true,
+  });
+  b.panel("rear", "metal", 0x8b8378, rect(-0.6, 0.6, 0.38, 0.41), {
+    up: 0.006,
+    raise: hi ? 0.01 : 0,
   });
   if (hi) {
     b.line("rear", [
-      [-0.6, 1.1],
-      [-0.6, 0.62, 0.06],
-      [0.6, 0.62, 0.06],
-      [0.6, 1.1],
+      [-0.58, 1.07],
+      [-0.57, 0.55, 0.06],
+      [-0.5, 0.47],
+      [0.5, 0.47, 0.06],
+      [0.57, 0.55],
+      [0.58, 1.07],
     ]);
-    b.panel("rear", "paint", paint, rect(-0.2, 0.2, 0.98, 1.02, 0.02), {
+    b.panel("rear", "paint", paint, rect(-0.26, 0.26, 0.965, 1.02, 0.02), {
       up: 0.002,
-      raise: 0.02,
+      raise: 0.022,
     });
-    b.box("trim", BLACK, [0.4, 0.018, 0.02], [-0.1, 1.205, 1.612]);
-    b.rod("trim", BLACK, 0.004, 0.16, [0.3, 1.83, 1.15], [0.6, 0, 0], 6);
-    for (const x of [0.16, 0.42])
-      b.panel("top", "paint", roof, rect(x - 0.05, x + 0.05, -0.3, 1.2, 0.03), {
-        up: 0,
-        raise: 0.007,
-        mirror: true,
-        cell: 0.2,
-      });
+    for (const x of [0.1, 0.25, 0.4])
+      b.panel(
+        "top",
+        "paint",
+        roof,
+        rect(x - 0.022, x + 0.022, -0.45, 1.25, 0.01),
+        { up: 0, raise: 0.006, mirror: true, cell: 0.2 },
+      );
+    b.box("trim", BLACK, [0.42, 0.018, 0.02], [-0.12, 1.215, 1.608]);
+    b.rod("trim", BLACK, 0.004, 0.17, [0.2, 1.845, 1.1], [0.5, 0, 0], 6);
   }
-  plate(b, "rear", KEI_PLATE, 0.76);
+  plate(b, "rear", KEI_PLATE, 0.86);
+  b.hull({
+    outline: hi
+      ? [
+          [1.3, 1.755],
+          [1.44, 1.76],
+          [1.6, 1.74, 0.02],
+          [1.618, 1.685, 0.02],
+          [1.47, 1.66],
+        ]
+      : [
+          [1.3, 1.755],
+          [1.6, 1.745],
+          [1.618, 1.685],
+          [1.47, 1.66],
+        ],
+    half: (y, z) => 0.655 - (z - 1.3) * 0.05,
+    edge: () => [0.1, 0.02],
+    color: () => roof,
+  });
+  b.panel("rear", "rear", RED, rect(-0.13, 0.13, 1.7, 1.718), {
+    up: 0.006,
+    cell: hi ? 0.07 : 9,
+  });
   doorMirrors(
     b,
-    [0.82, 1.2, -0.72],
-    [0.17, 0.2, 0.12],
-    paint,
-    [0.7, 1.15, -0.72],
+    [0.835, 1.265, -0.68],
+    [0.2, 0.165, 0.13],
+    roof,
+    [0.7, 1.2, -0.68],
   );
 }
 
-// Compact hatchback: contrasting roof, block lamps low in a closed nose and a
-// single light bar across the tail.
+// Compact hatchback: one-motion profile, split front pillar, swept lamps
+// either side of a slim grille and a deep black lower face.
 function hatch(b: Builder) {
   const { hi, paint, roof } = b;
   const half: Half = (y, z) =>
     table(
       [
         [0.2, 0.8],
-        [0.34, 0.83],
-        [0.66, 0.845],
-        [0.86, 0.83],
-        [1.02, 0.79],
+        [0.34, 0.832],
+        [0.62, 0.8475],
+        [0.8, 0.842],
+        [0.98, 0.81],
+        [1.08, 0.775],
         [1.42, 0.62],
-        [1.52, 0.57],
+        [1.54, 0.56],
       ],
       y,
     ) -
-    0.17 * Math.max(0, (-z - 1.0) / 1.1) ** 2.2 -
-    0.12 * Math.max(0, (z - 0.9) / 1.05) ** 2;
+    0.2 * Math.max(0, (-z - 1.0) / 1.12) ** 2.2 -
+    0.13 * Math.max(0, (z - 0.9) / 1.05) ** 2;
   const n = hi ? 20 : 6;
-  const front = arch(-1.275, 0.3, 0.365, 0.21, n),
-    rear = arch(1.275, 0.3, 0.365, 0.23, n);
+  const front = arch(-1.265, 0.3015, 0.365, 0.21, n),
+    rear = arch(1.265, 0.3015, 0.365, 0.23, n);
   b.hull({
     outline: [
-      [-2.0, 0.19],
-      [-2.08, 0.24, 0.04],
-      [-2.095, 0.5, 0.1],
-      [-2.07, 0.76, 0.1],
-      [-1.97, 0.86, 0.12],
-      [-1.6, 0.965, 0.25],
-      [-1.02, 1.035],
-      [-0.6, 1.29, 0.1],
-      [-0.2, 1.46, 0.2],
-      [0.15, 1.513, 0.2],
-      [0.5, 1.52, 0.25],
-      [1.1, 1.485, 0.25],
-      [1.45, 1.42, 0.06],
-      [1.72, 1.06, 0.08],
-      [1.82, 0.93, 0.08],
-      [1.85, 0.66, 0.05],
-      [1.905, 0.6, 0.04],
-      [1.905, 0.4, 0.1],
-      [1.85, 0.26],
+      [-2.03, 0.19],
+      [-2.1, 0.23, 0.04],
+      [-2.13, 0.45, 0.1],
+      [-2.1, 0.7, hi ? 0.12 : 0],
+      [-2.02, 0.815, hi ? 0.12 : 0],
+      [-1.75, 0.925, 0.2],
+      [-1.16, 1.045],
+      [-0.72, 1.262, 0.1],
+      [-0.28, 1.455, 0.2],
+      [0.1, 1.527, 0.25],
+      [0.42, 1.54, 0.25],
+      [1.0, 1.512, 0.25],
+      [1.48, 1.455, 0.08],
+      [1.79, 1.075, 0.06],
+      [1.85, 0.95, 0.1],
+      [1.88, 0.72, 0.06],
+      [1.945, 0.66, 0.04],
+      [1.95, 0.42, 0.1],
+      [1.9, 0.26],
     ],
-    hubs: [-1.275, 1.275],
+    hubs: [-1.265, 1.265],
     under: [...flip(rear), [0.85, 0.2], [-0.85, 0.19], ...flip(front)],
     half,
     edge: (z, y) =>
-      z < -1.8
-        ? [0.45, 0.2]
-        : z < -1.0
-          ? [0.3, 0.06]
-          : z < -0.2
+      z < -1.75
+        ? [0.45, y > 0.65 ? 0.17 : 0.22]
+        : z < -1.15
+          ? [0.3, 0.07]
+          : z < -0.3
             ? [0.16, 0.06]
-            : y > 1.41
+            : y > 1.44
               ? [0.2, 0.05]
               : y > 0.9
-                ? [0.24, 0.1]
-                : [0.3, 0.14],
-    color: (z, y) => (y > (z > 1.2 ? 1.41 : 1.445) ? roof : paint),
+                ? [0.24, 0.11]
+                : [0.3, 0.15],
+    color: (z, y) =>
+      y > 1.47 ? roof : z < -1.95 && y < 0.27 ? PLASTIC : paint,
     rows: hi
-      ? [0.34, 0.5, 0.66, 0.86, 1.02, 1.22, 1.42, 1.445]
-      : [0.66, 1.02, 1.445],
+      ? [0.34, 0.48, 0.62, 0.8, 0.98, 1.08, 1.25, 1.42]
+      : [0.62, 1.02, 1.42],
     columns: hi ? 0.2 : 2,
   });
   b.well(front, half);
   b.well(rear, half);
-  b.floor(-1.95, 1.84, 0.215, 0.74);
+  b.floor(-1.95, 1.88, 0.215, 0.74);
 
-  // The roof colour runs down the A-pillar; the tail pillar stays body colour.
   const cell = hi ? 0.08 : 0.5;
   b.panel(
     "sides",
     "trim",
-    roof,
+    BLACK,
     [
-      [-0.92, 1.03],
-      [0.2, 1.03],
-      [0.98, 1.05],
-      [1.1, 1.1, 0.05],
-      [1.1, 1.445],
-      [0.5, 1.462, 0.2],
-      [0.05, 1.45, 0.2],
-      [-0.33, 1.375, 0.1],
+      [-1.03, 1.028],
+      [-0.3, 1.035],
+      [0.62, 1.07],
+      [1.2, 1.115],
+      [1.4, 1.16, 0.03],
+      [1.3, 1.31, 0.04],
+      [1.1, 1.42, 0.08],
+      [0.75, 1.46, hi ? 0.2 : 0],
+      [0.1, 1.468, hi ? 0.2 : 0],
+      [-0.3, 1.41, hi ? 0.1 : 0],
     ],
     { up: 0.003, cell },
   );
@@ -1061,673 +1417,41 @@ function hatch(b: Builder) {
     b.panel("sides", "glass", tint, shape, { up: 0.007, cell });
   glass(
     [
-      [-0.76, 1.05],
-      [0.2, 1.05],
-      [0.2, 1.43],
-      [0.02, 1.415, 0.1],
-      [-0.3, 1.34, 0.1],
+      [-0.93, 1.05],
+      [-0.62, 1.05],
+      [-0.545, 1.255],
+      [-0.59, 1.262],
     ],
     SCREEN,
   );
   glass(
     [
-      [0.3, 1.05],
-      [0.94, 1.068, 0.03],
-      [1.05, 1.13, 0.05],
-      [1.05, 1.405, 0.04],
-      [0.5, 1.432, 0.1],
-      [0.3, 1.432],
-    ],
-    PRIVACY,
-  );
-  b.panel(
-    "front",
-    "glass",
-    SCREEN,
-    [
-      [-0.68, 1.055, 0.05],
-      [0.68, 1.055, 0.05],
-      [0.53, 1.425, 0.06],
-      [-0.53, 1.425, 0.06],
-    ],
-    { cell },
-  );
-  wiper(b, 0.5, -0.1, 1.065, 1.09);
-  wiper(b, -0.1, -0.55, 1.065, 1.09);
-
-  // Closed nose; separate block lamps; finned lower intake.
-  b.panel("front", "trim", 0x1a1d20, rect(0.4, 0.71, 0.61, 0.745, 0.025), {
-    up: 0.005,
-    mirror: true,
-    cell: hi ? 0.05 : 0.2,
-  });
-  b.panel("front", "head", CLEAR, rect(0.415, 0.59, 0.632, 0.723, 0.012), {
-    up: 0.01,
-    mirror: true,
-    cell: hi ? 0.05 : 0.2,
-  });
-  b.panel("front", amber, 0xd8b184, rect(0.605, 0.69, 0.632, 0.723, 0.012), {
-    up: 0.01,
-    mirror: true,
-    cell: hi ? 0.05 : 0.2,
-  });
-  b.panel(
-    "front",
-    "trim",
-    BLACK,
-    [
-      [-0.6, 0.25, 0.04],
-      [0.6, 0.25, 0.04],
-      [0.48, 0.52, 0.05],
-      [-0.48, 0.52, 0.05],
-    ],
-    { up: 0.005 },
-  );
-  if (hi) {
-    for (let i = -5; i <= 5; i++)
-      b.panel(
-        "front",
-        "metal",
-        0x3a3f43,
-        rect(i * 0.082 - 0.006, i * 0.082 + 0.006, 0.27, 0.5),
-        { up: 0.009 },
-      );
-    b.line(
-      "top",
-      [
-        [-0.55, -1.08],
-        [-0.62, -1.5, 0.2],
-        [-0.5, -1.93],
-        [0.5, -1.93],
-        [0.62, -1.5, 0.2],
-        [0.55, -1.08],
-      ],
-      0.005,
-      0x6d7073,
-    );
-    b.line(
-      "sides",
-      [
-        [-0.72, 0.52],
-        [0.2, 0.55, 0.3],
-        [0.85, 0.62],
-      ],
-      0.006,
-      0xa2a6a9,
-    );
-    b.line(
-      "left",
-      [...rounded(rect(1.36, 1.51, 0.84, 0.97, 0.03), 4), [1.36, 0.87]],
-      0.005,
-      0x85898c,
-    );
-  }
-  plate(b, "front", WHITE_PLATE, 0.38);
-
-  b.line("sides", [
-    [-0.72, 1.02],
-    [-0.78, 0.8, 0.1],
-    [-0.78, 0.36, 0.06],
-    [-0.72, 0.3],
-    [0.78, 0.31, 0.1],
-    [0.86, 0.5],
-    [0.98, 0.72, 0.2],
-    [1.13, 0.88, 0.05],
-    [1.14, 1.42],
-  ]);
-  b.line("sides", [
-    [0.25, 1.03],
-    [0.25, 0.305],
-  ]);
-  b.panel(
-    "sides",
-    "trim",
-    PLASTIC,
-    [
-      [-0.86, 0.2],
-      [0.86, 0.21],
-      [0.86, 0.26],
-      [-0.86, 0.25],
-    ],
-    { up: 0.006, cell: hi ? 0.2 : 2 },
-  );
-  handle(b, 0.11, 0.93, paint, 0.2);
-  handle(b, 0.98, 0.95, paint, 0.2);
-
-  b.panel(
-    "rear",
-    "glass",
-    PRIVACY,
-    [
-      [-0.58, 1.085, 0.05],
-      [0.58, 1.085, 0.05],
-      [0.5, 1.385, 0.05],
-      [-0.5, 1.385, 0.05],
-    ],
-    { cell },
-  );
-  b.panel("rear", "trim", 0x1a1d20, rect(-0.7, 0.7, 0.835, 0.925, 0.02), {
-    up: 0.005,
-    cell: hi ? 0.05 : 0.25,
-  });
-  b.panel("rear", "rear", RED, rect(-0.54, 0.54, 0.88, 0.912), {
-    up: 0.01,
-    cell: hi ? 0.07 : 0.4,
-  });
-  b.panel("rear", "rear", RED, rect(0.55, 0.69, 0.85, 0.912, 0.01), {
-    up: 0.01,
-    mirror: true,
-    cell: hi ? 0.05 : 0.2,
-  });
-  b.panel("rear", amber, 0xcf9a68, rect(0.4, 0.54, 0.848, 0.872), {
-    up: 0.01,
-    mirror: true,
-    cell: hi ? 0.05 : 9,
-  });
-  b.panel("rear", "trim", PLASTIC, rect(-0.6, 0.6, 0.28, 0.42, 0.04), {
-    up: 0.005,
-  });
-  plate(b, "rear", WHITE_PLATE, 0.73);
-  if (hi) {
-    b.line("rear", [
-      [-0.62, 1.06],
-      [-0.6, 0.62, 0.05],
-      [0.6, 0.62, 0.05],
-      [0.62, 1.06],
-    ]);
-    b.box("trim", BLACK, [0.34, 0.016, 0.02], [0, 1.1, 1.735]);
-    b.rod("trim", BLACK, 0.004, 0.15, [0, 1.535, 1.18], [0.9, 0, 0], 6);
-  }
-  // Roof lip, too small to matter on traffic cars
-  if (hi)
-    b.hull({
-      outline: [
-        [1.25, 1.44],
-        [1.4, 1.445],
-        [1.51, 1.41, 0.02],
-        [1.5, 1.375],
-        [1.42, 1.35],
-      ],
-      half: () => 0.53,
-      edge: () => [0.14, 0.03],
-      color: () => roof,
-    });
-  b.panel("rear", "rear", RED, rect(-0.12, 0.12, 1.383, 1.398), { up: 0.006 });
-  doorMirrors(
-    b,
-    [0.93, 1.08, -0.56],
-    [0.2, 0.13, 0.12],
-    roof,
-    [0.78, 1.04, -0.55],
-  );
-}
-
-// Dark wheel-arch trim of constant width, standing off the body.
-function cladding(
-  b: Builder,
-  opening: P2[],
-  z: number,
-  y: number,
-  w: number,
-  half: Half,
-) {
-  const grow = (p: P2, by: number) => {
-    const k = 1 + by / Math.hypot(p[0] - z, p[1] - y);
-    return [z + (p[0] - z) * k, y + (p[1] - y) * k];
-  };
-  const outer = opening.map((p) => grow(p, w));
-  outer[0][1] = outer[outer.length - 1][1] = opening[0][1];
-  for (let i = 0; i < opening.length - 1; i++) {
-    const [p, q] = [opening[i], opening[i + 1]];
-    b.panel("sides", "trim", PLASTIC, [p, q, outer[i + 1], outer[i]], {
-      up: 0.012,
-      cell: 9,
-    });
-    // Inner lip, hiding the edge of the painted panel.
-    if (b.hi)
-      for (const s of [-1, 1]) {
-        const at = (v: P2, by: number, x: number): V3 => {
-          const [gz, gy] = grow(v, by);
-          return [s * (half(v[1], v[0]) + x), gy, gz];
-        };
-        b.quad(
-          "trim",
-          at(p, 0, 0.012),
-          at(q, 0, 0.012),
-          at(q, -0.012, -0.03),
-          at(p, -0.012, -0.03),
-          [s, y - p[1], z - p[0]],
-          PLASTIC,
-        );
-      }
-  }
-}
-
-// Small off-roader: short overhangs, horizontal-bar grille, stacked square
-// lamps, column tail lamps and a flat ribbed tailgate without a spare wheel.
-function offroad(b: Builder) {
-  const { hi, paint, roof } = b;
-  const half: Half = (y, z) =>
-    table(
-      [
-        [0.3, 0.69],
-        [0.6, 0.715],
-        [1.1, 0.712],
-        [1.18, 0.7],
-        [1.62, 0.645],
-        [1.72, 0.625],
-      ],
-      y,
-    ) -
-    0.02 * Math.max(0, (-z - 0.7) / 0.9);
-  const n = hi ? 18 : 6;
-  const front = arch(-1.15, 0.35, 0.43, 0.38, n),
-    rear = arch(1.15, 0.35, 0.43, 0.38, n);
-  b.hull({
-    outline: [
-      [-1.6, 0.42],
-      [-1.62, 0.62],
-      [-1.61, 0.98, 0.05],
-      [-1.55, 1.05, 0.06],
-      [-1.0, 1.12, 0.2],
-      [-0.66, 1.15],
-      [-0.4, 1.6, 0.06],
-      [-0.2, 1.69, 0.12],
-      [0.4, 1.72, 0.3],
-      [1.1, 1.71, 0.3],
-      [1.52, 1.65, 0.1],
-      [1.6, 1.42, 0.1],
-      [1.655, 0.9],
-      [1.66, 0.45],
-    ],
-    hubs: [-1.15, 1.15],
-    under: [...flip(rear), [0.72, 0.36], [-0.72, 0.36], ...flip(front)],
-    half,
-    edge: (z, y) =>
-      z < -1.5
-        ? [0.14, 0.06]
-        : z < -0.6
-          ? [0.12, 0.045]
-          : z < -0.3
-            ? [0.08, 0.035]
-            : [0.12, 0.055],
-    color: (z, y) => (y > 1.66 ? roof : paint),
-    rows: hi ? [0.6, 0.85, 1.1, 1.18, 1.4, 1.62] : [1.1, 1.62],
-    columns: hi ? 0.28 : 1.7,
-  });
-  b.well(front, half, 0.3);
-  b.well(rear, half, 0.3);
-  b.floor(-1.55, 1.6, 0.4, 0.62);
-  cladding(b, front, -1.15, 0.35, 0.06, half);
-  cladding(b, rear, 1.15, 0.35, 0.06, half);
-
-  const cell = hi ? 0.1 : 0.7;
-  // Matt panel on the bonnet and grey rubbing strip along the flank.
-  b.panel(
-    "top",
-    "trim",
-    0x3a3f40,
-    [
-      [-0.4, -1.42, 0.05],
-      [0.4, -1.42, 0.05],
-      [0.48, -0.76, 0.05],
-      [-0.48, -0.76, 0.05],
-    ],
-    { up: 0.005, cell: hi ? 0.1 : 0.4 },
-  );
-  b.panel("sides", "trim", 0x44494b, rect(-0.66, 0.64, 0.53, 0.66, 0.02), {
-    up: 0.004,
-    raise: hi ? 0.012 : 0,
-    cell: hi ? 0.2 : 2,
-  });
-  const glass = (shape: P2[], tint: number) =>
-    b.panel("sides", "glass", tint, shape, { up: 0.005, cell });
-  glass(
-    [
-      [-0.45, 1.12, 0.04],
-      [0.42, 1.12, 0.04],
-      [0.42, 1.56, 0.05],
-      [-0.2, 1.56, 0.06],
-    ],
-    SCREEN,
-  );
-  // The rear window leans forward, leaving a broad body-colour tail pillar.
-  glass(
-    [
-      [0.62, 1.12, 0.04],
-      [1.08, 1.12, 0.05],
-      [1.26, 1.56, 0.06],
-      [0.62, 1.56, 0.04],
-    ],
-    PRIVACY,
-  );
-  b.panel(
-    "front",
-    "glass",
-    SCREEN,
-    [
-      [-0.63, 1.18, 0.06],
-      [0.63, 1.18, 0.06],
-      [0.59, 1.56, 0.06],
-      [-0.59, 1.56, 0.06],
-    ],
-    { cell },
-  );
-  wiper(b, 0.45, -0.1, 1.19, 1.22);
-  wiper(b, -0.08, -0.52, 1.19, 1.22);
-
-  b.line(
-    "sides",
-    [
-      [-0.36, 1.6],
-      [-0.57, 1.18, 0.05],
-      [-0.58, 0.48, 0.05],
-      [-0.53, 0.42],
-      [0.44, 0.42, 0.06],
-      [0.52, 0.5],
-      [0.52, 1.62],
-    ],
-    0.008,
-    0x4a452f,
-  );
-  if (hi) {
-    b.line(
-      "sides",
-      [
-        [-1.5, 0.99, 0.05],
-        [-0.68, 1.02],
-        [-0.66, 1.12],
-      ],
-      0.007,
-      0x6d6444,
-    );
-    b.line(
-      "sides",
-      [
-        [0.6, 1.03],
-        [1.6, 1.03],
-      ],
-      0.007,
-      0xa39665,
-    );
-    b.line(
-      "right",
-      [...circle(1.42, 0.92, 0.075, 20), [1.495, 0.92]],
-      0.005,
-      0x8a7d52,
-    );
-  }
-  handle(b, 0.34, 0.99, PLASTIC, 0.17);
-
-  // Body-colour front with a short barred grille.
-  b.panel("front", "trim", BLACK, rect(-0.36, 0.36, 0.76, 0.93, 0.035), {
-    up: 0.005,
-  });
-  for (const y of hi ? [0.795, 0.845, 0.895] : [0.845])
-    b.panel("front", "metal", paint, rect(-0.34, 0.34, y - 0.011, y + 0.011), {
-      up: 0.008,
-      raise: hi ? 0.01 : 0,
-      cell: hi ? 0.07 : 9,
-    });
-  for (const [y0, y1] of [
-    [0.85, 0.95],
-    [0.735, 0.835],
-  ]) {
-    if (hi)
-      b.panel("front", "trim", 0x2a2e31, rect(0.43, 0.63, y0, y1, 0.02), {
-        up: 0.004,
-        raise: 0.012,
-        mirror: true,
-      });
-    b.panel(
-      "front",
-      "head",
-      CLEAR,
-      rect(0.442, 0.618, y0 + 0.012, y1 - 0.012, 0.014),
-      { up: 0.02, mirror: true, cell: hi ? 0.07 : 9 },
-    );
-  }
-  b.panel("front", amber, AMBER, rect(0.45, 0.61, 0.69, 0.718, 0.008), {
-    up: 0.006,
-    mirror: true,
-    cell: hi ? 0.07 : 9,
-  });
-
-  // Straight beam bumpers in mid grey.
-  const GREY = 0x4b5053;
-  b.hull({
-    outline: [
-      [-1.55, 0.4],
-      [-1.66, 0.4, 0.03],
-      [-1.67, 0.44, 0.02],
-      [-1.67, 0.61, 0.03],
-      [-1.55, 0.62],
-    ],
-    half: () => 0.72,
-    edge: (z) => (z < -1.6 ? [0.12, 0.05] : [0.02, 0.01]),
-    color: () => GREY,
-    mat: "trim",
-  });
-  b.panel("front", "trim", BLACK, rect(0.24, 0.6, 0.47, 0.55, 0.03), {
-    up: 0.004,
-    mirror: true,
-    cell: hi ? 0.07 : 9,
-  });
-  if (hi)
-    b.panel("front", "head", CLEAR, rect(0.48, 0.57, 0.485, 0.535, 0.02), {
-      up: 0.008,
-      mirror: true,
-    });
-  plate(b, "front", KEI_PLATE, 0.505);
-  b.hull({
-    outline: [
-      [1.6, 0.4],
-      [1.6, 0.6],
-      [1.71, 0.59, 0.02],
-      [1.72, 0.55, 0.02],
-      [1.71, 0.4, 0.02],
-    ],
-    half: () => 0.72,
-    edge: (z) => (z > 1.65 ? [0.1, 0.04] : [0.02, 0.01]),
-    color: () => GREY,
-    mat: "trim",
-  });
-
-  // Tail lamps run up the pillars beside a ribbed tailgate.
-  b.panel("rear", "rear", RED, rect(0.585, 0.665, 0.86, 1.08, 0.015), {
-    up: 0.006,
-    mirror: true,
-  });
-  b.panel("rear", amber, 0xd98a3a, rect(0.585, 0.665, 0.76, 0.85, 0.015), {
-    up: 0.006,
-    mirror: true,
-  });
-  b.panel("rear", "metal", CLEAR, rect(0.585, 0.665, 0.67, 0.75, 0.015), {
-    up: 0.006,
-    mirror: true,
-  });
-  b.panel(
-    "rear",
-    "glass",
-    PRIVACY,
-    [
-      [-0.5, 1.16, 0.05],
-      [0.5, 1.16, 0.05],
-      [0.47, 1.52, 0.05],
-      [-0.47, 1.52, 0.05],
-    ],
-    { cell },
-  );
-  b.panel("rear", "rear", RED, rect(-0.1, 0.1, 1.56, 1.582), { up: 0.006 });
-  if (hi) {
-    b.line(
-      "rear",
-      [
-        [-0.55, 0.64],
-        [-0.54, 1.545],
-        [0.54, 1.545],
-        [0.55, 0.64],
-      ],
-      0.008,
-      0x4a452f,
-    );
-    for (const x of [-0.4, -0.2, 0, 0.2, 0.4])
-      b.panel(
-        "rear",
-        "paint",
-        paint,
-        rect(x - 0.06, x + 0.06, 0.9, 1.07, 0.02),
-        { up: 0, raise: 0.012 },
-      );
-    b.panel("rear", "metal", PLASTIC, rect(-0.1, 0.1, 0.835, 0.865, 0.01), {
-      up: 0.004,
-      raise: 0.02,
-    });
-    b.rod("trim", BLACK, 0.005, 0.2, [0.5, 1.24, -0.62], [-0.35, 0, 0], 6);
-  }
-  plate(b, "rear", KEI_PLATE, 0.73);
-  // Low roof bars across the car, frame and axles below the sills.
-  for (const z of hi ? [0.05, 0.95] : []) {
-    b.box("trim", PLASTIC, [1.12, 0.025, 0.05], [0, 1.745, z], undefined, 0.01);
-    for (const x of [-0.5, 0.5])
-      b.box("trim", PLASTIC, [0.06, 0.05, 0.07], [x, 1.715, z]);
-  }
-  for (const s of [-1, 1])
-    b.box("trim", WELL, [0.09, 0.1, 2.9], [s * 0.42, 0.37, 0]);
-  if (hi)
-    for (const z of [-1.15, 1.15])
-      b.box("trim", WELL, [1.1, 0.08, 0.08], [0, 0.34, z]);
-  doorMirrors(
-    b,
-    [0.83, 1.19, -0.44],
-    [0.17, 0.17, 0.1],
-    GREY,
-    [0.68, 1.13, -0.42],
-  );
-}
-
-// Kei crossover: slanted lamps either side of a body-colour nose,
-// glass tapering to the tail and a contrasting roof with low rails.
-function crossover(b: Builder) {
-  const { hi, paint, roof } = b;
-  const half: Half = (y, z) =>
-    table(
-      [
-        [0.22, 0.7],
-        [0.42, 0.728],
-        [0.8, 0.728],
-        [1.02, 0.71],
-        [1.52, 0.635],
-        [1.63, 0.615],
-      ],
-      y,
-    ) -
-    0.06 * Math.max(0, (-z - 1.1) / 0.62) ** 2 -
-    0.05 * Math.max(0, (z - 1.1) / 0.55) ** 2;
-  const n = hi ? 20 : 6;
-  const front = arch(-1.225, 0.3, 0.37, 0.25, n),
-    rear = arch(1.225, 0.3, 0.37, 0.25, n);
-  b.hull({
-    outline: [
-      [-1.64, 0.25],
-      [-1.715, 0.36, 0.05],
-      [-1.725, 0.6, 0.1],
-      [-1.69, 0.86, 0.12],
-      [-1.58, 0.97, 0.12],
-      [-1.3, 1.02, 0.2],
-      [-0.96, 1.06],
-      [-0.58, 1.5, 0.1],
-      [-0.2, 1.605, 0.25],
-      [0.3, 1.63, 0.25],
-      [1.0, 1.605, 0.25],
-      [1.4, 1.545, 0.08],
-      [1.56, 1.12, 0.12],
-      [1.6, 0.8],
-      [1.65, 0.7, 0.05],
-      [1.665, 0.45, 0.1],
-      [1.59, 0.27],
-    ],
-    hubs: [-1.225, 1.225],
-    under: [...flip(rear), ...flip(front)],
-    half,
-    edge: (z, y) =>
-      z < -1.55
-        ? [0.36, 0.13]
-        : z < -0.9
-          ? [0.24, 0.06]
-          : z < -0.5
-            ? [0.14, 0.05]
-            : y > 1.53
-              ? [0.2, 0.06]
-              : [0.2, 0.09],
-    color: (z, y) => (y > 1.535 ? roof : paint),
-    rows: hi
-      ? [0.42, 0.6, 0.8, 0.91, 1.02, 1.27, 1.52, 1.535]
-      : [0.8, 1.02, 1.535],
-    columns: hi ? 0.25 : 9,
-  });
-  b.well(front, half);
-  b.well(rear, half);
-  b.floor(-1.6, 1.58, 0.255, 0.66);
-  cladding(b, front, -1.225, 0.3, 0.045, half);
-  cladding(b, rear, 1.225, 0.3, 0.045, half);
-  b.panel(
-    "sides",
-    "trim",
-    PLASTIC,
-    [
-      [-0.83, 0.26],
-      [0.83, 0.26],
-      [0.79, 0.4],
-      [-0.79, 0.36],
-    ],
-    { up: 0.006, cell: hi ? 0.2 : 2 },
-  );
-
-  const cell = hi ? 0.09 : 0.6;
-  // Glass narrows to a point behind the rear door.
-  b.panel(
-    "sides",
-    "trim",
-    BLACK,
-    [
-      [-0.87, 1.06],
-      [0.86, 1.09],
-      [1.34, 1.34, 0.05],
-      [1.2, 1.49, 0.06],
-      [0.2, 1.545],
-      [-0.48, 1.53, 0.05],
-    ],
-    { up: 0.003, cell },
-  );
-  const glass = (shape: P2[], tint: number) =>
-    b.panel("sides", "glass", tint, shape, { up: 0.007, cell });
-  glass(
-    [
-      [-0.7, 1.085, 0.03],
-      [0.06, 1.095],
-      [0.06, 1.515],
-      [-0.41, 1.5, 0.06],
+      [-0.55, 1.05],
+      [0.26, 1.075],
+      [0.27, 1.45],
+      [-0.02, 1.44, 0.1],
+      [-0.28, 1.392, 0.1],
+      [-0.46, 1.31],
     ],
     SCREEN,
   );
   glass(
     [
-      [0.16, 1.1],
-      [0.82, 1.112, 0.03],
-      [0.9, 1.16],
-      [0.9, 1.48],
-      [0.16, 1.515],
+      [0.36, 1.08],
+      [1.0, 1.12, 0.02],
+      [1.03, 1.4, 0.06],
+      [0.75, 1.44, 0.1],
+      [0.36, 1.45],
     ],
     PRIVACY,
   );
   if (hi)
     glass(
       [
-        [0.97, 1.195],
-        [1.28, 1.345, 0.04],
-        [1.17, 1.46, 0.05],
-        [0.97, 1.475],
+        [1.07, 1.125],
+        [1.355, 1.165, 0.03],
+        [1.265, 1.295, 0.03],
+        [1.09, 1.385],
       ],
       PRIVACY,
     );
@@ -1736,206 +1460,1415 @@ function crossover(b: Builder) {
     "glass",
     SCREEN,
     [
-      [-0.63, 1.085, 0.06],
-      [0.63, 1.085, 0.06],
-      [0.57, 1.48, 0.08],
-      [-0.57, 1.48, 0.08],
+      [-0.69, 1.06, 0.05],
+      [0.69, 1.06, 0.05],
+      [0.54, 1.44, 0.06],
+      [-0.54, 1.44, 0.06],
     ],
     { cell },
   );
-  wiper(b, 0.44, -0.12, 1.095, 1.12);
-  wiper(b, -0.08, -0.52, 1.095, 1.12);
+  wiper(b, 0.5, -0.12, 1.075, 1.095);
+  wiper(b, -0.1, -0.55, 1.075, 1.095);
 
+  // Swept lamps: smoked housing running up the wing, a white hook along the
+  // lower edge, one round projector.
+  const pivot = [0.38, -1.6],
+    at = round(pivot);
+  const a = at(0.44, -2.07);
   const lamp = (
     mat: Mat | typeof amber,
     color: number,
-    x: number[],
+    shape: P2[],
     up: number,
-  ) =>
-    b.panel(
-      "front",
-      mat,
-      color,
-      [
-        [x[0], 0.69 + up, 0.02],
-        [x[1], 0.715 + up, 0.02],
-        [x[1], 0.845 - up, 0.02],
-        [x[2], 0.82 - up, 0.02],
-      ],
-      { up, mirror: true, cell: hi ? 0.05 : 0.2 },
+  ) => b.wrap(mat, color, pivot, shape, up);
+  lamp(
+    "trim",
+    0x202428,
+    [
+      [a, 0.675],
+      [0.35, 0.632, 0.05],
+      [0.75, 0.655, 0.06],
+      [1.12, 0.765],
+      [1.6, 0.86],
+      [1.85, 0.905, 0.02],
+      [1.45, 0.9],
+      [0.85, 0.848],
+      [0.35, 0.79],
+      [a, 0.765],
+    ],
+    0.005,
+  );
+  lamp(
+    "head",
+    0xffffff,
+    hi
+      ? [
+          [a + 0.08, 0.725],
+          [0.33, 0.648, 0.03],
+          [0.72, 0.672, 0.04],
+          [0.98, 0.76],
+          [0.94, 0.775],
+          [0.68, 0.697, 0.04],
+          [0.36, 0.675, 0.03],
+          [a + 0.15, 0.735],
+        ]
+      : [
+          [0.36, 0.66],
+          [0.72, 0.672],
+          [0.7, 0.72],
+          [0.36, 0.72],
+        ],
+    0.011,
+  );
+  if (hi) {
+    lamp(
+      "metal",
+      0x7c868c,
+      circle(0.5, 0.755, 0.047).map(([u, v]) => [0.5 + (u - 0.5) * 2, v]),
+      0.008,
     );
-  lamp("trim", 0x1f2326, [0.35, 0.655, 0.41], 0.005);
-  lamp("head", CLEAR, [0.375, 0.53, 0.42], 0.01);
-  lamp(amber, 0xd8b184, [0.545, 0.64, 0.545], 0.01);
-  // Three short vents replace a full-width grille.
-  for (const x of [-0.17, 0, 0.17])
-    b.panel(
-      "front",
-      "trim",
-      BLACK,
-      [
-        [x - 0.07, 0.755, 0.01],
-        [x + 0.07, 0.755, 0.01],
-        [x + 0.07, 0.785, 0.01],
-        [x - 0.07, 0.785, 0.01],
-      ],
-      { up: 0.005, cell: hi ? 0.07 : 9 },
+    lamp(
+      "head",
+      0xc6d3da,
+      circle(0.5, 0.755, 0.036).map(([u, v]) => [0.5 + (u - 0.5) * 2, v]),
+      0.012,
     );
+    lamp(
+      "metal",
+      0x59636a,
+      [
+        [0.75, 0.815],
+        [1.15, 0.852],
+        [1.6, 0.885],
+        [1.5, 0.89],
+        [0.85, 0.835],
+      ],
+      0.009,
+    );
+  }
+  lamp(
+    amber,
+    0xd9c4a4,
+    [
+      [0.74, 0.765],
+      [1.05, 0.79],
+      [1.5, 0.855],
+      [1.45, 0.865],
+      [0.76, 0.795],
+    ],
+    0.01,
+  );
+  // Slim opening running into the lamps, and the full-width lower face.
   b.panel(
     "front",
     "trim",
-    PLASTIC,
+    BLACK,
     [
-      [-0.56, 0.3, 0.03],
-      [0.56, 0.3, 0.03],
-      [0.6, 0.42],
-      [0.46, 0.6, 0.05],
-      [-0.46, 0.6, 0.05],
-      [-0.6, 0.42],
+      [-0.42, 0.665, 0.03],
+      [0.42, 0.665, 0.03],
+      [0.47, 0.775, 0.02],
+      [-0.47, 0.775, 0.02],
     ],
     { up: 0.005 },
   );
-  if (hi)
-    b.panel("front", "trim", BLACK, rect(-0.4, 0.4, 0.33, 0.4, 0.03), {
-      up: 0.009,
-    });
+  const low = [0.3, -1.65],
+    down = round(low);
+  const side = down(0.6, -1.92);
+  b.wrap(
+    "trim",
+    PLASTIC,
+    low,
+    [
+      [side - 0.5, 0.245],
+      [side + 0.08, 0.245],
+      [side + 0.14, 0.29],
+      [side - 0.02, 0.52, 0.04],
+      [side - 0.5, 0.535],
+    ],
+    0.007,
+  );
+  b.panel("front", "trim", PLASTIC, rect(-0.52, 0.52, 0.235, 0.53), {
+    up: 0.005,
+  });
+  b.panel(
+    "front",
+    "trim",
+    BLACK,
+    [
+      [-0.44, 0.27, 0.03],
+      [0.44, 0.27, 0.03],
+      [0.5, 0.42],
+      [0.46, 0.505, 0.02],
+      [-0.46, 0.505, 0.02],
+      [-0.5, 0.42],
+    ],
+    { up: 0.009 },
+  );
   if (hi) {
-    b.panel("front", "head", CLEAR, rect(0.46, 0.55, 0.39, 0.415, 0.01), {
-      up: 0.01,
-      mirror: true,
-    });
+    for (const y of [0.692, 0.72, 0.748])
+      b.panel(
+        "front",
+        "metal",
+        0x33373a,
+        rect(-0.43, 0.43, y - 0.004, y + 0.004),
+        { up: 0.009 },
+      );
+    for (let i = -5; i <= 5; i++)
+      b.panel(
+        "front",
+        "metal",
+        0x34393d,
+        rect(i * 0.078 - 0.005, i * 0.078 + 0.005, 0.285, 0.49),
+        { up: 0.012 },
+      );
     b.line(
       "sides",
       [
-        [-0.72, 0.74, 0.1],
-        [0.1, 0.7, 0.4],
-        [1.0, 0.84, 0.2],
-        [1.5, 0.88],
+        [-0.75, 0.86],
+        [0.4, 0.905],
+        [1.6, 0.96],
       ],
-      0.006,
-      0x93865f,
+      0.005,
+      0xa5a9ac,
+    );
+    b.line(
+      "sides",
+      [
+        [-0.72, 0.45],
+        [0.2, 0.44, 0.3],
+        [0.78, 0.52],
+      ],
+      0.005,
+      0xa5a9ac,
     );
     b.line(
       "front",
       [
-        [-0.6, 0.95],
-        [0.6, 0.95],
+        [-0.46, 0.8],
+        [0.46, 0.8],
       ],
       0.005,
-      0x5b5338,
+      0x6d7073,
+    );
+    b.line(
+      "top",
+      [
+        [0.47, -1.98],
+        [0.66, -1.6, 0.1],
+        [0.64, -1.16],
+      ],
+      0.005,
+      0x8d9194,
+    );
+    b.line(
+      "top",
+      [
+        [-0.47, -1.98],
+        [-0.66, -1.6, 0.1],
+        [-0.64, -1.16],
+      ],
+      0.005,
+      0x8d9194,
     );
     b.line(
       "left",
-      [...rounded(rect(1.24, 1.38, 0.93, 1.05, 0.03), 4), [1.24, 0.96]],
+      [...circle(1.42, 0.86, 0.075, 20), [1.495, 0.86]],
       0.005,
-      0x7f7350,
+      0x85898c,
     );
   }
-  plate(b, "front", KEI_PLATE, 0.5);
+  plate(b, "front", WHITE_PLATE, 0.42);
 
   b.line(
     "sides",
-    [
-      [-0.78, 1.05],
-      [-0.8, 0.9, 0.05],
-      [-0.8, 0.44, 0.05],
-      [0.76, 0.44, 0.1],
-      [0.86, 0.7, 0.1],
-      [0.94, 0.8, 0.05],
-      [0.935, 1.13],
-    ],
-    0.007,
-    0x4a4430,
+    hi
+      ? [
+          [-0.74, 1.02],
+          [-0.8, 0.8, 0.1],
+          [-0.8, 0.36, 0.06],
+          [-0.74, 0.3],
+          [0.79, 0.31, 0.1],
+          [0.84, 0.45],
+          [0.98, 0.7, 0.2],
+          [1.08, 0.85, 0.05],
+          [1.07, 1.1],
+        ]
+      : [
+          [-0.76, 1.02],
+          [-0.8, 0.31],
+          [0.79, 0.31],
+          [1.08, 0.84],
+          [1.07, 1.1],
+        ],
   );
-  b.line(
-    "sides",
-    [
-      [0.11, 1.07],
-      [0.11, 0.44],
-    ],
-    0.007,
-    0x4a4430,
-  );
-  handle(b, -0.03, 0.97, paint, 0.19);
-  handle(b, 0.79, 0.99, paint, 0.19);
+  b.line("sides", [
+    [0.31, 1.06],
+    [0.3, 0.305],
+  ]);
+  if (hi)
+    b.panel(
+      "sides",
+      "trim",
+      PLASTIC,
+      [
+        [-0.86, 0.2],
+        [0.86, 0.21],
+        [0.86, 0.235],
+        [-0.86, 0.225],
+      ],
+      { up: 0.006, cell: 0.2 },
+    );
+  handle(b, 0.17, 0.925, paint, 0.2);
+  handle(b, 0.93, 0.96, paint, 0.2);
 
-  // Tail: square lamps low on the corners, linked by a dark band.
+  // Tail (no rear photo): lamps wrapping from the flank onto the tailgate.
   b.panel(
     "rear",
     "glass",
     PRIVACY,
     [
-      [-0.55, 1.1, 0.06],
-      [0.55, 1.1, 0.06],
-      [0.49, 1.45, 0.07],
-      [-0.49, 1.45, 0.07],
+      [-0.56, 1.1, 0.05],
+      [0.56, 1.1, 0.05],
+      [0.5, 1.415, 0.05],
+      [-0.5, 1.415, 0.05],
     ],
     { cell },
   );
-  b.panel("rear", "trim", 0x1f2326, rect(-0.64, 0.64, 0.86, 0.985, 0.02), {
-    up: 0.005,
-    cell: hi ? 0.07 : 0.25,
-  });
-  b.panel("rear", "rear", RED, rect(0.5, 0.62, 0.875, 0.97, 0.012), {
-    up: 0.01,
-    mirror: true,
-    cell: hi ? 0.05 : 9,
-  });
-  b.panel("rear", amber, 0xcf9a68, rect(0.39, 0.485, 0.875, 0.97, 0.012), {
-    up: 0.01,
-    mirror: true,
-    cell: hi ? 0.05 : 9,
-  });
-  b.panel("rear", "rear", RED, rect(-0.12, 0.12, 1.485, 1.505), { up: 0.006 });
+  const tail = [0.35, 1.4],
+    from = round(tail);
+  const t0 = from(0.41, 1.85),
+    t1 = from(0.75, 1.6);
+  const back = (
+    mat: Mat | typeof amber,
+    color: number,
+    shape: P2[],
+    up: number,
+  ) => b.wrap(mat, color, tail, shape, up);
+  back(
+    "rear",
+    RED,
+    [
+      [t0, 0.87, 0.02],
+      [0.75, 0.835, 0.03],
+      [t1, 0.88, 0.03],
+      [t1 + 0.06, 1.04, 0.03],
+      [0.8, 1.05, 0.03],
+      [t0, 0.955, 0.02],
+    ],
+    0.005,
+  );
+  if (hi)
+    back(
+      "trim",
+      0x3b1012,
+      [
+        [t0 + 0.08, 0.9],
+        [0.72, 0.875],
+        [t1 - 0.1, 0.905],
+        [t1 - 0.06, 1.0],
+        [0.8, 1.005],
+        [t0 + 0.08, 0.93],
+      ],
+      0.009,
+    );
+  back(
+    "metal",
+    CLEAR,
+    [
+      [t0 + 0.12, 0.902],
+      [0.36, 0.893],
+      [0.36, 0.935],
+      [t0 + 0.12, 0.925],
+    ],
+    0.012,
+  );
+  back(
+    amber,
+    0xd9a878,
+    [
+      [0.4, 0.892],
+      [0.72, 0.882],
+      [0.74, 0.94],
+      [0.4, 0.94],
+    ],
+    0.012,
+  );
   b.panel(
     "rear",
     "trim",
     PLASTIC,
     [
-      [-0.57, 0.32],
-      [0.57, 0.32],
-      [0.57, 0.48, 0.03],
-      [0.4, 0.56, 0.04],
-      [-0.4, 0.56, 0.04],
-      [-0.57, 0.48, 0.03],
+      [-0.66, 0.28],
+      [0.66, 0.28],
+      [0.68, 0.42, 0.03],
+      [0.55, 0.46, 0.05],
+      [-0.55, 0.46, 0.05],
+      [-0.68, 0.42, 0.03],
     ],
     { up: 0.005 },
   );
-  plate(b, "rear", KEI_PLATE, 0.755);
-  for (const s of [-1, 1]) {
-    if (!hi) continue;
-    b.box(
-      "trim",
-      PLASTIC,
-      [0.03, 0.025, 1.3],
-      [s * 0.53, 1.655, 0.45],
-      undefined,
-      0.01,
+  b.panel("rear", "paint", RED, rect(0.55, 0.66, 0.475, 0.5, 0.01), {
+    up: 0.006,
+    mirror: true,
+  });
+  plate(b, "rear", WHITE_PLATE, 0.8);
+  if (hi) {
+    b.line("rear", [
+      [-0.6, 1.07],
+      [-0.56, 0.72, 0.05],
+      [-0.5, 0.67],
+      [0.5, 0.67, 0.05],
+      [0.56, 0.72],
+      [0.6, 1.07],
+    ]);
+    b.box("trim", BLACK, [0.34, 0.016, 0.02], [0.08, 1.12, 1.795]);
+    b.panel(
+      "top",
+      "paint",
+      roof,
+      [
+        [-0.02, 1.25],
+        [0, 1.1],
+        [0.02, 1.25],
+      ],
+      { up: 0, raise: 0.05, cell: 0.05 },
     );
-    for (const z of [-0.17, 0.45, 1.06])
-      b.box("trim", PLASTIC, [0.03, 0.06, 0.09], [s * 0.53, 1.622, z]);
+    b.hull({
+      outline: [
+        [1.25, 1.475],
+        [1.42, 1.468],
+        [1.58, 1.43, 0.02],
+        [1.575, 1.4],
+        [1.45, 1.38],
+      ],
+      half: () => 0.54,
+      edge: () => [0.14, 0.03],
+      color: () => roof,
+    });
   }
+  b.panel("rear", "rear", RED, rect(-0.12, 0.12, 1.408, 1.422), { up: 0.006 });
+  if (hi)
+    for (const m of [-1, 1])
+      b.box("trim", BLACK, [0.206, 0.055, 0.126], [m * 0.93, 1.05, -0.6]);
+  doorMirrors(
+    b,
+    [0.93, 1.1, -0.6],
+    [0.2, 0.14, 0.12],
+    paint,
+    [0.79, 1.045, -0.58],
+  );
+}
+
+// Moulding round a wheel opening, standing t proud of the flank. The inner and
+// outer edges pair up point by point.
+function flare(
+  b: Builder,
+  mat: Mat,
+  color: number,
+  inner: P2[],
+  outer: P2[],
+  half: Half,
+  t: number,
+) {
+  const mid = inner[Math.floor(inner.length / 2)];
+  for (const s of [-1, 1]) {
+    const at = (p: P2, up: number, shrink = 0): V3 => {
+      const z = lerp(p[0], mid[0], shrink),
+        y = lerp(p[1], inner[0][1], shrink);
+      return [s * (half(p[1], p[0]) + up), y, z];
+    };
+    for (let i = 0; i < inner.length - 1; i++) {
+      const [p, q, u, v] = [inner[i], inner[i + 1], outer[i], outer[i + 1]];
+      // At a distance the face itself overlaps the opening's edge.
+      const lip = b.hi ? 0 : 0.05;
+      b.quad(
+        mat,
+        at(p, t, lip),
+        at(q, t, lip),
+        at(v, t),
+        at(u, t),
+        [s, 0, 0],
+        color,
+      );
+      const out: V3 = [
+        0,
+        (u[1] + v[1] - p[1] - q[1]) / 2 + 0.01,
+        (u[0] + v[0] - p[0] - q[0]) / 2,
+      ];
+      // Outer edge down to the panel, and a lip hiding the panel's cut edge
+      b.quad(mat, at(u, t), at(v, t), at(v, -0.01), at(u, -0.01), out, color);
+      if (b.hi)
+        b.quad(
+          mat,
+          at(p, t),
+          at(q, t),
+          at(q, -0.03, 0.03),
+          at(p, -0.03, 0.03),
+          [-out[0], -out[1], -out[2]],
+          color,
+        );
+    }
+  }
+}
+
+// Small ladder-frame off-roader: upright box body, black roof and bumpers,
+// round lamps in a black face panel, spare wheel on a side-hinged tail door.
+function offroad(b: Builder) {
+  const { hi, paint, roof } = b;
+  const half: Half = (y, z) =>
+    table(
+      [
+        [0.3, 0.675],
+        [0.62, 0.692],
+        [1.12, 0.688],
+        [1.2, 0.672],
+        [1.62, 0.625],
+        [1.73, 0.615],
+      ],
+      y,
+    ) -
+    0.012 * Math.max(0, (-z - 0.7) / 0.9);
+  // Angular wheel openings
+  const opening = (z: number): P2[] =>
+    [
+      [-0.4, 0.4],
+      [-0.36, 0.6],
+      [-0.235, 0.755],
+      [-0.1, 0.78],
+      [0.13, 0.78],
+      [0.27, 0.74],
+      [0.37, 0.6],
+      [0.42, 0.4],
+    ].map(([u, y]) => [z + u, y]);
+  const edge = (z: number): P2[] =>
+    [
+      [-0.47, 0.4],
+      [-0.44, 0.72],
+      [-0.33, 0.855],
+      [-0.16, 0.89],
+      [0.18, 0.89],
+      [0.33, 0.845],
+      [0.45, 0.65],
+      [0.52, 0.4],
+    ].map(([u, y]) => [T.MathUtils.clamp(z + u, -1.53, 1.56), y]);
+  const front = opening(-1.125),
+    rear = opening(1.125);
+  b.hull({
+    outline: [
+      [-1.56, 0.42],
+      [-1.578, 0.62],
+      [-1.578, 1.0, 0.03],
+      [-1.545, 1.075, 0.05],
+      [-1.4, 1.128, 0.1],
+      [-1.05, 1.17, 0.1],
+      [-0.6, 1.212],
+      [-0.335, 1.625, 0.05],
+      [-0.2, 1.665, 0.08],
+      [0.5, 1.68],
+      [1.48, 1.665, 0.03],
+      [1.525, 1.6, 0.05],
+      [1.585, 0.95],
+      [1.59, 0.45],
+    ],
+    hubs: [-1.125, 1.125],
+    under: [...flip(rear), [0.7, 0.37], [-0.7, 0.37], ...flip(front)],
+    half,
+    edge: (z) =>
+      z < -1.5
+        ? [0.09, 0.05]
+        : z < -0.6
+          ? [0.08, 0.04]
+          : z < -0.3
+            ? [0.06, 0.03]
+            : [0.07, 0.04],
+    color: () => paint,
+    rows: hi ? [0.62, 0.87, 1.12, 1.2, 1.4, 1.62] : [1.12, 1.2],
+    columns: hi ? 0.28 : 9,
+  });
+  b.well(front, half, 0.3);
+  b.well(rear, half, 0.3);
+  b.floor(-1.5, 1.55, 0.4, 0.62);
+  // Roof panel with drip rail, standing proud of the body
+  b.hull({
+    outline: [
+      [-0.385, 1.6, 0.01],
+      [-0.375, 1.645, 0.03],
+      [-0.2, 1.7, 0.08],
+      [0.2, 1.718, 0.2],
+      [0.9, 1.718, 0.2],
+      [1.5, 1.695, 0.05],
+      [1.592, 1.655, 0.02],
+      [1.585, 1.61, 0.01],
+    ],
+    half: (y) => 0.655 - Math.max(0, y - 1.64) * 0.5,
+    edge: (z, y) => (y > 1.65 ? [0.09, 0.025] : [0.03, 0.01]),
+    color: () => roof,
+    rows: hi ? [1.64] : [],
+  });
+  if (hi)
+    for (const x of [0.12, 0.36])
+      b.panel(
+        "top",
+        "paint",
+        roof,
+        rect(x - 0.07, x + 0.07, -0.05, 1.42, 0.03),
+        { up: 0, raise: 0.008, mirror: true, cell: 0.2 },
+      );
+  flare(b, "paint", paint, front, edge(-1.125), half, 0.045);
+  flare(b, "paint", paint, rear, edge(1.125), half, 0.045);
+
+  const cell = hi ? 0.1 : 0.7;
+  const glass = (shape: P2[], tint: number) =>
+    b.panel("sides", "glass", tint, shape, { up: 0.005, cell });
+  // The front window steps down towards the mirror.
+  glass(
+    [
+      [-0.345, 1.085, 0.03],
+      [-0.13, 1.085, 0.03],
+      [-0.05, 1.112, 0.03],
+      [0.505, 1.118, 0.04],
+      [0.505, 1.522, 0.04],
+      [-0.235, 1.518, 0.04],
+    ],
+    SCREEN,
+  );
+  glass(rect(0.715, 1.37, 1.13, 1.528, 0.05), PRIVACY);
+  b.panel(
+    "front",
+    "glass",
+    SCREEN,
+    [
+      [-0.615, 1.232, 0.05],
+      [0.615, 1.232, 0.05],
+      [0.575, 1.59, 0.05],
+      [-0.575, 1.59, 0.05],
+    ],
+    { cell },
+  );
+  wiper(b, 0.42, 0.06, 1.24, 1.275);
+  wiper(b, -0.06, -0.5, 1.24, 1.275);
+  b.line(
+    "sides",
+    hi
+      ? [
+          [-1.51, 1.05, 0.05],
+          [-1.3, 1.055],
+          [-0.7, 1.065, 0.03],
+          [-0.66, 1.19],
+        ]
+      : [
+          [-1.51, 1.05],
+          [-0.7, 1.065],
+          [-0.66, 1.19],
+        ],
+    0.008,
+    0x6d6444,
+  );
+  b.line(
+    "sides",
+    hi
+      ? [
+          [-0.32, 1.59],
+          [-0.575, 1.18, 0.05],
+          [-0.6, 1.0],
+          [-0.6, 0.46, 0.05],
+          [-0.54, 0.43],
+          [0.5, 0.43, 0.08],
+          [0.6, 0.66, 0.1],
+          [0.61, 0.75],
+          [0.61, 1.58],
+        ]
+      : [
+          [-0.32, 1.59],
+          [-0.59, 1.16],
+          [-0.6, 0.43],
+          [0.5, 0.43],
+          [0.61, 0.7],
+          [0.61, 1.58],
+        ],
+    0.008,
+    0x3f3b2c,
+  );
+  if (hi) {
+    b.line(
+      "sides",
+      [
+        [-0.6, 0.94],
+        [0.6, 0.94],
+      ],
+      0.006,
+      0xa89a68,
+    );
+    b.line(
+      "sides",
+      [
+        [-0.6, 0.545],
+        [0.56, 0.545],
+      ],
+      0.006,
+      0xa89a68,
+    );
+    b.panel("sides", "trim", 0x222222, circle(0.535, 0.905, 0.014, 12));
+    for (let i = 0; i < 3; i++)
+      b.line(
+        "sides",
+        [
+          [-0.72, 1.1 + i * 0.02],
+          [-0.63, 1.1 + i * 0.02],
+        ],
+        0.006,
+        0x6d6444,
+      );
+    b.line(
+      "right",
+      [...rounded(rect(0.96, 1.1, 0.95, 1.07, 0.02), 4), [0.96, 0.97]],
+      0.005,
+      0x8a7d52,
+    );
+  }
+  handle(b, 0.41, 0.94, paint, 0.15);
+  for (const [side, mat] of [
+    ["right", "right"],
+    ["left", "left"],
+  ] as [Side, Mat][])
+    b.panel(
+      side,
+      mat,
+      AMBER,
+      hi ? circle(-0.735, 0.87, 0.024, 12) : rect(-0.76, -0.71, 0.85, 0.89),
+      { up: 0.006 },
+    );
+
+  // Black face panel holding round lamps and separate amber indicators.
+  b.panel(
+    "front",
+    "trim",
+    PLASTIC,
+    [
+      [-0.6, 0.69, 0.02],
+      [0.6, 0.69, 0.02],
+      [0.672, 0.745, 0.02],
+      [0.672, 0.985, 0.02],
+      [0.64, 1.0, 0.02],
+      [-0.64, 1.0, 0.02],
+      [-0.672, 0.985, 0.02],
+      [-0.672, 0.745, 0.02],
+    ],
+    { up: 0.004, raise: hi ? 0.014 : 0 },
+  );
+  const face = hi ? 0.02 : 0.009;
+  b.panel("front", "trim", 0x050606, rect(-0.35, 0.35, 0.765, 0.945, 0.03), {
+    up: face,
+  });
+  if (hi)
+    for (const y of [0.8, 0.855, 0.91])
+      b.panel(
+        "front",
+        "trim",
+        0x2c3034,
+        rect(-0.34, 0.34, y - 0.012, y + 0.012),
+        { up: face, raise: 0.008 },
+      );
+  roundLamp(b, 0.502, 0.853, 0.104, face);
+  b.panel("front", amber, AMBER, circle(0.64, 0.935, 0.032, hi ? 20 : 6), {
+    up: face,
+    mirror: true,
+  });
+
+  // Black bumpers with cut corners
+  b.hull({
+    outline: [
+      [-1.5, 0.35],
+      [-1.6, 0.345, 0.03],
+      [-1.649, 0.44, 0.02],
+      [-1.649, 0.62, 0.02],
+      [-1.61, 0.7, 0.03],
+      [-1.43, 0.7],
+      [-1.49, 0.6],
+    ],
+    half: () => 0.7375,
+    edge: (z) => (z < -1.55 ? [0.22, 0.085] : [0.02, 0.01]),
+    color: () => PLASTIC,
+    mat: "trim",
+  });
+  b.panel("front", "trim", 0x060707, rect(-0.36, 0.36, 0.5, 0.62, 0.02), {
+    up: 0.004,
+  });
+  if (hi) {
+    for (const y of [0.53, 0.56, 0.59])
+      b.panel(
+        "front",
+        "trim",
+        0x24272a,
+        rect(-0.35, 0.35, y - 0.004, y + 0.004),
+        { up: 0.007 },
+      );
+    b.panel(
+      "front",
+      "trim",
+      0x2f3337,
+      [
+        [-0.4, 0.36],
+        [0.4, 0.36],
+        [0.46, 0.47],
+        [-0.46, 0.47],
+      ],
+      { up: 0.002, raise: 0.012 },
+    );
+    b.panel("front", "metal", 0x54595e, circle(0.6, 0.555, 0.052), {
+      up: 0.005,
+      mirror: true,
+    });
+  }
+  b.panel("front", "head", CLEAR, circle(0.6, 0.555, 0.04, hi ? 24 : 6), {
+    up: 0.01,
+    mirror: true,
+  });
+  plate(b, "front", KEI_PLATE, 0.45);
+  b.hull({
+    outline: [
+      [1.52, 0.36],
+      [1.5, 0.655],
+      [1.6, 0.665, 0.02],
+      [1.655, 0.64, 0.03],
+      [1.655, 0.44, 0.03],
+      [1.62, 0.365, 0.02],
+    ],
+    half: () => 0.7375,
+    edge: (z) => (z > 1.6 ? [0.12, 0.05] : [0.02, 0.01]),
+    color: () => PLASTIC,
+    mat: "trim",
+  });
+  // Horizontal lamps set in the bumper: red, amber, then clear inboard.
+  b.panel(
+    "rear",
+    "rear",
+    RED,
+    [
+      [0.337, 0.45, 0.02],
+      [0.61, 0.45, 0.04],
+      [0.68, 0.5, 0.02],
+      [0.68, 0.573, 0.02],
+      [0.337, 0.573, 0.02],
+    ],
+    { up: 0.005, mirror: true },
+  );
+  b.panel(
+    "rear",
+    amber,
+    0xe39a4a,
+    rect(0.45, 0.545, 0.475, 0.552, hi ? 0.012 : 0),
+    { up: 0.01, mirror: true },
+  );
+  b.panel(
+    "rear",
+    "metal",
+    CLEAR,
+    rect(0.355, 0.447, 0.475, 0.552, hi ? 0.012 : 0),
+    { up: 0.01, mirror: true },
+  );
+  plate(b, "rear", KEI_PLATE, 0.465);
+
+  b.panel("rear", "glass", PRIVACY, rect(-0.54, 0.54, 1.13, 1.515, 0.06), {
+    up: 0.005,
+    cell,
+  });
+  b.panel("rear", "rear", RED, rect(-0.07, 0.07, 1.558, 1.585, hi ? 0.01 : 0), {
+    up: 0.008,
+  });
   if (hi) {
     b.line(
       "rear",
       [
-        [-0.6, 1.06],
-        [-0.58, 0.63, 0.05],
-        [0.58, 0.63, 0.05],
-        [0.6, 1.06],
+        [-0.6, 0.68],
+        [-0.585, 1.56],
+        [0.585, 1.56],
+        [0.6, 0.68],
+      ],
+      0.008,
+      0x3f3b2c,
+    );
+    for (const y of [0.79, 1.17])
+      b.box("trim", PLASTIC, [0.09, 0.1, 0.05], [0.605, y, 1.6]);
+    b.panel("rear", "paint", 0x9d9066, rect(-0.54, -0.4, 0.9, 0.98, 0.02), {
+      up: 0.003,
+    });
+    b.panel("rear", "paint", paint, rect(-0.53, -0.41, 0.945, 0.97, 0.01), {
+      up: 0.004,
+      raise: 0.014,
+    });
+    b.rod("trim", BLACK, 0.005, 0.17, [-0.42, 1.775, 1.24], [0.6, 0, 0], 6);
+  }
+  // Full-size spare
+  const rings = hi
+    ? [
+        [0.24, 0.09],
+        [0.3, 0.09],
+        [0.335, 0.06],
+        [0.343, 0.03],
+        [0.343, -0.05],
+        [0.33, -0.075],
+        [0.24, -0.085],
+      ]
+    : [
+        [0.23, 0.085],
+        [0.343, 0.05],
+        [0.343, -0.08],
+      ];
+  const spare = new T.LatheGeometry(
+    rings.map(([r, y]) => new T.Vector2(r, y)).reverse(),
+    hi ? 36 : 10,
+  );
+  b.add("trim", spare, pose([0, 0.98, 1.656], [Math.PI / 2, 0, 0]), 0x17181a);
+  const cover: P2[] = circle(0, 0.98, 0.243, hi ? 36 : 10);
+  for (let i = 0; i < cover.length; i++) {
+    const [p, q] = [cover[i], cover[(i + 1) % cover.length]];
+    b.tri(
+      "trim",
+      [0, 0.98, 1.736],
+      [p[0], p[1], 1.736],
+      [q[0], q[1], 1.736],
+      [0, 0, 1],
+      0x25282c,
+    );
+  }
+  if (hi) {
+    b.box("trim", 0x3c4146, [0.36, 0.035, 0.012], [0, 0.975, 1.738]);
+    b.rod(
+      "metal",
+      0x777777,
+      0.018,
+      0.01,
+      [0, 0.975, 1.744],
+      [Math.PI / 2, 0, 0],
+      12,
+    );
+    for (const z of [-1.125, 1.125])
+      b.box("trim", WELL, [1.1, 0.08, 0.08], [0, 0.34, z]);
+  }
+  // Ladder frame below the high sills
+  if (hi)
+    for (const s of [-1, 1])
+      b.box("trim", WELL, [0.09, 0.1, 2.9], [s * 0.42, 0.36, 0]);
+  doorMirrors(
+    b,
+    [0.8, 1.17, -0.4],
+    [0.17, 0.2, 0.1],
+    PLASTIC,
+    [0.66, 1.1, -0.38],
+  );
+}
+// Round headlamp: bright bezel, daylight ring, dark bowl and projector.
+function roundLamp(b: Builder, x: number, y: number, r: number, up: number) {
+  const { hi } = b;
+  const disc = (mat: Mat, color: number, k: number, lift: number, raise = 0) =>
+    b.panel("front", mat, color, circle(x, y, r * k, hi ? 32 : 8), {
+      up: up + lift,
+      raise,
+      mirror: true,
+    });
+  if (hi) disc("metal", 0x9aa0a4, 1, 0, 0.012);
+  disc("head", 0xffffff, 0.92, 0.016);
+  if (!hi) return;
+  disc("trim", 0x596168, 0.7, 0.019);
+  disc("head", CLEAR, 0.46, 0.022);
+}
+
+// Kei crossover: upright cabin with a separate rear quarter window, round
+// lamps joined by a black band, square tail lamps, black arches and rails.
+function crossover(b: Builder) {
+  const { hi, paint, roof } = b;
+  const half: Half = (y, z) =>
+    table(
+      [
+        [0.22, 0.69],
+        [0.42, 0.712],
+        [0.92, 0.712],
+        [1.06, 0.702],
+        [1.5, 0.632],
+        [1.62, 0.612],
+      ],
+      y,
+    ) -
+    0.02 * Math.max(0, (-z - 1.1) / 0.6) ** 2 -
+    0.02 * Math.max(0, (z - 1.1) / 0.55) ** 2;
+  const n = hi ? 20 : 6;
+  const front = arch(-1.23, 0.29, 0.335, 0.25, n),
+    rear = arch(1.23, 0.29, 0.335, 0.25, n);
+  // Squared-off outer edge of the arch mouldings
+  const outside = (opening: P2[], z: number) =>
+    opening.map((p, i): P2 => {
+      const a = Math.atan2(Math.max(0, p[1] - 0.29), p[0] - z);
+      const r =
+        (Math.abs(Math.cos(a) / 0.415) ** 3.2 +
+          Math.abs(Math.sin(a) / 0.45) ** 3.2) **
+        (-1 / 3.2);
+      const end = i === 0 || i === opening.length - 1;
+      return [z + r * Math.cos(a), end ? p[1] : 0.29 + r * Math.sin(a)];
+    });
+  b.hull({
+    outline: [
+      [-1.6, 0.27],
+      [-1.66, 0.36],
+      [-1.672, 0.72],
+      [-1.668, 0.95, 0.05],
+      [-1.61, 1.015, 0.07],
+      [-1.36, 1.05, 0.15],
+      [-0.96, 1.082],
+      [-0.665, 1.535, 0.05],
+      [-0.5, 1.6, 0.1],
+      [0.4, 1.622, hi ? 0.3 : 0],
+      [1.3, 1.605, 0.2],
+      [1.5, 1.56, 0.07],
+      [1.605, 1.05, 0.1],
+      [1.62, 0.72],
+      [1.61, 0.3],
+    ],
+    hubs: [-1.23, 1.23],
+    under: [...flip(rear), ...flip(front)],
+    half,
+    edge: (z) =>
+      z < -1.5
+        ? [0.13, 0.06]
+        : z < -0.95
+          ? [0.12, 0.045]
+          : z < -0.5
+            ? [0.09, 0.04]
+            : [0.12, 0.05],
+    color: (z, y) =>
+      y > 1.57 ? roof : Math.abs(z) > 1.55 && y < 0.7 ? PLASTIC : paint,
+    rows: hi ? [0.42, 0.65, 0.92, 1.06, 1.28, 1.5] : [0.92, 1.06, 1.5],
+    columns: hi ? 0.25 : 9,
+  });
+  b.well(front, half);
+  b.well(rear, half);
+  b.floor(-1.6, 1.58, 0.255, 0.66);
+  // The moulding ends at the bumpers, above the bottom of the opening.
+  const ahead = hi ? front.slice(1) : front,
+    behind = hi ? rear.slice(0, -1) : rear;
+  flare(
+    b,
+    "trim",
+    PLASTIC,
+    ahead,
+    outside(ahead, -1.23),
+    half,
+    hi ? 0.025 : 0.012,
+  );
+  flare(
+    b,
+    "trim",
+    PLASTIC,
+    behind,
+    outside(behind, 1.23),
+    half,
+    hi ? 0.025 : 0.012,
+  );
+  b.panel(
+    "sides",
+    "trim",
+    PLASTIC,
+    [
+      [-0.86, 0.2],
+      [0.86, 0.2],
+      [0.84, 0.285],
+      [-0.84, 0.285],
+    ],
+    { up: 0.006, cell: hi ? 0.2 : 9 },
+  );
+
+  const cell = hi ? 0.09 : 0.6;
+  const glass = (shape: P2[], tint: number) =>
+    b.panel("sides", "glass", tint, shape, { up: 0.005, cell });
+  glass(
+    [
+      [-0.65, 1.068, 0.04],
+      [0.14, 1.072, 0.04],
+      [0.137, 1.472, 0.04],
+      [-0.49, 1.468, 0.05],
+    ],
+    SCREEN,
+  );
+  glass(rect(0.34, 1.09, 1.077, 1.475, 0.045), PRIVACY);
+  glass(
+    [
+      [1.262, 1.1, 0.05],
+      [1.45, 1.1, 0.05],
+      [1.425, 1.475, 0.05],
+      [1.235, 1.475, 0.05],
+    ],
+    PRIVACY,
+  );
+  b.panel(
+    "front",
+    "glass",
+    SCREEN,
+    [
+      [-0.635, 1.1, 0.05],
+      [0.635, 1.1, 0.05],
+      [0.58, 1.5, 0.05],
+      [-0.58, 1.5, 0.05],
+    ],
+    { cell },
+  );
+  wiper(b, 0.44, -0.12, 1.115, 1.14);
+  wiper(b, -0.08, -0.52, 1.115, 1.14);
+
+  // Black band with round lamps; the indicators sit outboard, round the corner.
+  b.panel("front", "trim", BLACK, rect(-0.5, 0.5, 0.785, 0.93, 0.02), {
+    up: 0.005,
+  });
+  const pivot = [0.52, -1.5],
+    at = round(pivot);
+  const i0 = at(0.58, -1.66),
+    i1 = at(0.7, -1.52);
+  b.wrap(
+    "trim",
+    BLACK,
+    pivot,
+    [
+      [i0 - 0.25, 0.775],
+      [i1, 0.785, 0.02],
+      [i1, 0.915, 0.02],
+      [i0 - 0.25, 0.925],
+    ],
+    0.005,
+  );
+  b.wrap(
+    amber,
+    0xe6d9c2,
+    pivot,
+    [
+      [i0 + 0.12, 0.795],
+      [i1 - 0.09, 0.8],
+      [i1 - 0.09, 0.9],
+      [i0 + 0.12, 0.905],
+    ],
+    0.01,
+  );
+  if (hi)
+    b.panel("front", "trim", BLACK, circle(0.485, 0.852, 0.137, 32), {
+      up: 0.01,
+      raise: 0.012,
+      mirror: true,
+    });
+  roundLamp(b, 0.485, 0.852, 0.115, hi ? 0.022 : 0.006);
+  if (hi) {
+    for (const y of [0.825, 0.888])
+      b.panel(
+        "front",
+        "trim",
+        0x2c3034,
+        rect(-0.335, 0.335, y - 0.018, y + 0.018, 0.006),
+        { up: 0.005, raise: 0.01 },
+      );
+    b.panel("front", "trim", BLACK, rect(-0.3, 0.3, 0.745, 0.768, 0.01), {
+      up: 0.004,
+    });
+  }
+  // Bumpers with a bright bar and a skid plate
+  b.hull({
+    outline: [
+      [-1.575, 0.29],
+      [-1.68, 0.265, 0.02],
+      [-1.725, 0.36, 0.03],
+      [-1.73, 0.66, 0.03],
+      [-1.69, 0.735, 0.02],
+      [-1.52, 0.74],
+      [-1.56, 0.5],
+    ],
+    half: () => 0.7375,
+    edge: (z) => (z < -1.6 ? [0.2, 0.09] : [0.02, 0.01]),
+    color: () => PLASTIC,
+    mat: "trim",
+  });
+  b.panel("front", "metal", SILVER, rect(-0.6, 0.6, 0.625, 0.69, 0.01), {
+    up: 0.005,
+    raise: hi ? 0.012 : 0,
+  });
+  b.panel(
+    "front",
+    "metal",
+    0x8e9498,
+    [
+      [-0.45, 0.285],
+      [0.45, 0.285],
+      [0.49, 0.345],
+      [-0.49, 0.345],
+    ],
+    { up: 0.005, raise: hi ? 0.012 : 0 },
+  );
+  b.panel(
+    "front",
+    "trim",
+    0x08090a,
+    [
+      [-0.32, 0.375, 0.02],
+      [0.32, 0.375, 0.02],
+      [0.35, 0.575, 0.02],
+      [-0.35, 0.575, 0.02],
+    ],
+    { up: 0.004 },
+  );
+  if (hi) {
+    for (const y of [0.42, 0.475, 0.53])
+      b.panel(
+        "front",
+        "trim",
+        0x2c3034,
+        rect(-0.33, 0.33, y - 0.006, y + 0.006),
+        { up: 0.008 },
+      );
+    b.panel("front", "trim", 0x131517, rect(0.53, 0.65, 0.475, 0.575, 0.02), {
+      up: 0.004,
+      mirror: true,
+    });
+  }
+  b.panel("front", "head", CLEAR, circle(0.59, 0.525, 0.03, hi ? 20 : 6), {
+    up: 0.009,
+    mirror: true,
+  });
+  plate(b, "front", KEI_PLATE, 0.47, 0.14);
+  b.hull({
+    outline: [
+      [1.585, 0.31],
+      [1.53, 0.71],
+      [1.63, 0.715, 0.02],
+      [1.66, 0.66, 0.03],
+      [1.66, 0.42, 0.04],
+      [1.61, 0.31, 0.03],
+    ],
+    half: () => 0.7375,
+    edge: (z) => (z > 1.6 ? [0.16, 0.06] : [0.02, 0.01]),
+    color: () => PLASTIC,
+    mat: "trim",
+  });
+  b.panel("rear", "metal", 0x9ea4a8, rect(-0.61, 0.61, 0.53, 0.595, 0.01), {
+    up: 0.005,
+    raise: hi ? 0.01 : 0,
+  });
+  b.panel(
+    "rear",
+    "paint",
+    RED,
+    rect(0.34, 0.52, 0.445, 0.475, hi ? 0.008 : 0),
+    {
+      up: 0.006,
+      mirror: true,
+    },
+  );
+  plate(b, "rear", KEI_PLATE, 0.42);
+
+  b.line(
+    "sides",
+    hi
+      ? [
+          [-0.64, 1.53],
+          [-0.84, 1.08, 0.05],
+          [-0.85, 0.98],
+          [-0.8, 0.6, 0.1],
+          [-0.79, 0.3],
+          [0.79, 0.3],
+          [0.84, 0.62, 0.08],
+          [0.95, 0.77, 0.08],
+          [1.19, 0.8, 0.04],
+          [1.19, 1.52],
+        ]
+      : [
+          [-0.64, 1.53],
+          [-0.85, 1.04],
+          [-0.79, 0.3],
+          [0.79, 0.3],
+          [0.88, 0.75],
+          [1.19, 0.8],
+          [1.19, 1.52],
+        ],
+    0.007,
+    0x4a4430,
+  );
+  b.line(
+    "sides",
+    [
+      [0.24, 1.53],
+      [0.24, 0.3],
+    ],
+    0.007,
+    0x4a4430,
+  );
+  if (hi) {
+    b.line(
+      "sides",
+      [
+        [-0.78, 0.655],
+        [0.8, 0.655],
+      ],
+      0.006,
+      0x93865f,
+    );
+    b.line(
+      "sides",
+      [
+        [-0.75, 0.385],
+        [0.76, 0.385],
+      ],
+      0.006,
+      0x93865f,
+    );
+    b.line(
+      "sides",
+      [
+        [-1.6, 0.985],
+        [-0.86, 1.0],
+      ],
+      0.006,
+      0x6d6444,
+    );
+    b.line(
+      "left",
+      [...rounded(rect(1.25, 1.47, 0.82, 0.98, 0.025), 4), [1.25, 0.845]],
+      0.005,
+      0x7f7350,
+    );
+    for (const x of [-0.6, 0.6])
+      b.line(
+        "top",
+        [
+          [x, -1.58],
+          [x * 0.98, -0.98],
+        ],
+        0.006,
+        0x93865f,
+      );
+  }
+  handle(b, 0.03, 0.925, BLACK, 0.23);
+  handle(b, 0.97, 0.94, BLACK, 0.22);
+
+  // Upright rounded-square lamps on the tail corners: indicator, red, reverse.
+  b.panel(
+    "rear",
+    "glass",
+    PRIVACY,
+    [
+      [-0.6, 1.125, 0.05],
+      [0.6, 1.125, 0.05],
+      [0.56, 1.5, 0.05],
+      [-0.56, 1.5, 0.05],
+    ],
+    { cell },
+  );
+  const tail = [0.5, 1.45],
+    from = round(tail);
+  const t0 = from(0.572, 1.61),
+    t1 = from(0.7, 1.52);
+  b.wrap("trim", 0x15171a, tail, rect(t0, t1, 0.752, 1.045, 0.03), 0.006);
+  // One red lens with the indicator and reversing lamp let into it
+  b.wrap(
+    "rear",
+    RED,
+    tail,
+    rect(t0 + 0.09, t1 - 0.32, 0.773, 1.026, hi ? 0.02 : 0),
+    hi ? 0.009 : 0.006,
+  );
+  const inset = (
+    mat: Mat | typeof amber,
+    color: number,
+    y0: number,
+    y1: number,
+  ) =>
+    b.wrap(
+      mat,
+      color,
+      tail,
+      rect(t0 + 0.14, t1 - 0.37, y0, y1, hi ? 0.015 : 0),
+      0.017,
+    );
+  inset(amber, 0xd9b48c, 0.94, 1.012);
+  inset("metal", CLEAR, 0.787, 0.86);
+  if (hi)
+    b.wrap(
+      "metal",
+      0x7d8488,
+      tail,
+      rect(t1 - 0.26, t1 - 0.05, 0.885, 0.905),
+      0.01,
+    );
+  b.panel("rear", "rear", RED, rect(-0.07, 0.07, 1.55, 1.575, hi ? 0.01 : 0), {
+    up: 0.006,
+  });
+  if (hi) {
+    b.line(
+      "rear",
+      [
+        [-0.6, 1.53],
+        [-0.565, 1.04, 0.05],
+        [-0.555, 0.72],
       ],
       0.007,
       0x4a4430,
     );
-    b.box("trim", BLACK, [0.34, 0.016, 0.02], [-0.08, 1.12, 1.575]);
-    b.rod("trim", BLACK, 0.004, 0.16, [0, 1.65, 1.15], [0.8, 0, 0], 6);
+    b.line(
+      "rear",
+      [
+        [0.6, 1.53],
+        [0.565, 1.04, 0.05],
+        [0.555, 0.72],
+      ],
+      0.007,
+      0x4a4430,
+    );
+    b.line(
+      "rear",
+      [...rounded(rect(-0.09, 0.09, 0.82, 0.91, 0.02), 4), [-0.09, 0.84]],
+      0.006,
+      0x7f7350,
+    );
+    b.box("trim", BLACK, [0.34, 0.016, 0.02], [-0.12, 1.15, 1.6]);
+    b.rod("trim", BLACK, 0.005, 0.2, [0.38, 1.71, 1.12], [0.75, 0, 0], 6);
+  }
+  // Roof rails, tapering into the roof at each end
+  for (const s of [-1, 1]) {
+    const rail: P2[] = [
+      [-0.5, 1.595],
+      [-0.4, 1.66],
+      [-0.3, 1.68],
+      [1.22, 1.68],
+      [1.32, 1.655],
+      [1.38, 1.58],
+    ];
+    for (let i = 0; i < rail.length - 1; i++) {
+      const [p, q] = [rail[i], rail[i + 1]];
+      const x = [s * 0.535, s * 0.575];
+      const low = (v: P2): P2 => [
+        v[0],
+        Math.min(v[1], hi && v[0] > -0.3 && v[0] < 1.22 ? 1.62 : 1.6),
+      ];
+      b.quad(
+        "trim",
+        [x[0], p[1], p[0]],
+        [x[1], p[1], p[0]],
+        [x[1], q[1], q[0]],
+        [x[0], q[1], q[0]],
+        [0, 1, 0],
+        PLASTIC,
+      );
+      for (const [k, v] of x.entries())
+        b.quad(
+          "trim",
+          [v, p[1], p[0]],
+          [v, q[1], q[0]],
+          [v, low(q)[1] - 0.03, q[0]],
+          [v, low(p)[1] - 0.03, p[0]],
+          [k ? s : -s, 0, 0],
+          PLASTIC,
+        );
+    }
   }
   doorMirrors(
     b,
-    [0.81, 1.13, -0.58],
+    [0.81, 1.115, -0.6],
     [0.18, 0.15, 0.12],
-    roof,
-    [0.68, 1.08, -0.57],
+    BLACK,
+    [0.69, 1.05, -0.6],
   );
 }
 const MODELS = { tallwagon, hatch, offroad, crossover };
