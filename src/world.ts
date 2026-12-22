@@ -501,7 +501,14 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     }
     return inside;
   }
-  const north = northJunction(scene, (p) => model.surface(p), paved, foot);
+  const north = northJunction(
+    scene,
+    (p) => model.surface(p),
+    paved,
+    foot,
+    top,
+    ring.pts,
+  );
   const corner = southJunction(
     scene,
     centers[1],

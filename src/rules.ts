@@ -253,13 +253,6 @@ export const NORTH = {
     northAt(9, 1.8),
     northAt(14, 0.9),
   ] as Point[],
-  // Gravel on the hill side of the approach, between its kerb and the ring.
-  verge: [
-    ...[34, 46, 58, 70, 82, 94, 106, 118, 130].map((d) =>
-      northAt(d, 3.9 + northShift(d)),
-    ),
-    ...[130, 118, 106, 94, 82, 70, 58, 46, 34].map((d) => northAt(d, 12.5)),
-  ] as Point[],
   // Edge line and hatched band along island kerbs; `out` picks the island side.
   bands: [
     {
