@@ -62,7 +62,7 @@ const flow = trafficModel(
 
 const paint = northPaint(paths, node);
 const gap = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
-const near = ([x, z]) => Math.hypot(x - node.x, z - node.z) < 60;
+const near = ([x, z]) => Math.hypot(x - node.x, z - node.z) < 110;
 const white = snapLines(paint.solid, 0.6).map((s) => s.points);
 paint.zones.forEach(({ outline }) => white.push([...outline, outline[0]]));
 // The ring's and the bridge's own edge lines, as world.ts and bridgework.ts

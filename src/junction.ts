@@ -300,12 +300,6 @@ export function junctions(
     1.4,
     0.35,
   );
-  // Hatched wedge that opens into the right-turn lane as the road widens.
-  dashes.hatch(north.median.outline, north.median.along, {
-    width: 0.3,
-    pitch: 1.5,
-    border: 0,
-  });
 
   // South junction: hatched zones, stop line and zebra crossing.
   const at = (t: number, w: number) => fromSouth(south, [t, w]);

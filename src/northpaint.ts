@@ -5,8 +5,11 @@ import * as T from "three/webgpu";
 import { flat, half, inPolygon, onOtherRoad, type Path } from "./network";
 import { NORTH, northAt, northShift, type Point } from "./rules";
 
-/** Metres from the north node between which the bridge median is hatched. */
-export const HATCH = [70, 95];
+/**
+ * Metres from the north node between which a white line and slanted blocks
+ * stand beside the bridge's orange centre line (street photos).
+ */
+export const HATCH = [66, 95];
 /** Metres from the node within which the bridge's own lines stop. */
 export const MOUTH = 22;
 // Where the ring's edge line runs, from its centreline.
@@ -72,26 +75,44 @@ export function centreLine(bridge: Path, node: T.Vector3): Point[][] {
 }
 
 /**
- * Paint in the middle of the widened approach: the hatched wedge that opens
- * into the right-turn lane, and the white line parting the two lanes. The
- * wedge keeps clear of the orange line, which forms its hill side.
+ * Paint in the middle of the widened approach: a solid white line on the lake
+ * side of the orange one, parting from it at a point, with slanted blocks
+ * between the two that taper away at both ends; then, past the way into the
+ * waiting lane, the line parting the two lanes.
  */
 export function median(bridge: Path, node: T.Vector3) {
-  const rows = bridge.pts
-    .map((p, i) => ({ i, d: flat(p, node) }))
-    .filter(({ d }) => d >= HATCH[0] && d <= HATCH[1] && northShift(d) >= 0.45);
-  const left = rows.map(({ i }) => offset(bridge, i, 0)),
-    right = rows.map(({ i, d }) => offset(bridge, i, northShift(d) - 0.35));
-  const a = left[0],
-    b = left[left.length - 1];
+  const d = bridge.pts.map((p) => flat(p, node));
+  // The centreline point and hill-ward direction `m` metres from the node.
+  const spot = (m: number, w: number): Point => {
+    const i = Math.max(
+        1,
+        d.findIndex((v) => v >= m),
+      ),
+      t = (m - d[i - 1]) / (d[i] - d[i - 1]);
+    const a = offset(bridge, i - 1, w),
+      b = offset(bridge, i, w);
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  };
+  const [from, to] = [HATCH[0], HATCH[1] - 2];
+  const edge: Point[] = [];
+  // Beside the orange line, never on it, where the two come together.
+  const side = (m: number) => Math.min(0, northShift(m) - 0.26);
+  for (let m = from; m <= to; m += 1) edge.push(spot(m, side(m)));
+  const bars: [Point, Point][] = [];
+  for (let m = from + 2; m < to; m += 3) {
+    // From the white line to just short of the orange one, shortening into
+    // the way into the waiting lane.
+    const reach = Math.min(northShift(m) - 0.35, (m - from) * 0.25 + 0.3);
+    // Slanted, the outer end away from the junction.
+    if (reach > 0.3) bars.push([spot(m, 0), spot(m + reach * 0.7, reach)]);
+  }
   return {
-    outline: [...left, ...[...right].reverse()],
-    along: [b[0] - a[0], b[1] - a[1]] as Point,
-    edge: left,
-    // Open short of the wedge: the way into the waiting lane.
-    lane: bridge.pts
-      .map((p, i) => ({ i, d: flat(p, node) }))
-      .filter(({ d }) => d > MOUTH && d <= 52)
+    edge,
+    bars,
+    // Open between the two: the way into the waiting lane.
+    lane: d
+      .map((m, i) => ({ i, m }))
+      .filter(({ m }) => m > MOUTH && m <= 52)
       .map(({ i }) => offset(bridge, i, 0)),
   };
 }
@@ -303,7 +324,7 @@ export function northPaint(paths: Path[], node: T.Vector3) {
     zones: [{ outline: wedge, along: [0.72, -0.694] as Point }],
     median: middle,
     /** Bars of the band between the corner line and the gravel kerb. */
-    bars: bandBars(round, NORTH.gravel),
+    bars: [...bandBars(round, NORTH.gravel), ...middle.bars],
     orange: centreLine(bridge, node),
   };
 }
