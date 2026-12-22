@@ -287,6 +287,7 @@ const full = trafficModel(
 );
 const turns = ["inF", "ringB"].flatMap((id) => full.lanes[id].next);
 assert.equal(turns.filter((m) => m.yieldTo).length, 1, "one yielding turn");
+assert(full.lanes.offF.yieldTo, "the right turn off the bridge gives way");
 // The ring leg from the slip end to the junction is one way north.
 {
   const leg = ring.pts.slice(detour.from + 3, detour.to - 2);
@@ -306,7 +307,22 @@ let held = 0;
 for (let step = 0; step < 60 * 900; step++) {
   const before = full.cars.map((c) => [c.pos, c.lane, c.s]);
   full.advance(1 / 60, []);
-  held = full.phase(true) === "red" ? held + 1 : 0;
+  held = full.phase() === "red" ? held + 1 : 0;
+  // No two cars in the north junction drive through one another.
+  if (step % 6 === 0) {
+    const near = full.cars.filter(
+      (c) => flat(c.pos, ring.pts[detour.from]) < 30,
+    );
+    near.forEach((a, i) =>
+      near.slice(i + 1).forEach((b) => {
+        if (a.lane !== b.lane)
+          assert(
+            flat(a.pos, b.pos) > 1.4,
+            `cars overlap: ${a.lane.id} and ${b.lane.id}`,
+          );
+      }),
+    );
+  }
   full.cars.forEach((c, i) => {
     const [pos, was, s] = before[i];
     seen.add(c.lane.id);
@@ -314,11 +330,14 @@ for (let step = 0; step < 60 * 900; step++) {
       assert(c.pos.distanceTo(pos) < 0.6, `car ${i} jumped on ${c.lane.id}`);
     still[i] = c.speed < 0.05 ? still[i] + 1 : 0;
     assert(still[i] < 60 * 90, `car ${i} stuck on ${c.lane.id} at ${c.s}`);
-    if (held > 180 && was.id === "north" && c.lane.id !== "north")
+    if (held > 180 && /^north[SR]$/.test(was.id) && c.lane !== was)
       assert(was.at.at(-1) - s <= 1.5, "bridge car ran the red");
   });
 }
-for (const id of ["onF", "onB", "offF", "offB", "slipF", "throughF", "inF"])
+for (const id of [
+  ...["onF", "onB", "offF", "offB", "slipF", "throughF", "inF"],
+  ...["northS", "northR"],
+])
   assert(seen.has(id), "unused lane " + id);
 
 console.log("network ok", {

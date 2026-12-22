@@ -5,7 +5,7 @@ import * as T from "three/webgpu";
 import { builder, canvas } from "./furniture";
 import { inPolygon, type Path } from "./network";
 import { roadSign, type Face } from "./markings";
-import { NORTH } from "./rules";
+import { NORTH, northAt } from "./rules";
 
 /** How far up the eastern arm the wall runs from the junction, in metres. */
 const REACH = 170;
@@ -109,6 +109,13 @@ export function northJunction(
     ["noOvertaking", 1645, -0.85],
   ] as [Face, number, number][])
     sign(face, x, 519.5, [-0.7, 0.7], y);
+
+  // The warning that the road parts, by the lake rail short of the lanes.
+  {
+    const [x, z] = northAt(78, -4.8),
+      [u, v] = northAt(77, -4.8);
+    sign("parting", x, z, [u - x, v - z]);
+  }
 
   // Equipment cabinets on the large island.
   for (const [x, z, h] of [

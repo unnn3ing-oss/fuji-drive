@@ -1,3 +1,4 @@
+import { northAt, northShift } from "./rules";
 // Road heights and the ground around them, from tools/elevation.py. No
 // rendering here, so Node can test it.
 import * as T from "three/webgpu";
@@ -414,7 +415,12 @@ function reaches(paths: Path[], others: Path[]) {
               ),
             );
             const d = Math.hypot(q.x - a.x - x * t, q.z - a.z - z * t);
-            const wide = road.id === "bridge" ? DECK : half(road);
+            // The north approach is wider than the deck, for its turning lane.
+            const [nx, nz] = northAt(0, 0);
+            const wide =
+              road.id === "bridge"
+                ? DECK + northShift(Math.hypot(q.x - nx, q.z - nz)) * 1.15
+                : half(road);
             const y = a.y + (b.y - a.y) * t;
             if (d < wide + margin && Math.abs(y - p.y) > 0.04) return y;
           }
@@ -481,15 +487,26 @@ export function roadColliders(
   for (const node of nodes) {
     // Just under the road strips, to fill the corners between them.
     const centre = push(new T.Vector3(node.x, node.y - 0.01, node.z));
+    // It draws back from the deck where that lies at another height.
+    const onDeck = (p: T.Vector3) =>
+      others.some((road) =>
+        road.pts.some((q) => {
+          const [nx, nz] = northAt(0, 0);
+          const wide = DECK + northShift(Math.hypot(q.x - nx, q.z - nz));
+          return flat(p, q) < wide + 0.5 && Math.abs(q.y - node.y) > 0.12;
+        }),
+      );
     const rim = Array.from({ length: 24 }, (_, k) => {
       const a = (k * Math.PI) / 12;
-      return push(
+      let r = 21;
+      const at = () =>
         new T.Vector3(
-          node.x + 21 * Math.cos(a),
+          node.x + r * Math.cos(a),
           node.y - 0.01,
-          node.z + 21 * Math.sin(a),
-        ),
-      );
+          node.z + r * Math.sin(a),
+        );
+      while (r > 6 && onDeck(at())) r -= 0.5;
+      return push(at());
     });
     rim.forEach((a, k) => triangles.push(centre, rim[(k + 1) % 24], a));
   }

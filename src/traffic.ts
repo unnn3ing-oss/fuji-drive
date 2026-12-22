@@ -1,5 +1,5 @@
 import * as T from "three/webgpu";
-import { NORTH_STOPS } from "./rules";
+import { NORTH_STOPS, northShift } from "./rules";
 
 export type Lane = { pts: T.Vector3[]; side: T.Vector3[] };
 export function signalPhase(t: number, bridge = false) {
@@ -74,8 +74,12 @@ const MODELS = ["tallwagon", "hatch", "offroad", "crossover"] as const;
 const UP = new T.Vector3(0, 1, 0);
 // Lanes split this many ring points (3 m each) before the branch junction.
 const CUT = 4;
+// Bridge points from the north node at which the right-turn lane parts.
+const SPLIT = 22;
 
-type Stop = { s: number; bridge: boolean };
+// `gate` marks a stop line of the bridge junction: a green there also waits
+// for the other group's cars to have left it.
+type Stop = { s: number; bridge: boolean; gate?: "leg" | "main" };
 export type TrafficLane = {
   id: string;
   pts: T.Vector3[];
@@ -204,6 +208,7 @@ export function trafficModel(
       into.stops.push({
         s: length(into) - (NORTH_STOPS.northEast - CUT * 3),
         bridge: false,
+        gate: "main",
       });
       through.next = [main];
     } else if (branch) {
@@ -214,7 +219,8 @@ export function trafficModel(
       main.next = [through];
       main.stops.push({
         s: length(main) - (NORTH_STOPS.leg - CUT * 3),
-        bridge: false,
+        bridge: true,
+        gate: "leg",
       });
       through.next = [main];
     } else {
@@ -232,11 +238,18 @@ export function trafficModel(
   if (branch) {
     const offset = (p: Lane, i: number, direction: number) =>
       p.pts[i].clone().addScaledVector(p.side[i], 1.62 * direction);
+    // Metres from the north node; the southbound lane moves out near it.
+    const node = branch.bridge.pts[0];
+    const reach = (i: number) => branch.bridge.pts[i].distanceTo(node);
     // South over the bridge and into the stub beyond the south junction.
     const down = [
-      ...branch.bridge.pts
-        .slice(CUT)
-        .map((_, i) => offset(branch.bridge, i + CUT, 1)),
+      ...branch.bridge.pts.slice(CUT).map((_, i) => {
+        const k = i + CUT;
+        return offset(branch.bridge, k, 1).addScaledVector(
+          branch.bridge.side[k],
+          northShift(reach(k)),
+        );
+      }),
       ...branch.stub.pts.slice(2).map((_, i) => offset(branch.stub, i + 2, 1)),
     ];
     const up = [
@@ -245,16 +258,43 @@ export function trafficModel(
       .reverse()
       .concat(
         branch.bridge.pts
-          .slice(CUT)
-          .map((_, i) => offset(branch.bridge, i + CUT, -1))
+          .slice(SPLIT)
+          .map((_, i) => offset(branch.bridge, i + SPLIT, -1))
           .reverse(),
       );
     const south = (lanes.south = lane("south", down)),
       north = (lanes.north = lane("north", up));
-    north.stops.push({
-      s: length(north) - (NORTH_STOPS.bridge - CUT * 3),
-      bridge: true,
-    });
+    // Short of the junction the approach parts: straight on in the left lane,
+    // and a waiting lane for those turning right.
+    const tail = branch.bridge.pts
+      .slice(CUT, SPLIT + 1)
+      .map((_, i) => i + CUT)
+      .reverse();
+    const northS = (lanes.northS = lane(
+      "northS",
+      tail.map((i) => offset(branch.bridge, i, -1)),
+    ));
+    const pocket = lane(
+      "pocket",
+      tail
+        .slice(3)
+        .map((i) =>
+          offset(branch.bridge, i, 1).addScaledVector(
+            branch.bridge.side[i],
+            -0.1,
+          ),
+        ),
+    );
+    const northR = (lanes.northR = connector("northR", north, pocket));
+    northR.pts = [...northR.pts, ...pocket.pts.slice(1)];
+    northR.at = lane("northR", northR.pts).at;
+    north.next = [northS, northR];
+    for (const l of [northS, northR])
+      l.stops.push({
+        s: length(l) - (NORTH_STOPS.bridge - CUT * 3),
+        bridge: false,
+        gate: "main",
+      });
     south.next = [north];
     // The bridge approach curves through the slip before rejoining the ring.
     const into = lanes.inF,
@@ -263,16 +303,21 @@ export function trafficModel(
     // The ramp is a single lane; its last metres ease into the ring lane.
     const ramp = lane(
       "slipF",
-      branch.slip.pts.slice(0, -2).map((p) => p.clone()),
+      // Joined past the node, so the right turn stays clear of those
+      // carrying straight on.
+      branch.slip.pts.slice(2, -2).map((p) => p.clone()),
     );
     const bend = (lanes.bendF = connector("bendF", ramp, lanes.ringF));
     ramp.next = [bend];
     lanes.slipF = ramp;
-    lanes.offF = connector("offF", north, ramp);
+    lanes.offF = connector("offF", northR, ramp);
     const onB = (lanes.onB = connector("onB", lanes.ringB, south));
     lanes.ringB.next.push(onB);
-    const offB = (lanes.offB = connector("offB", north, lanes.ringB));
-    north.next.push(lanes.offF, offB);
+    const offB = (lanes.offB = connector("offB", northS, lanes.ringB));
+    northS.next = [offB];
+    northR.next = [lanes.offF];
+    // Turning right off the bridge gives way to those coming the other way.
+    lanes.offF.yieldTo = { approach: into, movement: onF };
     // A right turn gives way to the oncoming movement that goes straight on.
     for (const movement of lanes.ringB.next)
       if (heading(lanes.ringB, movement) > 45)
@@ -363,12 +408,25 @@ export function trafficModel(
       (c) =>
         (c.lane === approach &&
           c.plan === movement &&
-          length(approach) - c.s < 35) ||
+          length(approach) - c.s < 35 &&
+          approach.stops.every((o) => o.s - c.s <= 1 || green(o))) ||
         c.lane === movement,
     );
   function advance(dt: number, obstacles: T.Vector3[]) {
     time += dt;
     const routes = cars.map(ahead);
+    // Which groups still have a car beyond their stop line in the junction.
+    const busy = { leg: false, main: false };
+    for (const c of cars) {
+      const { id, stops } = c.lane;
+      if (id === "throughB" || id === "onB") busy.leg = true;
+      if (["onF", "offF", "offB"].includes(id) || (id === "slipF" && c.s < 12))
+        busy.main = true;
+      for (const o of stops) if (o.gate && c.s >= o.s - 1) busy[o.gate] = true;
+    }
+    const held = (o: Stop) =>
+      !green(o) ||
+      (o.gate !== undefined && busy[o.gate === "leg" ? "main" : "leg"]);
     /** Metres along car i's path to car j, or Infinity if it is not in it. */
     const sees = (i: number, j: number) => {
       const a = cars[i],
@@ -386,7 +444,7 @@ export function trafficModel(
       for (const stop of car.lane.stops) {
         const d = stop.s - car.s;
         // Past the line a car clears the junction.
-        if (d > 1 && !green(stop)) gap = Math.min(gap, d - 2.5);
+        if (d > 1 && held(stop)) gap = Math.min(gap, d - 2.5);
       }
       const end = length(car.lane) - car.s;
       if (car.plan.yieldTo && end < 12 && oncoming(car.plan.yieldTo))

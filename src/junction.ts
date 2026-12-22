@@ -1,13 +1,21 @@
+import { LINES, roadPaint, snapLines } from "./roadpaint";
 // Surfaces and paint where the bridge meets the lakeshore roads. Outlines are
 // in rules.ts.
 import * as T from "three/webgpu";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { flat, half, onOtherRoad, inPolygon, type Path } from "./network";
 import { pavement } from "./roadside";
-import { fromSouth, NORTH, SOUTH, type Point } from "./rules";
+import {
+  fromSouth,
+  NORTH,
+  northAt,
+  northShift,
+  SOUTH,
+  type Point,
+} from "./rules";
 
 /** Metres from the north node between which the bridge median is hatched. */
-export const HATCH = [25, 46];
+export const HATCH = [70, 95];
 
 type Height = (x: number, z: number) => number;
 
@@ -48,7 +56,12 @@ export function roadHeight(paths: Path[]): Height {
 
 /** The outlines of both junctions as map polygons. */
 export function junctionAreas(south: { x: number; z: number }) {
-  return [NORTH.pad, NORTH.gore, SOUTH.pad.map((p) => fromSouth(south, p))];
+  return [
+    NORTH.pad,
+    NORTH.gore,
+    SOUTH.pad.map((p) => fromSouth(south, p)),
+    NORTH.widen,
+  ];
 }
 
 /** The paved surfaces of both junctions, with what lies under the islands. */
@@ -254,23 +267,36 @@ function median(
   center: T.Vector3,
   paint: ReturnType<typeof painter>,
 ) {
+  // The wedge that opens into the right-turn lane as the road widens.
   const pts = bridge.pts.filter((p) => {
     const d = flat(p, center);
     return d >= HATCH[0] && d <= HATCH[1];
   });
-  const first = flat(pts[0], center),
-    last = flat(pts[pts.length - 1], center);
-  const edge = (sign: number) =>
-    pts.map((p): Point => {
-      const d = flat(p, center),
-        w = sign * 0.6 * Math.min(1, (d - first) / 6, (last - d) / 6),
-        s = bridge.side[bridge.pts.indexOf(p)];
-      return [p.x + s.x * w, p.z + s.z * w];
-    });
-  const outline = [...edge(1), ...edge(-1).reverse().slice(1, -1)];
+  const side = (p: T.Vector3, w: number): Point => {
+    const s = bridge.side[bridge.pts.indexOf(p)];
+    return [p.x + s.x * w, p.z + s.z * w];
+  };
   const a = pts[0],
     b = pts[pts.length - 1];
-  paint.hatch(outline, Math.atan2(b.x - a.x, b.z - a.z) + 0.78, 1.5, 0.3);
+  paint.hatch(
+    [
+      ...pts.map((p) => side(p, 0)),
+      ...pts.map((p) => side(p, northShift(flat(p, center)))).reverse(),
+    ],
+    Math.atan2(b.x - a.x, b.z - a.z) + 0.78,
+    1.5,
+    0.3,
+  );
+  // Its left edge runs on to the stop line, parting the two lanes.
+  const near = bridge.pts.filter((p) => {
+    const d = flat(p, center);
+    // Open short of the wedge: the way into the waiting lane.
+    return d >= 23 && d <= 52;
+  });
+  paint.line(
+    near.map((p) => side(p, 0)),
+    0.15,
+  );
 }
 
 export function junctions(
@@ -296,6 +322,9 @@ export function junctions(
   }
   const paint = painter(height);
 
+  // Solid lines are gathered first, so that ends meeting each other or the
+  // side of another line are joined.
+  const solid: Point[][] = [];
   // Edge lines of the link roads, left open where they run into other roads.
   for (const path of paths.slice(2))
     for (const sign of [-1, 1]) {
@@ -311,33 +340,55 @@ export function junctions(
           !areas.some((o) => inPolygon(m.x, m.z, o))
         );
       });
-      for (let i = 1; i < path.pts.length; i++) {
+      let run: Point[] = [];
+      for (let i = 1; i <= path.pts.length; i++) {
         // A single piece left between two roads would be a stray stub.
-        if (!open[i] || (!open[i - 1] && !open[i + 1])) continue;
-        const a = at(i - 1),
-          b = at(i);
-        paint.bar([a.x, a.z], [b.x, b.z], 0.14);
+        if (open[i] && (open[i - 1] || open[i + 1])) {
+          if (!run.length) run.push([at(i - 1).x, at(i - 1).z]);
+          run.push([at(i).x, at(i).z]);
+        } else if (run.length) {
+          solid.push(run);
+          run = [];
+        }
       }
     }
+  // Hatched bands between an edge line and the kerb of an island.
+  for (const { edge, out } of NORTH.bands) {
+    solid.push(edge);
+    for (let i = 1; i < edge.length; i++) {
+      const [a, b] = [edge[i - 1], edge[i]],
+        length = Math.hypot(b[0] - a[0], b[1] - a[1]),
+        u = [(b[0] - a[0]) / length, (b[1] - a[1]) / length],
+        n = [u[1] * out, -u[0] * out];
+      for (let d = 1; d < length - 0.8; d += 2)
+        paint.bar(
+          [a[0] + u[0] * d, a[1] + u[1] * d],
+          [
+            a[0] + u[0] * (d + 0.6) + n[0] * 0.9,
+            a[1] + u[1] * (d + 0.6) + n[1] * 0.9,
+          ],
+          0.45,
+        );
+    }
+  }
 
   // North junction.
-  NORTH.lines.forEach((l) => paint.line(l, 0.15));
+  solid.push(...NORTH.lines, NORTH.goreBase);
   paint.hatch(NORTH.wedge, Math.atan2(0.15, -1), 1.2, 0.4);
+  const dashes = roadPaint(height);
   for (const [a, b, c] of NORTH.guides) {
-    const curve = new T.QuadraticBezierCurve(
+    const bend = new T.QuadraticBezierCurve(
       new T.Vector2(...a),
       new T.Vector2(...b),
       new T.Vector2(...c),
     );
-    paint.line(
-      curve.getSpacedPoints(20).map((p): Point => [p.x, p.y]),
-      0.15,
-      1.4,
+    dashes.line(
+      bend.getSpacedPoints(24).map((p): Point => [p.x, p.y]),
+      LINES.guide,
     );
   }
   // The road edge lines on both sides frame the gore; only its base is drawn.
   paint.chevrons(NORTH.gore, NORTH.gore[0], [-0.55, 0.835]);
-  paint.line(NORTH.goreBase, 0.15);
   // The long hatched strip on the right of the bypass, pointed at both ends.
   const run = bypass.pts
     .map((p, i) => ({ p, s: bypass.side[i] }))
@@ -367,8 +418,8 @@ export function junctions(
   );
   const outline = SOUTH.pad.map((p) => fromSouth(south, p));
   // Outer edges only: the two ends are the mouths of the road.
-  paint.line(outline.slice(0, SOUTH.northWest), 0.15);
-  paint.line(outline.slice(SOUTH.northWest, -1), 0.15);
+  solid.push(outline.slice(0, SOUTH.northWest));
+  solid.push(outline.slice(SOUTH.northWest, -1));
   paint.bar(at(SOUTH.stopLine, 0.15), at(SOUTH.stopLine, 3.4), 0.45);
   // The ring crosses here and gives way: a stop line on each of its arms.
   let node = 0;
@@ -394,6 +445,14 @@ export function junctions(
       0.48,
     );
 
+  for (const stroke of snapLines(solid, 0.6)) dashes.line(stroke, LINES.edge);
+  scene.add(
+    new T.Mesh(
+      dashes.geometry(),
+      new T.MeshBasicMaterial({ vertexColors: true }),
+    ),
+  );
+
   const mesh = new T.InstancedMesh(
     new T.BoxGeometry(),
     new T.MeshBasicMaterial({ color: 0xf9f4dc }),
@@ -402,7 +461,40 @@ export function junctions(
   paint.out.forEach((m, i) => mesh.setMatrixAt(i, m));
   scene.add(mesh);
   islands(scene, grass, height);
+  // The gravel corner: a grass bed in the middle of crushed stone.
+  const stone = new T.MeshLambertMaterial({ color: 0x77776f });
+  scene.add(new T.Mesh(area(NORTH.gravel, height, 0.14), stone));
+  const bed = Array.from({ length: 16 }, (_, i): Point => {
+    const [x, z] = northAt(27, 11),
+      a = (i / 16) * Math.PI * 2;
+    return [x + Math.cos(a) * 3.2, z + Math.sin(a) * 2.4];
+  });
+  scene.add(new T.Mesh(area(bed, height, 0.165), grass));
+  kerbRing(scene, NORTH.gravel, height);
   return slabs;
+}
+
+/** A kerb stone face round an outline. */
+function kerbRing(scene: T.Scene, outline: Point[], height: Height) {
+  const kerbs: number[] = [];
+  outline.forEach(([x, z], i) => {
+    const [u, v] = outline[(i + 1) % outline.length];
+    const a = height(x, z),
+      b = height(u, v);
+    kerbs.push(
+      ...[x, a - 0.1, z, u, b - 0.1, v, x, a + 0.19, z],
+      ...[x, a + 0.19, z, u, b - 0.1, v, u, b + 0.19, v],
+    );
+  });
+  const g = new T.BufferGeometry();
+  g.setAttribute("position", new T.Float32BufferAttribute(kerbs, 3));
+  g.computeVertexNormals();
+  scene.add(
+    new T.Mesh(
+      g,
+      new T.MeshLambertMaterial({ color: 0xb9b7ae, side: T.DoubleSide }),
+    ),
+  );
 }
 
 /** Raised islands: a pale kerb round a grass top. */

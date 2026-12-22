@@ -289,7 +289,7 @@ export type Approach = {
   heading: T.Vector3;
   width: number; // of the stop line
   across: number; // its centre, towards the driver's left
-  onBridge: boolean;
+  onBridge: boolean; // runs on the crossing phase, against the main road
 };
 
 /** Every approach that stops at a signal: the north junction and the ring. */
@@ -321,8 +321,13 @@ export function signalApproaches(
   return [
     make(ring, at - back(stops.northEast), 1, north),
     // One way northbound, two lanes.
-    make(ring, at + back(stops.leg), -1, north, { width: 6.4, across: 0 }),
-    make(bridge, back(stops.bridge), -1, north, { onBridge: true }),
+    make(ring, at + back(stops.leg), -1, north, {
+      width: 6.4,
+      across: 0,
+      onBridge: true,
+    }),
+    // Two lanes: straight on, and the one waiting to turn right.
+    make(bridge, back(stops.bridge), -1, north, { width: 6.2, across: 0 }),
     ...signals.flatMap(({ index, setback }) =>
       [1, -1].map((direction, k) =>
         make(

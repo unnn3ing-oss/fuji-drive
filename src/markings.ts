@@ -100,6 +100,30 @@ const FACES = {
       c.stroke();
     }
   },
+  // A road parts ahead: the yellow diamond.
+  parting(c) {
+    c.fillStyle = "#14161a";
+    for (const [r, color] of [
+      [126, "#14161a"],
+      [118, "#f2c531"],
+    ] as const) {
+      c.fillStyle = color;
+      c.beginPath();
+      c.moveTo(128, 128 - r);
+      c.lineTo(128 + r, 128);
+      c.lineTo(128, 128 + r);
+      c.lineTo(128 - r, 128);
+      c.fill();
+    }
+    c.strokeStyle = "#14161a";
+    c.lineWidth = 16;
+    c.beginPath();
+    c.moveTo(116, 204);
+    c.lineTo(116, 56);
+    c.moveTo(116, 146);
+    c.lineTo(166, 92);
+    c.stroke();
+  },
   // Keep left of the island; the yellow boards that point round a corner.
   keepLeft(c) {
     circle(c, 126, "#fff");

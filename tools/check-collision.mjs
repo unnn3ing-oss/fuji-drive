@@ -275,14 +275,16 @@ const routes = {
     from(L.south, 60),
   ),
   "bridge to slip": route(
-    into(L.north, 60),
+    into(L.north, 30),
+    L.northR.pts,
     L.offF.pts,
     L.slipF.pts,
     L.bendF.pts,
     from(L.ringF, 40),
   ),
   "bridge to ring north": route(
-    into(L.north, 60),
+    into(L.north, 30),
+    L.northS.pts,
     L.offB.pts,
     from(L.ringB, 30),
   ),

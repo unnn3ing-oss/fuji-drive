@@ -241,7 +241,8 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     chunks.get(key).lists[k].push(transform);
   }
   function tree(x, z) {
-    if (NORTH.islands.some((o) => inPolygon(x, z, o))) return;
+    if ([...NORTH.islands, NORTH.gravel].some((o) => inPolygon(x, z, o)))
+      return;
     const s = 4 + random() * 7;
     if (model.height(x, z) < -0.3) return; // under water
     if (paved(x, z, s * 0.36 + 0.3)) return; // the crown clears the road
@@ -307,7 +308,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     const blocked =
       paved(frame.center.x, frame.center.z, 0.6) ||
       centers.some((c) => flat(c, frame.center) < 17) ||
-      [...areas, ...NORTH.islands].some((o) =>
+      [...areas, ...NORTH.islands, NORTH.gravel].some((o) =>
         inPolygon(frame.center.x, frame.center.z, o),
       ) ||
       (centers.some((c) => flat(c, point) < 60) &&
@@ -525,7 +526,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
       (!inLake(p.x, p.z) && flat(p, pts[closest(p)]) < 250),
     // The bridge has its own collider, as narrow as its deck.
     slabs,
-    islands: NORTH.islands, // raised: signs stand on them
+    islands: [...NORTH.islands, NORTH.gravel], // raised: signs stand on them
     surface: roadColliders([ring, ...links], centers, slabs, [bridge.path]),
     model,
     bridgeIndex(p) {
