@@ -4,6 +4,7 @@ import * as T from "three/webgpu";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { HATCH } from "./junction";
 import { flat, girderDepth, railSegments, WATER_Y, type Path } from "./network";
+import { numeral } from "./markings";
 
 const forward = new T.Vector3(0, 0, 1),
   up = new T.Vector3(0, 1, 0);
@@ -69,23 +70,6 @@ function ribbon(
   g.setIndex(index);
   g.computeVertexNormals();
   return g;
-}
-
-function digits() {
-  const canvas = document.createElement("canvas");
-  canvas.width = 128;
-  canvas.height = 256;
-  const c = canvas.getContext("2d")!;
-  c.fillStyle = "#e89a2c";
-  c.font = "bold 92px Arial";
-  c.textAlign = "center";
-  // Road numerals are stretched so they read correctly from the driver's seat.
-  c.setTransform(1, 0, 0, 3.4, 64, 236);
-  c.fillText("40", 0, 0);
-  const t = new T.CanvasTexture(canvas);
-  t.colorSpace = T.SRGBColorSpace;
-  t.anisotropy = 8;
-  return t;
 }
 
 function lampGeometry() {
@@ -348,21 +332,14 @@ export function furnish(
   group.add(poles);
 
   // Painted speed limit in both directions.
-  const numeral = new T.MeshBasicMaterial({
-    map: digits(),
-    transparent: true,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -4,
-    polygonOffsetUnits: -4,
-  });
+  const forty = numeral(40);
   for (const share of [0.28, 0.68])
     for (const dir of [1, -1]) {
       const i = Math.round(pts.length * (dir > 0 ? share : 1 - share));
       const travel = pts[i + dir].clone().sub(pts[i]);
       const mark = new T.Mesh(
         new T.PlaneGeometry(2.1, 5).rotateX(-Math.PI / 2),
-        numeral,
+        forty,
       );
       mark.position.copy(offset(i, 1.62 * dir));
       mark.position.y += 0.035;
