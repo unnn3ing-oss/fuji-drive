@@ -69,6 +69,7 @@ function sampleDetour(
     forward: ring.forward.lerp(forward, w).normalize(),
   };
 }
+const MODELS = ["tallwagon", "hatch", "offroad", "crossover"] as const;
 export function trafficModel(
   path: Lane,
   junctions: number[],
@@ -82,6 +83,7 @@ export function trafficModel(
     const index =
       (origin + (direction < 0 ? 26 : 68) + (Math.floor(i / 2) * n) / 24) % n;
     return {
+      model: MODELS[i % MODELS.length],
       index,
       direction,
       speed: 7,

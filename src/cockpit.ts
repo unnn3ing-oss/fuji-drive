@@ -8,8 +8,12 @@ import {
 // Cabin space: ground is about y = -0.6, forward is -Z, driver sits at +X.
 // Dimensions follow a typical compact SUV and are not taken from one model.
 export const eye = new T.Vector3(0.36, 0.68, 0.3);
-const paint = 0xe26a3c,
-  upper = 0x4c4e53,
+let paint = 0xe26a3c;
+/** Body colour seen from inside; call before building the cabin. */
+export function setPaint(color: number) {
+  paint = color;
+}
+const upper = 0x4c4e53,
   lower = 0x383a3e,
   black = 0x191a1d,
   gloss = 0x08090b,

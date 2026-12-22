@@ -15,6 +15,7 @@ import { dof } from "three/addons/tsl/display/DepthOfFieldNode.js";
 import * as T from "three/webgpu";
 import { build, vec } from "./world";
 import { vehicle } from "./car";
+import type { ModelId } from "./vehicles";
 import { eye } from "./cockpit";
 import { db, download, album } from "./photo";
 const $ = (s: string): any => document.querySelector(s);
@@ -55,7 +56,23 @@ async function start() {
   const road: any = build(scene, map, dem);
   const traffic = installTraffic(scene, road, road.closest(vec(-384, 0, -321)));
   road.flow = traffic.flow;
-  const v = await vehicle(scene, road);
+  const picker = $("#car") as HTMLSelectElement;
+  let chosen = param.get("car");
+  try {
+    chosen ??= localStorage.getItem("fuji-car");
+  } catch {}
+  // An unknown value leaves the select empty; fall back to the first car.
+  picker.value = chosen ?? "";
+  if (!picker.value) picker.selectedIndex = 0;
+  picker.onchange = () => {
+    try {
+      localStorage.setItem("fuji-car", picker.value);
+    } catch {}
+    // Body size, wheels and paint differ, so the car is rebuilt from scratch.
+    param.set("car", picker.value);
+    location.search = param.toString();
+  };
+  const v = await vehicle(scene, road, picker.value as ModelId);
   const normalWater = road.water.material,
     shiny = new T.MeshBasicNodeMaterial();
   const reflection = reflector({ resolutionScale: 0.4, bounces: false });
@@ -433,6 +450,8 @@ async function start() {
       photo = mode === "photo";
     v.shell.visible = !drive || chase;
     const seated = drive && !chase;
+    // The shared cabin is wider than the small bodies, so hide it outside.
+    v.cabin.visible = seated;
     const rot = new T.Quaternion().setFromEuler(
       new T.Euler(pitch, yaw, 0, "YXZ"),
     );

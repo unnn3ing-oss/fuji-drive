@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <link rel="icon" href="data:," />
-    <title>Fuji Drive v0.3.3 · 河口湖</title>
+    <title>Fuji Drive v0.3.4 · 河口湖</title>
     <link rel="stylesheet" href="./src/style.css" />
   </head>
   <body>
@@ -16,10 +16,15 @@
             fill="white"
             d="M0 34L22 7H34L61 34H53L34 17L29 21L23 17L8 34Z"
           /></svg
-        >FUJI DRIVE <small>河口湖 · v0.3.3</small>
+        >FUJI DRIVE <small>河口湖 · v0.3.4</small>
       </header>
       <div id="settings">
-        <select id="light">
+        <select id="car" aria-label="車款">
+          <option value="hatch">掀背小車</option>
+          <option value="tallwagon">高頂輕旅</option>
+          <option value="offroad">方盒越野</option>
+          <option value="crossover">跨界輕旅</option></select
+        ><select id="light">
           <option>日中</option>
           <option>清晨</option>
           <option>夕暮</option></select

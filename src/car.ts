@@ -1,9 +1,21 @@
 import { nearestRoad, tolerance } from "./network";
-import { frame, instruments, steeringWheel, wipers, mirrors } from "./cockpit";
+import {
+  frame,
+  instruments,
+  steeringWheel,
+  wipers,
+  mirrors,
+  setPaint,
+} from "./cockpit";
 import R from "@dimforge/rapier3d-compat";
 import * as T from "three/webgpu";
-import { vec, box } from "./world";
-export async function vehicle(scene, road) {
+import { vec } from "./world";
+import { buildExterior, extent, SPECS, type ModelId } from "./vehicles";
+// Distance from the body origin down to the road, beyond the wheel radius.
+const RIDE = 0.3;
+export async function vehicle(scene, road, id: ModelId) {
+  const spec = SPECS[id],
+    { front, rear } = extent(id);
   await R.init();
   const world = new R.World(vec(0, -9.81, 0));
   world.createCollider(
@@ -28,7 +40,9 @@ export async function vehicle(scene, road) {
       .setCanSleep(false),
   );
   world.createCollider(
-    R.ColliderDesc.cuboid(0.86, 0.32, 2).setMass(1250),
+    R.ColliderDesc.cuboid(spec.width / 2, 0.32, spec.length / 2)
+      .setTranslation(0, 0, (front + rear) / 2)
+      .setMass(1250),
     body,
   );
   const v = world.createVehicleController(body);
@@ -38,41 +52,33 @@ export async function vehicle(scene, road) {
     shell = new T.Group();
   scene.add(car);
   car.add(shell);
-  // The sculpted hood in the cabin group closes the top of this block.
-  box(shell, 1.74, 0.57, 1.04, 0, -0.055, -1.56, 0xe26a3c);
-  box(shell, 1.76, 0.68, 0.52, 0, 0, 1.82, 0xe26a3c);
-  for (let x of [-0.62, 0.62]) {
-    box(shell, 0.42, 0.14, 0.04, x, 0.14, 2.08, 0xb91c11);
-    box(shell, 0.4, 0.16, 0.04, x, 0.14, -2.08, 0xfff4c0);
-  }
+  const exterior = buildExterior(id);
+  exterior.group.position.y = -(spec.wheelRadius + RIDE);
+  shell.add(exterior.group);
   for (let i = 0; i < 4; i++) {
-    let x = i % 2 ? 0.79 : -0.79,
-      z = i < 2 ? -1.3 : 1.3;
-    v.addWheel(vec(x, 0, z), vec(0, -1, 0), vec(-1, 0, 0), 0.35, 0.31);
+    const x = ((i % 2 ? 1 : -1) * spec.track) / 2,
+      z = ((i < 2 ? -1 : 1) * spec.wheelbase) / 2;
+    v.addWheel(
+      vec(x, 0, z),
+      vec(0, -1, 0),
+      vec(-1, 0, 0),
+      0.35,
+      spec.wheelRadius,
+    );
     v.setWheelSuspensionStiffness(i, 38);
     v.setWheelSuspensionCompression(i, 4);
     v.setWheelSuspensionRelaxation(i, 5);
-    const tire = new T.Mesh(
-      new T.CylinderGeometry(0.31, 0.31, 0.23, 16),
-      new T.MeshLambertMaterial({ color: 0x17191b }),
-    );
-    tire.rotation.z = Math.PI / 2;
-    tire.position.set(x, -0.29, z);
-    shell.add(tire);
   }
   const cabin = new T.Group();
   car.add(cabin);
+  setPaint(spec.paint);
   frame(cabin);
   const gauges = instruments(cabin),
     wipe = wipers(cabin),
     rearViews = mirrors(cabin);
   const wheel = steeringWheel(cabin);
-  const lamps = [-1, 1].map((s) => {
-    const lens = box(shell, 0.1, 0.13, 0.05, s * 0.77, 0.14, 2.1, 0xff8a15);
-    return lens.material;
-  });
   const headlight = new T.SpotLight(0xfff2d6, 0, 48, 0.5, 0.55, 1.3);
-  headlight.position.set(0, 0.2, -2.15);
+  headlight.position.set(0, 0.2, front - 0.1);
   headlight.target.position.set(0, -0.65, -12);
   car.add(headlight, headlight.target);
   const movers = road.flow.cars.map((ai) => {
@@ -83,10 +89,15 @@ export async function vehicle(scene, road) {
         ai.pos.z,
       ),
     );
-    world.createCollider(R.ColliderDesc.cuboid(0.83, 0.5, 2), actor);
+    const size = SPECS[ai.model];
+    world.createCollider(
+      R.ColliderDesc.cuboid(size.width / 2, 0.5, size.length / 2),
+      actor,
+    );
     return actor;
   });
-  let steer = 0;
+  let steer = 0,
+    braking = false;
   function resetTo(path, i) {
     const n = path.pts.length;
     if (!path.closed) i = Math.min(i, n - 3);
@@ -126,9 +137,17 @@ export async function vehicle(scene, road) {
       lights,
     );
     headlight.intensity = lights ? 95 : 0;
-    lamps.forEach((m, i) =>
-      m.emissive.set(indicator === i * 2 - 1 && t % 900 < 450 ? 0xff8000 : 0),
-    );
+    const blink = t % 900 < 450;
+    exterior.indicatorLeft.emissive.set(indicator < 0 && blink ? 0xff8000 : 0);
+    exterior.indicatorRight.emissive.set(indicator > 0 && blink ? 0xff8000 : 0);
+    exterior.rearLamps.emissive.set(braking ? 0xff1a10 : lights ? 0x550000 : 0);
+    exterior.headlamps?.emissive.set(lights ? 0xfff2c0 : 0);
+    const forward = vec(0, 0, -1).applyQuaternion(car.quaternion);
+    const travelled = forward.dot(vec().copy(body.linvel())) * dt;
+    exterior.wheels.forEach((hub, i) => {
+      hub.rotation.x -= travelled / spec.wheelRadius;
+      if (i < 2) hub.rotation.y = steer;
+    });
   }
   function step(keys, gear, pad?: Gamepad) {
     const axis = pad?.axes[0] ?? 0;
@@ -141,6 +160,7 @@ export async function vehicle(scene, road) {
           : 0;
     const throttle = keys.has("w") ? 1 : (pad?.buttons[7]?.value ?? 0);
     const brake = keys.has("s") ? 1 : (pad?.buttons[6]?.value ?? 0);
+    braking = brake > 0.05;
     const velocity = speed();
     steer += ((turn * 0.58) / (1 + velocity * 0.14) - steer) * 0.12;
     wheel.rotation.z = steer * 3;

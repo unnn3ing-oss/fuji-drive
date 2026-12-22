@@ -1,9 +1,9 @@
 {
   "name": "fuji-drive",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "",
   "scripts": {
-    "test": "node tools/check.mjs && node tools/check-network.mjs && node test.mjs",
+    "test": "node tools/check.mjs && node tools/check-network.mjs && node tools/check-vehicles.mjs && node test.mjs",
     "dev": "vite",
     "build": "tsc --noEmit && vite build"
   },
