@@ -1,4 +1,5 @@
 import * as T from "three/webgpu";
+import { NORTH_STOPS } from "./rules";
 
 export type Lane = { pts: T.Vector3[]; side: T.Vector3[] };
 export function signalPhase(t: number, bridge = false) {
@@ -199,7 +200,11 @@ export function trafficModel(
       const through = ringLane("throughF", fork, wrap(join - fork), 1);
       const into = ringLane("inF", fork, wrap(at - CUT - fork), 1, undefined);
       main.next = [through, into];
-      into.stops.push({ s: length(into), bridge: false });
+      // Lanes end CUT points before the node; the stop lines are further back.
+      into.stops.push({
+        s: length(into) - (NORTH_STOPS.northEast - CUT * 3),
+        bridge: false,
+      });
       through.next = [main];
     } else if (branch) {
       const before = wrap(branch.at + CUT),
@@ -207,7 +212,10 @@ export function trafficModel(
       main = ringLane("ringB", after, n - 2 * CUT, -1);
       const through = ringLane("throughB", before, 2 * CUT, -1);
       main.next = [through];
-      main.stops.push({ s: length(main), bridge: false });
+      main.stops.push({
+        s: length(main) - (NORTH_STOPS.leg - CUT * 3),
+        bridge: false,
+      });
       through.next = [main];
     } else {
       main = ringLane("ring" + name, 0, n, direction);
@@ -243,7 +251,10 @@ export function trafficModel(
       );
     const south = (lanes.south = lane("south", down)),
       north = (lanes.north = lane("north", up));
-    north.stops.push({ s: length(north), bridge: true });
+    north.stops.push({
+      s: length(north) - (NORTH_STOPS.bridge - CUT * 3),
+      bridge: true,
+    });
     south.next = [north];
     // The bridge approach curves through the slip before rejoining the ring.
     const into = lanes.inF,

@@ -1,37 +1,119 @@
-// Surfaces and paint where the bridge meets the lakeshore roads. Layout read
-// from GSI aerial photos: hatched medians, and no zebra crossings.
+// Surfaces and paint where the bridge meets the lakeshore roads. Outlines are
+// in rules.ts.
 import * as T from "three/webgpu";
-import { flat, type Path } from "./network";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { flat, half, onOtherRoad, inPolygon, type Path } from "./network";
 import { pavement } from "./roadside";
+import { fromSouth, NORTH, SOUTH, type Point } from "./rules";
 
-const half = 3.7;
+/** Metres from the north node between which the bridge median is hatched. */
+export const HATCH = [25, 46];
 
-/** Fills the corners between the roads that meet at a junction. */
-export function junctionPad(center: T.Vector3, paths: Path[], radius: number) {
-  const edge: T.Vector3[] = [];
-  for (const path of paths)
-    path.pts.forEach((p, i) => {
-      if (Math.abs(flat(p, center) - radius) > 1.6) return;
-      for (const w of [-half, half])
-        edge.push(p.clone().addScaledVector(path.side[i], w));
-    });
-  edge.sort(
-    (a, b) =>
-      Math.atan2(a.z - center.z, a.x - center.x) -
-      Math.atan2(b.z - center.z, b.x - center.x),
+type Height = (x: number, z: number) => number;
+
+/** Height of the nearest road surface. */
+export function roadHeight(paths: Path[]): Height {
+  // Segments by 40 m cell, so a search looks only at its neighbours.
+  const cells = new Map<number, [T.Vector3, T.Vector3][]>();
+  for (const { pts, closed } of paths)
+    for (let i = 0; i < pts.length - (closed ? 0 : 1); i++) {
+      const a = pts[i],
+        key = Math.floor(a.x / 40) * 100000 + Math.floor(a.z / 40);
+      if (!cells.has(key)) cells.set(key, []);
+      cells.get(key)!.push([a, pts[(i + 1) % pts.length]]);
+    }
+  return (x, z) => {
+    let best = Infinity,
+      y = 0;
+    const i = Math.floor(x / 40),
+      j = Math.floor(z / 40);
+    for (let u = i - 1; u <= i + 1; u++)
+      for (let v = j - 1; v <= j + 1; v++)
+        for (const [a, b] of cells.get(u * 100000 + v) ?? []) {
+          const p = b.x - a.x,
+            q = b.z - a.z;
+          const t = Math.min(
+            1,
+            Math.max(0, ((x - a.x) * p + (z - a.z) * q) / (p * p + q * q || 1)),
+          );
+          const d = Math.hypot(x - a.x - p * t, z - a.z - q * t);
+          if (d < best) {
+            best = d;
+            y = a.y + (b.y - a.y) * t;
+          }
+        }
+    return y;
+  };
+}
+
+/** The outlines of both junctions as map polygons. */
+export function junctionAreas(south: { x: number; z: number }) {
+  return [NORTH.pad, NORTH.gore, SOUTH.pad.map((p) => fromSouth(south, p))];
+}
+
+/** The paved surfaces of both junctions, with what lies under the islands. */
+export function junctionSurfaces(
+  south: { x: number; z: number },
+  height: Height,
+) {
+  const areas = junctionAreas(south);
+  return [...areas, ...NORTH.fill].map((outline, i) =>
+    area(outline, height, i < areas.length ? -0.006 : -0.009),
   );
-  const all = [center, ...edge],
-    position = [],
-    uv = [],
-    color = [],
-    index = [];
-  for (const p of all) {
-    position.push(p.x, -0.006, p.z);
-    uv.push(p.x / 3, p.z / 3);
-    color.push(0.93, 0.93, 0.93);
+}
+
+/** A flat area following the road heights, with its edge every 3 m. */
+export function area(outline: Point[], height: Height, lift = -0.006) {
+  const edge: T.Vector2[] = [];
+  outline.forEach(([x, z], i) => {
+    const [u, v] = outline[(i + 1) % outline.length];
+    const steps = Math.ceil(Math.hypot(u - x, v - z) / 3);
+    for (let k = 0; k < steps; k++)
+      edge.push(
+        new T.Vector2(x + ((u - x) * k) / steps, z + ((v - z) * k) / steps),
+      );
+  });
+  let triangles = T.ShapeUtils.triangulateShape(edge, []).map(([a, b, c]) => {
+    const p = edge[a],
+      q = edge[b],
+      r = edge[c];
+    // Wind every triangle to face up.
+    return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x) > 0
+      ? [p, r, q]
+      : [p, q, r];
+  });
+  // Quarter every triangle until the surface can follow the roads under it.
+  let longest = Math.max(
+    ...triangles.flatMap((t) => t.map((p, i) => p.distanceTo(t[(i + 1) % 3]))),
+  );
+  for (; longest > 5; longest /= 2)
+    triangles = triangles.flatMap(([a, b, c]) => {
+      const mid = (p: T.Vector2, q: T.Vector2) => p.clone().lerp(q, 0.5);
+      const ab = mid(a, b),
+        bc = mid(b, c),
+        ca = mid(c, a);
+      return [
+        [a, ab, ca],
+        [ab, b, bc],
+        [ca, bc, c],
+        [ab, bc, ca],
+      ];
+    });
+  const position: number[] = [],
+    uv: number[] = [],
+    color: number[] = [],
+    index: number[] = [],
+    seen = new Map<string, number>();
+  for (const p of triangles.flat()) {
+    const key = p.x.toFixed(3) + "," + p.y.toFixed(3);
+    if (!seen.has(key)) {
+      seen.set(key, position.length / 3);
+      position.push(p.x, height(p.x, p.y) + lift, p.y);
+      uv.push(p.x / 3, p.y / 3);
+      color.push(0.93, 0.93, 0.93);
+    }
+    index.push(seen.get(key)!);
   }
-  for (let i = 0; i < edge.length; i++)
-    index.push(0, ((i + 1) % edge.length) + 1, i + 1);
   const g = new T.BufferGeometry();
   g.setAttribute("position", new T.Float32BufferAttribute(position, 3));
   g.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
@@ -41,114 +123,316 @@ export function junctionPad(center: T.Vector3, paths: Path[], radius: number) {
   return g;
 }
 
-export const HATCH = [16, 46]; // metres from the junction node
-
-/** A narrow hatched median between two solid lines; lanes stay clear. */
-export function hatching(path: Path, center: T.Vector3) {
+/** White paint as unit boxes, gathered into one instanced mesh. */
+export function painter(height: Height) {
   const out: T.Matrix4[] = [];
-  const mark = (p: T.Vector3, yaw: number, w: number, l: number) =>
+  function bar(a: Point, b: Point, width: number) {
+    const p = new T.Vector3(a[0], height(...a) + 0.025, a[1]),
+      q = new T.Vector3(b[0], height(...b) + 0.025, b[1]);
+    const way = q.clone().sub(p),
+      length = way.length();
+    if (length < 0.05) return;
     out.push(
       new T.Matrix4().compose(
-        new T.Vector3(p.x, p.y + 0.025, p.z),
-        new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), yaw),
-        new T.Vector3(w, 0.008, l),
+        p.lerp(q, 0.5),
+        new T.Quaternion().setFromUnitVectors(
+          new T.Vector3(0, 0, 1),
+          way.normalize(),
+        ),
+        new T.Vector3(width, 0.008, length),
       ),
     );
-  for (let i = 0; i < path.pts.length - 1; i++) {
-    const p = path.pts[i],
-      next = path.pts[i + 1];
-    const d = flat(p, center);
-    if (d < HATCH[0] || d > HATCH[1]) continue;
-    const yaw = Math.atan2(-path.side[i].z, path.side[i].x);
-    for (const t of [0, 0.5])
-      mark(p.clone().lerp(next, t), yaw + 0.75, 1.2, 0.2);
-    for (const w of [-0.5, 0.5]) {
-      const a = p.clone().addScaledVector(path.side[i], w),
-        b = next.clone().addScaledVector(path.side[i + 1], w);
-      mark(
-        a.clone().lerp(b, 0.5),
-        Math.atan2(b.x - a.x, b.z - a.z),
-        0.12,
-        a.distanceTo(b),
-      );
+  }
+  /** A line through the points, broken into dashes when `dash` is given. */
+  function line(points: Point[], width = 0.14, dash = 0) {
+    let along = 0;
+    points.slice(1).forEach((b, i) => {
+      const a = points[i],
+        length = Math.hypot(b[0] - a[0], b[1] - a[1]),
+        steps = Math.max(1, Math.ceil(length / (dash ? dash / 2 : 3)));
+      const at = (k: number): Point => [
+        a[0] + ((b[0] - a[0]) * k) / steps,
+        a[1] + ((b[1] - a[1]) * k) / steps,
+      ];
+      for (let k = 0; k < steps; k++) {
+        const middle = along + (length * (k + 0.5)) / steps;
+        if (!dash || Math.floor(middle / dash) % 2 === 0)
+          bar(at(k), at(k + 1), width);
+      }
+      along += length;
+    });
+  }
+  /** The parts of the segment a-b that lie inside the outline. */
+  function clipped(
+    a: Point,
+    b: Point,
+    outline: Point[],
+    width: number,
+    least = 0,
+  ) {
+    const u = b[0] - a[0],
+      v = b[1] - a[1],
+      cuts = [0, 1];
+    outline.forEach(([x, z], i) => {
+      const [p, q] = outline[(i + 1) % outline.length],
+        e = p - x,
+        f = q - z,
+        d = u * f - v * e;
+      if (Math.abs(d) < 1e-9) return;
+      const t = ((x - a[0]) * f - (z - a[1]) * e) / d,
+        s = ((x - a[0]) * v - (z - a[1]) * u) / d;
+      if (t > 0 && t < 1 && s >= 0 && s <= 1) cuts.push(t);
+    });
+    cuts.sort((m, n) => m - n);
+    // Square bar ends would stick out past a slanting outline.
+    const inset = width / 2 / Math.hypot(u, v);
+    for (let i = 1; i < cuts.length; i++) {
+      const t = (cuts[i - 1] + cuts[i]) / 2;
+      // Only ends cut by the outline are pulled in.
+      const from = cuts[i - 1] + (i > 1 ? inset : 0),
+        to = cuts[i] - (i < cuts.length - 1 ? inset : 0);
+      if (
+        (to - from) * Math.hypot(u, v) > least &&
+        inPolygon(a[0] + u * t, a[1] + v * t, outline)
+      )
+        bar(
+          [a[0] + u * from, a[1] + v * from],
+          [a[0] + u * to, a[1] + v * to],
+          width,
+        );
     }
   }
-  return out;
+  const close = (outline: Point[], width = 0.15) =>
+    line([...outline, outline[0]], width);
+  /** A hatched zone (導流帯): solid outline, parallel diagonal stripes. */
+  function hatch(outline: Point[], angle: number, gap = 1.3, width = 0.45) {
+    const u = Math.sin(angle),
+      v = Math.cos(angle);
+    const offsets = outline.map(([x, z]) => x * v - z * u);
+    const x0 = outline[0][0],
+      z0 = outline[0][1];
+    for (
+      let c = Math.min(...offsets) + gap;
+      c < Math.max(...offsets);
+      c += gap
+    ) {
+      const k = c - (x0 * v - z0 * u),
+        middle: Point = [x0 + k * v, z0 - k * u];
+      clipped(
+        [middle[0] - u * 80, middle[1] - v * 80],
+        [middle[0] + u * 80, middle[1] + v * 80],
+        outline,
+        width,
+      );
+    }
+    close(outline);
+  }
+  /** Chevrons with their points towards the approaching traffic. */
+  function chevrons(outline: Point[], tip: Point, way: Point, gap = 2) {
+    const heading = Math.atan2(way[0], way[1]);
+    for (let d = 1.5; d < 40; d += gap) {
+      const a: Point = [tip[0] + way[0] * d, tip[1] + way[1] * d];
+      for (const turn of [-0.8, 0.8])
+        clipped(
+          a,
+          [
+            a[0] + Math.sin(heading + turn) * 14,
+            a[1] + Math.cos(heading + turn) * 14,
+          ],
+          outline,
+          0.45,
+          0.8,
+        );
+    }
+  }
+  return { out, bar, line, hatch, chevrons };
 }
 
-/**
- * Dashed guide lines carrying each centre line through the north junction, and
- * the hatched wedge between them on the bridge side, as in the aerial photo.
- */
-export function guides(ring: Path, bridge: Path, center: T.Vector3) {
-  const out: T.Matrix4[] = [];
-  const n = ring.pts.length;
-  let node = 0;
-  ring.pts.forEach((p, i) => {
-    if (flat(p, center) < flat(ring.pts[node], center)) node = i;
+/** The median of the bridge, tapering into the centre line at both ends. */
+function median(
+  bridge: Path,
+  center: T.Vector3,
+  paint: ReturnType<typeof painter>,
+) {
+  const pts = bridge.pts.filter((p) => {
+    const d = flat(p, center);
+    return d >= HATCH[0] && d <= HATCH[1];
   });
-  const deck = bridge.pts[4];
-  const arm = (k: number) => ring.pts[(node + k + n) % n];
-  // The arm most nearly opposite the bridge is the straight road.
-  const bend = (p: T.Vector3) =>
-    p.clone().sub(center).normalize().dot(deck.clone().sub(center).normalize());
-  const [straight, turn] =
-    bend(arm(4)) < bend(arm(-4)) ? [arm(4), arm(-4)] : [arm(-4), arm(4)];
-  const curve = (end: T.Vector3) =>
-    new T.QuadraticBezierCurve3(deck, center, end);
-  const main = curve(straight),
-    branch = curve(turn);
-  const bar = (a: T.Vector3, b: T.Vector3, width: number) =>
-    out.push(
-      new T.Matrix4().compose(
-        a.clone().lerp(b, 0.5).setY(0.026),
-        new T.Quaternion().setFromAxisAngle(
-          new T.Vector3(0, 1, 0),
-          Math.atan2(b.x - a.x, b.z - a.z),
-        ),
-        new T.Vector3(width, 0.008, a.distanceTo(b)),
-      ),
-    );
-  for (const c of [main, branch]) {
-    const steps = Math.round(c.getLength() / 1.5);
-    for (let i = 0; i < steps; i += 2)
-      bar(c.getPointAt(i / steps), c.getPointAt((i + 1) / steps), 0.12);
-  }
-  for (let t = 0.04; t < 0.6; t += 0.05) {
-    const a = main.getPoint(t),
-      b = branch.getPoint(t + 0.04),
-      gap = a.distanceTo(b);
-    if (gap < 0.7 || gap > 4) continue;
-    bar(a.clone().lerp(b, 0.1), a.clone().lerp(b, 0.9), 0.3);
-  }
-  return out;
+  const first = flat(pts[0], center),
+    last = flat(pts[pts.length - 1], center);
+  const edge = (sign: number) =>
+    pts.map((p): Point => {
+      const d = flat(p, center),
+        w = sign * 0.6 * Math.min(1, (d - first) / 6, (last - d) / 6),
+        s = bridge.side[bridge.pts.indexOf(p)];
+      return [p.x + s.x * w, p.z + s.z * w];
+    });
+  const outline = [...edge(1), ...edge(-1).reverse().slice(1, -1)];
+  const a = pts[0],
+    b = pts[pts.length - 1];
+  paint.hatch(outline, Math.atan2(b.x - a.x, b.z - a.z) + 0.78, 1.5, 0.3);
 }
 
 export function junctions(
   scene: T.Scene,
   material: T.Material,
+  grass: T.Material,
   paths: Path[],
   centers: T.Vector3[],
 ) {
-  const [ring, bridge, slip, stub, bypass] = paths;
-  for (const center of centers.slice(0, 2))
-    scene.add(new T.Mesh(junctionPad(center, paths, 13), material));
-  for (const path of [slip, stub, bypass]) {
-    const mesh = new T.Mesh(pavement(path.pts, path.side, false), material);
+  const [ring, bridge, , , bypass] = paths;
+  const height = roadHeight(paths);
+  const south = { x: centers[1].x, z: centers[1].z };
+  const areas = junctionAreas(south);
+  const slabs = junctionSurfaces(south, height);
+  scene.add(new T.Mesh(mergeGeometries(slabs), material));
+  for (const path of paths.slice(2)) {
+    const mesh = new T.Mesh(
+      pavement(path.pts, path.side, false, half(path)),
+      material,
+    );
     mesh.position.y = -0.003;
     scene.add(mesh);
   }
-  const paint = [
-    ...guides(ring, bridge, centers[0]),
-    ...hatching(bridge, centers[0]),
-    ...hatching(bridge, centers[1]),
-    ...hatching(stub, centers[1]),
-  ];
+  const paint = painter(height);
+
+  // Edge lines of the link roads, left open where they run into other roads.
+  for (const path of paths.slice(2))
+    for (const sign of [-1, 1]) {
+      const at = (i: number) =>
+        path.pts[i]
+          .clone()
+          .addScaledVector(path.side[i], sign * (half(path) - 0.4));
+      const open = path.pts.map((_, i) => {
+        if (!i) return false;
+        const m = at(i - 1).lerp(at(i), 0.5);
+        return (
+          !onOtherRoad(m, path, [ring, bridge, ...paths.slice(2)]) &&
+          !areas.some((o) => inPolygon(m.x, m.z, o))
+        );
+      });
+      for (let i = 1; i < path.pts.length; i++) {
+        // A single piece left between two roads would be a stray stub.
+        if (!open[i] || (!open[i - 1] && !open[i + 1])) continue;
+        const a = at(i - 1),
+          b = at(i);
+        paint.bar([a.x, a.z], [b.x, b.z], 0.14);
+      }
+    }
+
+  // North junction.
+  NORTH.lines.forEach((l) => paint.line(l, 0.15));
+  paint.hatch(NORTH.wedge, Math.atan2(0.15, -1), 1.2, 0.4);
+  for (const [a, b, c] of NORTH.guides) {
+    const curve = new T.QuadraticBezierCurve(
+      new T.Vector2(...a),
+      new T.Vector2(...b),
+      new T.Vector2(...c),
+    );
+    paint.line(
+      curve.getSpacedPoints(20).map((p): Point => [p.x, p.y]),
+      0.15,
+      1.4,
+    );
+  }
+  // The road edge lines on both sides frame the gore; only its base is drawn.
+  paint.chevrons(NORTH.gore, NORTH.gore[0], [-0.55, 0.835]);
+  paint.line(NORTH.goreBase, 0.15);
+  // The long hatched strip on the right of the bypass, pointed at both ends.
+  const run = bypass.pts
+    .map((p, i) => ({ p, s: bypass.side[i] }))
+    .filter(({ p }) => p.z > NORTH.strip[0] && p.z < NORTH.strip[1]);
+  const offset = (k: number): Point[] =>
+    run.map(({ p, s }, i) => {
+      const w = -2.6 + k * 0.8 * Math.min(1, i / 2, (run.length - 1 - i) / 2);
+      return [p.x + s.x * w, p.z + s.z * w];
+    });
+  paint.hatch(
+    [...offset(-1), ...offset(1).reverse().slice(1, -1)],
+    Math.atan2(-0.34, 0.94) - 0.8,
+    1.4,
+    0.35,
+  );
+  median(bridge, centers[0], paint);
+
+  // South junction: hatched zones, stop line and zebra crossing.
+  const at = (t: number, w: number) => fromSouth(south, [t, w]);
+  SOUTH.hatches.forEach((h, k) =>
+    paint.hatch(
+      h.map((p) => fromSouth(south, p)),
+      Math.atan2(-0.565, 0.825) + (k === 2 ? -0.8 : 0.8),
+      1.5,
+      0.45,
+    ),
+  );
+  const outline = SOUTH.pad.map((p) => fromSouth(south, p));
+  // Outer edges only: the two ends are the mouths of the road.
+  paint.line(outline.slice(0, SOUTH.northWest), 0.15);
+  paint.line(outline.slice(SOUTH.northWest, -1), 0.15);
+  paint.bar(at(SOUTH.stopLine, 0.15), at(SOUTH.stopLine, 3.4), 0.45);
+  // The ring crosses here and gives way: a stop line on each of its arms.
+  let node = 0;
+  ring.pts.forEach((p, i) => {
+    if (flat(p, centers[1]) < flat(ring.pts[node], centers[1])) node = i;
+  });
+  for (const k of SOUTH.sideStop) {
+    const i = node + Math.round(k / 3),
+      p = ring.pts[i],
+      s = ring.side[i],
+      // The left half for traffic heading to the node.
+      left = k < 0 ? 1 : -1;
+    paint.bar(
+      [p.x + s.x * 0.15 * left, p.z + s.z * 0.15 * left],
+      [p.x + s.x * 3.3 * left, p.z + s.z * 3.3 * left],
+      0.45,
+    );
+  }
+  for (let k = -3; k <= 3; k++)
+    paint.bar(
+      at(SOUTH.crossing - 2, k * 0.95),
+      at(SOUTH.crossing + 2, k * 0.95),
+      0.48,
+    );
+
   const mesh = new T.InstancedMesh(
     new T.BoxGeometry(),
     new T.MeshBasicMaterial({ color: 0xf9f4dc }),
-    paint.length,
+    paint.out.length,
   );
-  paint.forEach((m, i) => mesh.setMatrixAt(i, m));
+  paint.out.forEach((m, i) => mesh.setMatrixAt(i, m));
   scene.add(mesh);
+  islands(scene, grass, height);
+  return slabs;
+}
+
+/** Raised islands: a pale kerb round a grass top. */
+function islands(scene: T.Scene, grass: T.Material, height: Height) {
+  const kerbs: number[] = [],
+    tops: T.BufferGeometry[] = [];
+  for (const outline of NORTH.islands) {
+    const top = area(outline, height, 0.16);
+    const uv = top.getAttribute("uv");
+    for (let i = 0; i < uv.count; i++)
+      uv.setXY(i, (uv.getX(i) * 3) / 14.47, (uv.getY(i) * 3) / 14.47);
+    tops.push(top);
+    outline.forEach(([x, z], i) => {
+      const [u, v] = outline[(i + 1) % outline.length];
+      const a = height(x, z),
+        b = height(u, v);
+      kerbs.push(
+        ...[x, a - 0.1, z, u, b - 0.1, v, x, a + 0.19, z],
+        ...[x, a + 0.19, z, u, b - 0.1, v, u, b + 0.19, v],
+      );
+    });
+  }
+  scene.add(new T.Mesh(mergeGeometries(tops), grass));
+  const g = new T.BufferGeometry();
+  g.setAttribute("position", new T.Float32BufferAttribute(kerbs, 3));
+  g.computeVertexNormals();
+  scene.add(
+    new T.Mesh(
+      g,
+      new T.MeshLambertMaterial({ color: 0xb9b7ae, side: T.DoubleSide }),
+    ),
+  );
 }

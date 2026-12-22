@@ -30,7 +30,7 @@ async function start() {
     worker.onerror = reject;
     worker.postMessage(new URL(".", location.href).href);
   });
-  const { map, dem } = await data;
+  const { map, profile, dem, ground } = await data;
   worker.terminate();
   if (param.has("bench")) return (await import("./bench")).run(map, dem, param);
   const adapter = param.has("gl")
@@ -53,7 +53,7 @@ async function start() {
   document.body.append(renderer.domElement);
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera(64, 1, 0.06, 48000);
-  const road: any = build(scene, map, dem);
+  const road: any = build(scene, map, dem, profile, ground);
   const traffic = installTraffic(scene, road, road.closest(vec(-384, 0, -321)));
   road.flow = traffic.flow;
   const picker = $("#car") as HTMLSelectElement;
@@ -202,7 +202,9 @@ async function start() {
     dialog = $("dialog");
   const stops = [
     ["大石公園", -384, -321],
-    ["長崎公園", 685, -180],
+    // The park is at the tip of the cape, off this road; the tunnel passes
+    // under it, so the car starts just past the east mouth.
+    ["長崎公園", 684, -382],
     ["美術館", 1836, 69],
     ["船津", 1650, 1770],
     ["八木崎", 537, 1027],
@@ -228,6 +230,9 @@ async function start() {
     chase = false;
   }
   jump(0);
+  // For the browser test, which sweeps the scene for things on the road.
+  if (param.has("check"))
+    (window as any).__check = { T, scene, camera, road, v, traffic };
   function size() {
     cap = [900, 720, 900, 1080, 1440][$("#quality").selectedIndex];
     range = cap * 1.4;
@@ -249,7 +254,7 @@ async function start() {
   $("#close").onclick = () => dialog.close();
   $("#help").onclick = () =>
     show(
-      '<h2>湖畔自駕</h2>W 加速　S 煞車　A / D 轉向　空白鍵 手煞車<br>P 停車　R 倒車　N 空檔　Shift+D 前進<br>拖曳環顧　V 切換視角　T 回正　E 上下車（先停穩入 P 檔）<br>步行 WASD　C 攝影　L 湖畔　G 回車旁　F 面向富士山　B 景深　[ ] 對焦　滾輪變焦　＋ / − 曝光　Enter 拍照　Shift+Enter 4K<br>Q / Z 左右方向燈　H 車燈　J 雨刷　手把左搖桿、RT 油門、LT 煞車<br>F3 效能　Esc 暫停　點景點快速移動<br><a href="?bench=three">Three.js 測試</a>　<a href="?bench=babylon">Babylon.js 測試</a>',
+      '<h2>湖畔自駕</h2>W 加速　S 煞車　A / D 轉向　空白鍵 手煞車<br>P 停車　R 倒車　N 空檔　Shift+D 前進（D、R 放開煞車會緩慢蠕行，換檔前按住 S 停穩）<br>拖曳環顧　V 切換視角　T 回正　E 上下車（先停穩入 P 檔）<br>步行 WASD　C 攝影　L 湖畔　G 回車旁　F 面向富士山　B 景深　[ ] 對焦　滾輪變焦　＋ / − 曝光　Enter 拍照　Shift+Enter 4K<br>Q / Z 左右方向燈　H 車燈　J 雨刷　手把左搖桿、RT 油門、LT 煞車<br>F3 效能　Esc 暫停　點景點快速移動<br><a href="?bench=three">Three.js 測試</a>　<a href="?bench=babylon">Babylon.js 測試</a>',
     );
   $("#album").onclick = () => {
     show("讀取中…");
@@ -479,9 +484,7 @@ async function start() {
         const floor = road.ground(p);
         if (
           Math.abs(floor + 1.62 - walk.y) < 0.6 &&
-          (floor > 0 ||
-            (!road.inLake(p.x, p.z) &&
-              p.distanceTo(road.at(road.closest(p))) < 250)) &&
+          road.walkable(p) &&
           p.distanceTo(v.car.position) > 1.5
         )
           walk.copy(p).setY(floor + 1.62);

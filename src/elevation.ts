@@ -1,0 +1,517 @@
+// Road heights and the ground around them, from tools/elevation.py. No
+// rendering here, so Node can test it.
+import * as T from "three/webgpu";
+import {
+  LAKE,
+  WATER_Y,
+  flat,
+  half,
+  deckAt,
+  makePath,
+  type Path,
+} from "./network";
+
+export type Profile = {
+  grid: {
+    west: number;
+    north: number;
+    step: number;
+    nx: number;
+    nz: number;
+  };
+  south: number; // altitude at the south end of the bridge approach
+  paths: Record<string, number[]>;
+};
+
+/** Game height of an altitude: the lake surface sits at WATER_Y. */
+export const toY = (altitude: number) => altitude - LAKE + WATER_Y;
+
+export const VERGE = 9; // level ground either side of a road centreline
+const REACH = 600, // beyond this from any road the land fades to lake level
+  PAD = 12, // a junction is level this far from its node, plus the verge
+  FLOOR = -0.45; // the base plane far from the roads
+
+/** Give points evenly spaced along a path the heights measured along it. */
+export function lift(pts: T.Vector3[], heights: number[], closed = false) {
+  const span = closed ? pts.length : pts.length - 1;
+  const last = closed ? heights.length : heights.length - 1;
+  pts.forEach((p, i) => {
+    const u = (i / span) * last,
+      k = Math.min(Math.floor(u), last - 1),
+      f = u - k;
+    p.y = toY(heights[k] * (1 - f) + heights[(k + 1) % heights.length] * f);
+  });
+}
+
+/**
+ * The ring and link roads with their measured heights, and the junction nodes.
+ * The bridge deck is raised separately, from these heights at its ends.
+ */
+export function roadNetwork(
+  map: {
+    road: number[][];
+    nodes: { x: number; z: number }[];
+    edges: { id: string; pts: number[][] }[];
+  },
+  profile: Profile,
+) {
+  const vec = ([x, z]: number[]) => new T.Vector3(x, 0, z);
+  const curve = new T.CatmullRomCurve3(map.road.map(vec), true);
+  curve.arcLengthDivisions = 16000;
+  const pts = curve.getSpacedPoints(Math.round(curve.getLength() / 3));
+  pts.pop();
+  lift(pts, profile.paths.ring, true);
+  const ring = makePath("ring", pts, true);
+  const links = map.edges.map((edge) => {
+    const c = new T.CatmullRomCurve3(edge.pts.map(vec));
+    const points = c.getSpacedPoints(Math.ceil(c.getLength() / 3));
+    lift(points, profile.paths[edge.id]);
+    return makePath(edge.id, points);
+  });
+  // Junction nodes are level; the south one is off the ring.
+  const centers = map.nodes.map((node, i) => {
+    const c = vec([node.x, node.z]);
+    c.y =
+      i === 1
+        ? toY(profile.south)
+        : pts.reduce((a, b) => (flat(b, c) < flat(a, c) ? b : a)).y;
+    return c;
+  });
+  return { curve, ring, links, centers };
+}
+
+/** The nearest of a set of points, quick to ask for many nearby places. */
+function nearby<P extends { x: number; z: number; i: number }>(
+  points: P[],
+  size: number,
+  reach: number,
+) {
+  const key = (i: number, j: number) => i * 100000 + j;
+  const cells = new Map<number, P[]>();
+  for (const p of points) {
+    const k = key(Math.floor(p.x / size), Math.floor(p.z / size));
+    if (!cells.has(k)) cells.set(k, []);
+    cells.get(k)!.push(p);
+  }
+  // For each cell, every point that can be the nearest to a place inside it.
+  const lists = new Map<number, P[]>(),
+    diagonal = size * Math.SQRT2;
+  function list(i: number, j: number) {
+    const x = (i + 0.5) * size,
+      z = (j + 0.5) * size;
+    const found: [number, P][] = [];
+    let least = reach + diagonal;
+    const look = (a: number, b: number) => {
+      for (const p of cells.get(key(a, b)) ?? []) {
+        const d = Math.hypot(p.x - x, p.z - z);
+        if (d < least + diagonal) found.push([d, p]);
+        if (d < least) least = d;
+      }
+    };
+    // Outwards ring by ring, until nothing further out can matter.
+    look(i, j);
+    for (let r = 1; (r - 1.5) * size <= least + diagonal; r++) {
+      for (let a = i - r; a <= i + r; a++) {
+        look(a, j - r);
+        look(a, j + r);
+      }
+      for (let b = j - r + 1; b < j + r; b++) {
+        look(i - r, b);
+        look(i + r, b);
+      }
+    }
+    // Far from the roads every sixth point is as good as all of them.
+    const far = least > 120;
+    return found
+      .filter(([d, p]) => d < least + diagonal && !(far && p.i % 6))
+      .map(([, p]) => p);
+  }
+  return (x: number, z: number, within = reach) => {
+    const i = Math.floor(x / size),
+      j = Math.floor(z / size);
+    let near = lists.get(key(i, j));
+    if (!near) lists.set(key(i, j), (near = list(i, j)));
+    let best = within,
+      found: P | undefined;
+    for (const p of near) {
+      const d = Math.hypot(p.x - x, p.z - z);
+      if (d < best) {
+        best = d;
+        found = p;
+      }
+    }
+    return { distance: best, point: found };
+  };
+}
+
+/** Point in polygon, testing only the edges that cross that 20 m band. */
+function inside(ring: number[][]) {
+  const bands = new Map<number, number[][]>();
+  ring.forEach(([x, z], i) => {
+    const [u, v] = ring[(i + 1) % ring.length];
+    for (
+      let b = Math.floor(Math.min(z, v) / 20);
+      b <= Math.floor(Math.max(z, v) / 20);
+      b++
+    ) {
+      if (!bands.has(b)) bands.set(b, []);
+      bands.get(b)!.push([x, z, u, v]);
+    }
+  });
+  return (x: number, z: number) => {
+    let odd = false;
+    for (const [a, b, c, d] of bands.get(Math.floor(z / 20)) ?? [])
+      if (b > z !== d > z && x < ((c - a) * (z - b)) / (d - b) + a) odd = !odd;
+    return odd;
+  };
+}
+
+type RoadPoint = { x: number; z: number; path: Path; i: number };
+
+export function groundModel(
+  grid: Profile["grid"],
+  heights: Uint16Array, // decimetres of altitude, row by row from the north
+  paths: Path[],
+  bridge: Path | undefined,
+  nodes: T.Vector3[],
+  lake: number[][],
+  under: number[][] = [], // a road passing below a bridge approach
+) {
+  const inLake = inside(lake);
+  /** The land as surveyed, ignoring the roads. */
+  function survey(x: number, z: number) {
+    const u = (x - grid.west) / grid.step,
+      v = (z - grid.north) / grid.step;
+    if (u < 0 || v < 0 || u >= grid.nx - 1 || v >= grid.nz - 1) return FLOOR;
+    const i = Math.floor(u),
+      j = Math.floor(v),
+      a = u - i,
+      b = v - j;
+    const at = (i: number, j: number) => heights[j * grid.nx + i] / 10;
+    return toY(
+      (1 - b) * ((1 - a) * at(i, j) + a * at(i + 1, j)) +
+        b * ((1 - a) * at(i, j + 1) + a * at(i + 1, j + 1)),
+    );
+  }
+  /** Survey with water cut out: land stays dry and the lake stays open. */
+  function natural(x: number, z: number) {
+    const y = survey(x, z);
+    // Only the island stands above the water inside the lake outline.
+    if (inLake(x, z)) return y > toY(LAKE + 2) ? y : WATER_Y - 1.6;
+    return Math.max(y, WATER_Y + 0.15);
+  }
+  const roads: RoadPoint[] = [],
+    decks: RoadPoint[] = [];
+  for (const path of paths)
+    path.pts.forEach((p, i) => {
+      // A bridge span standing clear of the land does not shape the ground.
+      const raised = path === bridge && p.y - natural(p.x, p.z) > 1.5;
+      (raised ? decks : roads).push({ x: p.x, z: p.z, path, i });
+    });
+  const road = nearby(roads, 30, REACH),
+    deck = nearby(decks, 20, 7);
+
+  const cells = new Map<number, RoadPoint[]>();
+  for (const p of roads) {
+    const k = Math.floor(p.x / VERGE) * 100000 + Math.floor(p.z / VERGE);
+    if (!cells.has(k)) cells.set(k, []);
+    cells.get(k)!.push(p);
+  }
+  /** The lowest road whose verge reaches this far. */
+  function lowest(x: number, z: number) {
+    let y = Infinity;
+    const i = Math.floor(x / VERGE),
+      j = Math.floor(z / VERGE);
+    for (let a = i - 1; a <= i + 1; a++)
+      for (let b = j - 1; b <= j + 1; b++)
+        for (const p of cells.get(a * 100000 + b) ?? [])
+          if (Math.hypot(p.x - x, p.z - z) < VERGE)
+            y = Math.min(y, p.path.pts[p.i].y);
+    return y;
+  }
+
+  function fromUnder(x: number, z: number) {
+    let best = Infinity;
+    for (let i = 1; i < under.length; i++) {
+      const [a, b] = under[i - 1],
+        [c, e] = under[i],
+        u = c - a,
+        v = e - b;
+      if (Math.abs(x - a) > 80 || Math.abs(z - b) > 80) continue;
+      const t = Math.min(
+        1,
+        Math.max(0, ((x - a) * u + (z - b) * v) / (u * u + v * v)),
+      );
+      best = Math.min(best, Math.hypot(x - a - u * t, z - b - v * t));
+    }
+    return best;
+  }
+
+  // The last answer: a caller often asks for the road and then the height.
+  let last: { x: number; z: number; near: Near } | undefined;
+  type Near = { distance: number; y: number } | undefined;
+  /** Distance to the nearest road centreline and the road height there. */
+  function nearest(x: number, z: number, reach = REACH): Near {
+    if (reach !== REACH) return search(x, z, reach);
+    if (!last || last.x !== x || last.z !== z)
+      last = { x, z, near: search(x, z, reach) };
+    return last.near;
+  }
+  function search(x: number, z: number, reach: number): Near {
+    const { point, distance } = road(x, z, reach);
+    if (!point) return undefined;
+    const { pts, closed } = point.path,
+      n = pts.length;
+    let d = distance,
+      y = pts[point.i].y;
+    for (const step of [-1, 1]) {
+      let k = point.i + step;
+      if (closed) k = (k + n) % n;
+      if (k < 0 || k >= n) continue;
+      const a = pts[point.i],
+        b = pts[k],
+        u = b.x - a.x,
+        v = b.z - a.z;
+      const t = Math.min(
+        1,
+        Math.max(0, ((x - a.x) * u + (z - a.z) * v) / (u * u + v * v || 1)),
+      );
+      const across = Math.hypot(x - a.x - u * t, z - a.z - v * t);
+      if (across <= d) {
+        d = across;
+        y = a.y + (b.y - a.y) * t;
+      }
+    }
+    for (const node of nodes) {
+      const k = Math.max(0, Math.hypot(x - node.x, z - node.z) - PAD);
+      if (k < d && Math.abs(node.y - y) < 1) {
+        d = k;
+        y = node.y;
+      }
+    }
+    return { distance: d, y };
+  }
+
+  /**
+   * Height of the visible ground: level beside roads, then the real land. It
+   * has no steps, so meshes that sample it cannot tear.
+   */
+  function height(x: number, z: number) {
+    const near = nearest(x, z);
+    let y: number;
+    if (!near) y = inLake(x, z) ? natural(x, z) : FLOOR;
+    else {
+      const { distance: d, y: r } = near;
+      let land = natural(x, z);
+      if (d > 400 && !inLake(x, z))
+        land += (FLOOR - land) * Math.min(1, (d - 400) / (REACH - 400));
+      const out = Math.max(0, d - VERGE);
+      // A cutting starts as a steep 3 m bank beyond a level verge; a fill
+      // falls at a steady slope.
+      const most =
+        r -
+        0.08 +
+        Math.min(Math.max(0, out - 3.5) * 1.5, 3) +
+        Math.max(0, out - 5.5) * 0.8;
+      const least = r - 0.08 - out * 0.6;
+      y = Math.min(most, Math.max(least, land));
+    }
+    // Where two roads pass at different heights the ground takes the lower,
+    // so neither is buried. The step is drawn as the higher road's bank.
+    const low = lowest(x, z);
+    if (near && low < near.y - 0.1) y = Math.min(y, low - 0.08);
+    // Cut away the fill where that road goes under.
+    const d = fromUnder(x, z);
+    if (d < 14) y = Math.min(y, natural(x, z) + Math.max(0, d - 6) * 0.8);
+    const over = deck(x, z);
+    if (over.point) y = Math.min(y, over.point.path.pts[over.point.i].y - 0.6);
+    return y;
+  }
+
+  /** What a walker stands on: the deck, the road or the ground. */
+  function surface(p: T.Vector3) {
+    const on = bridge && deckAt(p, bridge);
+    if (on !== undefined) return on;
+    const near = nearest(p.x, p.z, 40);
+    return near && near.distance <= VERGE ? near.y : height(p.x, p.z);
+  }
+  return { height, natural, survey, nearest, surface, inLake };
+}
+
+export type GroundModel = ReturnType<typeof groundModel>;
+
+// 7.4 m of road with a 2 m sidewalk on each side, after street photos.
+const DECK = 5.7;
+
+/** Collision surface of the bridge: road and both sidewalks in one ribbon. */
+export function deckCollider({ pts, side }: Path) {
+  const vertices: number[] = [],
+    triangles: number[] = [];
+  pts.forEach((p, i) => {
+    for (const w of [-DECK, DECK])
+      vertices.push(...p.clone().addScaledVector(side[i], w).toArray());
+    if (i) {
+      const k = i * 2;
+      triangles.push(k - 2, k, k - 1, k - 1, k, k + 1);
+    }
+  });
+  return {
+    vertices: new Float32Array(vertices),
+    triangles: new Uint32Array(triangles),
+  };
+}
+
+/**
+ * How far to each side of every path point its level strip may reach: 10 m,
+ * but never over another road at a different height, where it would stand as
+ * an invisible step. Where it stops short for that reason, `ramp` slopes it to
+ * the other road's edge, so a wheel over the kerb cannot hang the car up.
+ */
+function reaches(paths: Path[], others: Path[]) {
+  type Piece = { a: T.Vector3; b: T.Vector3; path: Path; i: number };
+  const cells = new Map<string, Piece[]>();
+  for (const path of [...paths, ...others]) {
+    const n = path.pts.length;
+    for (let i = 0; i < n - (path.closed ? 0 : 1); i++) {
+      const a = path.pts[i],
+        b = path.pts[(i + 1) % n],
+        key = Math.floor(a.x / 32) + "," + Math.floor(a.z / 32);
+      if (!cells.has(key)) cells.set(key, []);
+      cells.get(key)!.push({ a, b, path, i });
+    }
+  }
+  return paths.map((path) =>
+    path.pts.map((p, k) => {
+      const i = Math.floor(p.x / 32),
+        j = Math.floor(p.z / 32),
+        near: Piece[] = [];
+      for (let u = -1; u <= 1; u++)
+        for (let v = -1; v <= 1; v++)
+          for (const piece of cells.get(i + u + "," + (j + v)) ?? []) {
+            const gap = flat(piece.a, p),
+              steps = Math.abs(piece.i - k);
+            // Its own pieces too, but only where the road doubles back and
+            // the strip would fold over.
+            if (
+              gap < 20 &&
+              (piece.path !== path || (steps > 1 && gap < steps * 2.4))
+            )
+              near.push(piece);
+          }
+      return [-1, 1].map((sign) => {
+        const step = 0.25;
+        // The other road lying under or over a place `w` out, with `margin`.
+        const other = (w: number, margin: number) => {
+          const q = p.clone().addScaledVector(path.side[k], w * sign);
+          for (const { a, b, path: road } of near) {
+            const x = b.x - a.x,
+              z = b.z - a.z;
+            const t = Math.min(
+              1,
+              Math.max(
+                0,
+                ((q.x - a.x) * x + (q.z - a.z) * z) / (x * x + z * z || 1),
+              ),
+            );
+            const d = Math.hypot(q.x - a.x - x * t, q.z - a.z - z * t);
+            const wide = road.id === "bridge" ? DECK : half(road);
+            const y = a.y + (b.y - a.y) * t;
+            if (d < wide + margin && Math.abs(y - p.y) > 0.04) return y;
+          }
+        };
+        let w = half(path);
+        while (w < 10 && other(w + step, 0.3) === undefined) w += step;
+        let ramp: { w: number; y: number } | undefined;
+        for (let u = w + step; w < 10 && u <= w + 4 && !ramp; u += step) {
+          const y = other(u, 0);
+          if (y !== undefined) ramp = { w: sign * u, y: y - 0.01 };
+        }
+        return { w: sign * Math.min(w, 10), ramp };
+      });
+    }),
+  );
+}
+
+/**
+ * Collision surfaces that carry the car: a level strip along every road and a
+ * disc at each junction.
+ */
+export function roadColliders(
+  paths: Path[],
+  nodes: T.Vector3[],
+  slabs: T.BufferGeometry[] = [], // junction outlines wider than the strips
+  others: Path[] = [], // roads with colliders of their own: the bridge
+) {
+  const vertices: number[] = [],
+    triangles: number[] = [];
+  const push = (p: T.Vector3) => vertices.push(p.x, p.y, p.z) / 3 - 1;
+  const reach = reaches(paths, others);
+  for (const [k, { pts, side, closed }] of paths.entries()) {
+    const base = vertices.length / 3;
+    pts.forEach((p, i) => {
+      for (const { w } of reach[k][i])
+        push(p.clone().addScaledVector(side[i], w));
+      const next = i + 1 < pts.length ? i + 1 : closed ? 0 : -1;
+      if (next < 0) return;
+      const a = base + i * 2,
+        b = base + next * 2;
+      triangles.push(a, b, a + 1, a + 1, b, b + 1);
+    });
+    // The sloped fillers, wound to face up like the strip.
+    pts.forEach((p, i) => {
+      const next = i + 1 < pts.length ? i + 1 : closed ? 0 : -1;
+      if (next < 0) return;
+      for (const s of [0, 1]) {
+        const ramps = [i, next].map((j) => reach[k][j][s].ramp);
+        if (!ramps[0] && !ramps[1]) continue;
+        const [a, b] = [i, next].map((j) => base + j * 2 + s);
+        const [c, d] = [i, next].map((j, e) => {
+          const ramp = ramps[e];
+          if (!ramp) return base + j * 2 + s;
+          const q = pts[j].clone().addScaledVector(side[j], ramp.w);
+          return push(q.setY(ramp.y));
+        });
+        const quad = s ? [a, b, c, c, b, d] : [c, d, a, a, d, b];
+        for (let t = 0; t < 6; t += 3)
+          if (new Set(quad.slice(t, t + 3)).size === 3)
+            triangles.push(...quad.slice(t, t + 3));
+      }
+    });
+  }
+  for (const node of nodes) {
+    // Just under the road strips, to fill the corners between them.
+    const centre = push(new T.Vector3(node.x, node.y - 0.01, node.z));
+    const rim = Array.from({ length: 24 }, (_, k) => {
+      const a = (k * Math.PI) / 12;
+      return push(
+        new T.Vector3(
+          node.x + 21 * Math.cos(a),
+          node.y - 0.01,
+          node.z + 21 * Math.sin(a),
+        ),
+      );
+    });
+    rim.forEach((a, k) => triangles.push(centre, rim[(k + 1) % 24], a));
+  }
+  for (const slab of slabs) {
+    const base = vertices.length / 3,
+      p = slab.getAttribute("position");
+    for (let i = 0; i < p.count; i++)
+      push(new T.Vector3(p.getX(i), p.getY(i) - 0.01, p.getZ(i)));
+    for (const i of slab.index!.array) triangles.push(base + i);
+  }
+  return {
+    vertices: new Float32Array(vertices),
+    triangles: new Uint32Array(triangles),
+  };
+}
+
+/** Grade between successive points, as rise over run. */
+export function steepest(pts: T.Vector3[], closed = false) {
+  let worst = 0;
+  for (let i = closed ? 0 : 1; i < pts.length; i++) {
+    const a = pts[(i - 1 + pts.length) % pts.length];
+    worst = Math.max(worst, Math.abs(pts[i].y - a.y) / (flat(a, pts[i]) || 1));
+  }
+  return worst;
+}

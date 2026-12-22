@@ -1,0 +1,241 @@
+// The road profile and the ground built around it, without a browser.
+import { readFileSync } from "node:fs";
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import { CatmullRomCurve3, Vector3 } from "three/webgpu";
+// The sources import each other without extensions, as the bundler allows.
+registerHooks({
+  resolve: (name, context, next) =>
+    next(/^\.{1,2}\/[a-z]+$/.test(name) ? name + ".ts" : name, context),
+});
+const { groundModel, lift, roadNetwork, steepest } =
+  await import("../src/elevation.ts");
+const { groundGeometry } = await import("../src/ground.ts");
+const { makePath, raiseDeck, flat, WATER_Y } =
+  await import("../src/network.ts");
+const { TUNNELS } = await import("../src/tunnels.ts");
+
+const read = (name) => readFileSync("public/" + name);
+const map = JSON.parse(read("world.json"));
+const profile = JSON.parse(read("profile.json"));
+const bin = read("ground.bin");
+const { grid } = profile;
+assert.equal(bin.length, grid.nx * grid.nz * 2);
+const heights = new Uint16Array(bin.buffer, bin.byteOffset, bin.length / 2);
+
+const { ring, links, centers } = roadNetwork(map, profile);
+const span = new CatmullRomCurve3(
+  map.bridge.map(([x, z]) => new Vector3(x, 0, z)),
+);
+const bridge = makePath(
+  "bridge",
+  span.getSpacedPoints(Math.ceil(span.getLength() / 3)),
+);
+lift(bridge.pts, profile.paths.bridge);
+raiseDeck(bridge.pts, map.abutments, true);
+const paths = [ring, bridge, ...links];
+
+// The road: real relief, no steps, dry, and continuous where paths meet.
+const ys = ring.pts.map((p) => p.y);
+const relief = Math.max(...ys) - Math.min(...ys);
+assert(relief > 5 && relief < 30, "relief " + relief);
+for (const path of paths) {
+  assert(steepest(path.pts, path.closed) < 0.075, "grade on " + path.id);
+  assert(
+    path.pts.every((p) => p.y > WATER_Y + 0.8),
+    "under water: " + path.id,
+  );
+}
+assert(Math.abs(bridge.pts[0].y - centers[0].y) < 0.05, "bridge north tie-in");
+assert(Math.abs(bridge.pts.at(-1).y - links[1].pts[0].y) < 0.1, "south end");
+for (const link of links)
+  for (const p of link.pts) {
+    const q = ring.pts.reduce((a, b) => (flat(b, p) < flat(a, p) ? b : a));
+    if (flat(p, q) < 7)
+      assert(
+        Math.abs(p.y - q.y) < 0.25,
+        `step between ${link.id} and ring at ${p.x},${p.z}: ${p.y - q.y}`,
+      );
+  }
+const closest = ([x, z]) => {
+  const p = new Vector3(x, 0, z);
+  let best = 0;
+  ring.pts.forEach((q, i) => {
+    if (flat(q, p) < flat(ring.pts[best], p)) best = i;
+  });
+  return best;
+};
+const bores = TUNNELS.map((portals) => {
+  const [a, b] = portals.map(closest).sort((m, n) => m - n);
+  return ring.pts.slice(a, b + 1);
+});
+for (const bore of bores) {
+  const a = bore[0].y,
+    b = bore.at(-1).y;
+  bore.forEach((p, i) =>
+    assert(
+      Math.abs(p.y - a - ((b - a) * i) / (bore.length - 1)) < 0.25,
+      "tunnel floor follows the portals",
+    ),
+  );
+}
+
+const model = groundModel(grid, heights, paths, bridge, centers, map.lake);
+const { tiles, bored } = groundGeometry(model, grid, bores);
+
+// The ground is one sheet. Its triangles, with a grid to find those over a
+// point.
+const triangles = tiles.flatMap((tile) =>
+  Array.from({ length: tile.land.length / 9 }, (_, k) =>
+    [0, 3, 6].map((c) => tile.land.slice(k * 9 + c, k * 9 + c + 3)),
+  ),
+);
+const cells = new Map(),
+  edges = new Map();
+const key = (v) => v[0].toFixed(2) + "," + v[2].toFixed(2);
+for (const t of triangles) {
+  const xs = t.map((v) => v[0]),
+    zs = t.map((v) => v[2]);
+  for (
+    let i = Math.floor(Math.min(...xs) / 16);
+    i <= Math.floor(Math.max(...xs) / 16);
+    i++
+  )
+    for (
+      let j = Math.floor(Math.min(...zs) / 16);
+      j <= Math.floor(Math.max(...zs) / 16);
+      j++
+    ) {
+      if (!cells.has(i + "," + j)) cells.set(i + "," + j, []);
+      cells.get(i + "," + j).push(t);
+    }
+  for (let k = 0; k < 3; k++) {
+    const id = [key(t[k]), key(t[(k + 1) % 3])].sort().join(" ");
+    edges.set(id, (edges.get(id) ?? 0) + 1);
+  }
+}
+/** Heights of the ground triangles over a map position. */
+function over(x, z) {
+  const out = [];
+  for (const [a, b, c] of cells.get(
+    Math.floor(x / 16) + "," + Math.floor(z / 16),
+  ) ?? []) {
+    const d = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]);
+    const u = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / d,
+      w = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / d,
+      s = 1 - u - w;
+    if (u < -1e-6 || w < -1e-6 || s < -1e-6) continue;
+    out.push(u * a[1] + w * b[1] + s * c[1]);
+  }
+  return out;
+}
+
+// No stretched, sliver, floating or isolated pieces.
+let longest = 0;
+for (const t of triangles) {
+  const edge = [0, 1, 2].map((k) => {
+    const a = t[k],
+      b = t[(k + 1) % 3];
+    return Math.hypot(a[0] - b[0], a[2] - b[2]);
+  });
+  const size = Math.max(...edge);
+  longest = Math.max(longest, size);
+  assert(size < 43, "stretched triangle at " + t[0]);
+  const [a, b, c] = t,
+    area = Math.abs(
+      (b[0] - a[0]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[0] - a[0]),
+    );
+  assert(area / size > size * 0.1, "sliver at " + t[0]);
+  for (const v of t)
+    assert(
+      Math.abs(v[1] - model.height(v[0], v[2])) < 0.01,
+      "vertex off the ground at " + v,
+    );
+  assert(
+    [0, 1, 2].some(
+      (k) => edges.get([key(t[k]), key(t[(k + 1) % 3])].sort().join(" ")) > 1,
+    ),
+    "isolated triangle at " + t[0],
+  );
+}
+assert(
+  [...edges.values()].every((n) => n <= 2),
+  "sheets overlap",
+);
+// No cracks: beside the roads every edge of dry ground joins two triangles.
+for (const t of triangles)
+  for (let k = 0; k < 3; k++) {
+    const a = t[k],
+      b = t[(k + 1) % 3];
+    if (edges.get([key(a), key(b)].sort().join(" ")) > 1) continue;
+    const x = (a[0] + b[0]) / 2,
+      z = (a[2] + b[2]) / 2;
+    if (Math.max(a[1], b[1]) < WATER_Y || bored(x, z)) continue;
+    // A tunnel's opening is ringed by its own mountain.
+    if (
+      bores.some((bore) => bore.some((o) => Math.hypot(o.x - x, o.z - z) < 55))
+    )
+      continue;
+    const near = model.nearest(x, z, 100);
+    assert(!near, "crack or open edge at " + [x, a[1], z]);
+  }
+// Nothing over the asphalt, and no holes beside the road.
+let worst = -Infinity,
+  where = "",
+  holes = [],
+  samples = 0;
+for (const path of paths)
+  path.pts.forEach((p, i) => {
+    const onDeck = path === bridge && p.y - model.natural(p.x, p.z) > 1.5;
+    for (let w = -3.6; w <= 3.6; w += 0.9) {
+      const q = p.clone().addScaledVector(path.side[i], w);
+      for (const y of over(q.x, q.z)) {
+        // Another road may cross here at its own height.
+        const near = model.nearest(q.x, q.z, 40);
+        const rise = y - Math.max(p.y, near?.y ?? p.y);
+        if (rise > worst) where = `${path.id} ${i} ${w} (${q.x}, ${q.z})`;
+        worst = Math.max(worst, rise);
+      }
+    }
+    if (onDeck || i % 2) return;
+    for (const s of [-1, 1])
+      for (let w = 6; w <= 34; w += 4) {
+        const q = p.clone().addScaledVector(path.side[i], w * s);
+        // Tunnel mountains are drawn elsewhere; other roads cover themselves.
+        if (bores.some((b) => b.some((o) => flat(o, q) < 36))) continue;
+        if (model.nearest(q.x, q.z, 40)?.distance < 6) continue;
+        // A spit narrower than a facet may be left under the water.
+        if (model.height(q.x, q.z) < WATER_Y + 0.2) continue;
+        samples++;
+        if (!over(q.x, q.z).length) holes.push([path.id, i, w * s]);
+      }
+  });
+assert(worst < -0.005, "ground over the asphalt: " + worst + " at " + where);
+assert(
+  holes.length === 0,
+  `${holes.length} of ${samples} holes, e.g. ${JSON.stringify(holes.slice(0, 20))}`,
+);
+
+// The road off the south end of the bridge passes under it, not through fill.
+const { LAKESIDE } = await import("../src/rules.ts");
+const cut = groundModel(
+  grid,
+  heights,
+  paths,
+  bridge,
+  centers,
+  map.lake,
+  LAKESIDE,
+);
+const [ux, uz] = [1162, 1137];
+const deck = bridge.pts.reduce((a, b) =>
+  Math.hypot(b.x - ux, b.z - uz) < Math.hypot(a.x - ux, a.z - uz) ? b : a,
+);
+assert(deck.y - cut.height(ux, uz) > 4, "headroom under the south span");
+
+console.log("profile ok", {
+  relief: +relief.toFixed(1),
+  grade: +(steepest(ring.pts, true) * 100).toFixed(1) + "%",
+  triangles: triangles.length,
+  longest: +longest.toFixed(1),
+});

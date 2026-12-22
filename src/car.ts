@@ -11,6 +11,7 @@ import R from "@dimforge/rapier3d-compat";
 import * as T from "three/webgpu";
 import { vec } from "./world";
 import { buildExterior, extent, SPECS, type ModelId } from "./vehicles";
+import { chassis, dynamics } from "./dynamics";
 // Distance from the body origin down to the road, beyond the wheel radius.
 const RIDE = 0.3;
 export async function vehicle(scene, road, id: ModelId) {
@@ -18,38 +19,33 @@ export async function vehicle(scene, road, id: ModelId) {
     { front, rear } = extent(id);
   await R.init();
   const world = new R.World(vec(0, -9.81, 0));
-  world.createCollider(
-    R.ColliderDesc.cuboid(6500, 0.2, 5000).setTranslation(0, -0.2, 0),
-  );
   for (const { p, q, angle, length } of road.barriers) {
-    // Bridge rails carry their own height and slope; shore rails are flat.
+    // Bridge rails carry their own slope; the others are level.
     world.createCollider(
       R.ColliderDesc.cuboid(0.065, 0.42, length / 2)
-        .setTranslation(p.x, q ? p.y - 0.38 : 0.42, p.z)
+        .setTranslation(p.x, q ? p.y - 0.38 : p.y, p.z)
         .setRotation(
           q ?? new T.Quaternion().setFromAxisAngle(vec(0, 1, 0), angle),
         ),
     );
   }
-  const { vertices, triangles } = road.bridge.collider;
-  world.createCollider(R.ColliderDesc.trimesh(vertices, triangles));
+  for (const { vertices, triangles } of [road.surface, road.bridge.collider])
+    world.createCollider(R.ColliderDesc.trimesh(vertices, triangles));
   const body = world.createRigidBody(
-    R.RigidBodyDesc.dynamic()
-      .setLinearDamping(0.13)
-      .setAngularDamping(1)
-      .setCanSleep(false),
+    R.RigidBodyDesc.dynamic().setCanSleep(false),
   );
-  world.createCollider(
-    R.ColliderDesc.cuboid(spec.width / 2, 0.32, spec.length / 2)
-      .setTranslation(0, 0, (front + rear) / 2)
-      .setMass(1250),
-    body,
-  );
+  const box = R.ColliderDesc.cuboid(
+    spec.width / 2,
+    0.32,
+    spec.length / 2,
+  ).setTranslation(0, 0, (front + rear) / 2);
+  world.createCollider(chassis(box, id, spec, (front + rear) / 2), body);
   const v = world.createVehicleController(body);
   v.indexUpAxis = 1;
   v.setIndexForwardAxis = 2;
   const car = new T.Group(),
     shell = new T.Group();
+  car.name = "vehicle";
   scene.add(car);
   car.add(shell);
   const exterior = buildExterior(id);
@@ -69,6 +65,7 @@ export async function vehicle(scene, road, id: ModelId) {
     v.setWheelSuspensionCompression(i, 4);
     v.setWheelSuspensionRelaxation(i, 5);
   }
+  const drive = dynamics(body, v, id, spec);
   const cabin = new T.Group();
   car.add(cabin);
   setPaint(spec.paint);
@@ -95,7 +92,7 @@ export async function vehicle(scene, road, id: ModelId) {
     const actor = world.createRigidBody(
       R.RigidBodyDesc.kinematicPositionBased().setTranslation(
         ai.pos.x,
-        0.61,
+        ai.pos.y + 0.6,
         ai.pos.z,
       ),
     );
@@ -106,8 +103,6 @@ export async function vehicle(scene, road, id: ModelId) {
     );
     return actor;
   });
-  let steer = 0,
-    braking = false;
   function resetTo(path, i) {
     const n = path.pts.length;
     if (!path.closed) i = Math.min(i, n - 3);
@@ -119,9 +114,14 @@ export async function vehicle(scene, road, id: ModelId) {
     const d = pos(i + 2)
       .clone()
       .sub(pos(i));
-    const q = new T.Quaternion().setFromAxisAngle(
-      vec(0, 1, 0),
-      Math.atan2(-d.x, -d.z),
+    // Nose up or down with the grade, so the springs start level on it.
+    const q = new T.Quaternion().setFromEuler(
+      new T.Euler(
+        Math.atan2(d.y, Math.hypot(d.x, d.z)),
+        Math.atan2(-d.x, -d.z),
+        0,
+        "YXZ",
+      ),
     );
     body.setTranslation(p, true);
     body.setRotation(q, true);
@@ -129,7 +129,7 @@ export async function vehicle(scene, road, id: ModelId) {
     body.setAngvel(vec(), true);
     car.position.copy(p);
     car.quaternion.copy(q);
-    steer = 0;
+    drive.reset();
   }
   const reset = (i, onBridge = false) =>
     resetTo(road.paths[onBridge ? 1 : 0], i);
@@ -151,46 +151,30 @@ export async function vehicle(scene, road, id: ModelId) {
     const blink = t % 900 < 450;
     exterior.indicatorLeft.emissive.set(indicator < 0 && blink ? 0xff8000 : 0);
     exterior.indicatorRight.emissive.set(indicator > 0 && blink ? 0xff8000 : 0);
-    exterior.rearLamps.emissive.set(braking ? 0xff1a10 : lights ? 0x550000 : 0);
+    exterior.rearLamps.emissive.set(
+      drive.braking ? 0xff1a10 : lights ? 0x550000 : 0,
+    );
     exterior.headlamps?.emissive.set(lights ? 0xfff2c0 : 0);
     const forward = vec(0, 0, -1).applyQuaternion(car.quaternion);
     const travelled = forward.dot(vec().copy(body.linvel())) * dt;
     exterior.wheels.forEach((hub, i) => {
       hub.rotation.x -= travelled / spec.wheelRadius;
-      if (i < 2) hub.rotation.y = steer;
+      if (i < 2) hub.rotation.y = drive.angles[i];
     });
   }
   function step(keys, gear, pad?: Gamepad) {
     const axis = pad?.axes[0] ?? 0;
-    const turn = keys.has("a")
-      ? 1
-      : keys.has("d")
-        ? -1
-        : Math.abs(axis) > 0.12
-          ? -axis
-          : 0;
-    const throttle = keys.has("w") ? 1 : (pad?.buttons[7]?.value ?? 0);
-    const brake = keys.has("s") ? 1 : (pad?.buttons[6]?.value ?? 0);
-    braking = brake > 0.05;
-    const velocity = speed();
-    steer += ((turn * 0.58) / (1 + velocity * 0.14) - steer) * 0.12;
-    wheel.rotation.z = steer * 3;
-    for (let i = 0; i < 4; i++) {
-      if (i < 2) {
-        v.setWheelSteering(i, steer);
-        v.setWheelEngineForce(
-          i,
-          !brake && velocity < 26
-            ? gear === "D"
-              ? -2800 * throttle
-              : gear === "R"
-                ? 1500 * throttle
-                : 0
-            : 0,
-        );
-      }
-      v.setWheelBrake(i, gear === "P" || keys.has(" ") ? 500 : 65 * brake);
-    }
+    const stick = Math.abs(axis) > 0.12;
+    drive.control({
+      turn: keys.has("a") ? 1 : keys.has("d") ? -1 : stick ? -axis : 0,
+      analog: !keys.has("a") && !keys.has("d") && stick,
+      throttle: keys.has("w") ? 1 : (pad?.buttons[7]?.value ?? 0),
+      brake: keys.has("s") ? 1 : (pad?.buttons[6]?.value ?? 0),
+      handbrake: keys.has(" "),
+      gear,
+    });
+    // A steering ratio of about 15 : 1.
+    wheel.rotation.z = drive.steer * 15;
     movers.forEach((actor, i) => {
       const { pos, forward } = road.flow.cars[i];
       actor.setNextKinematicTranslation(vec(pos.x, pos.y + 0.6, pos.z));
@@ -206,11 +190,15 @@ export async function vehicle(scene, road, id: ModelId) {
       );
     });
     v.updateVehicle(1 / 60, R.QueryFilterFlags.ONLY_FIXED);
+    drive.resist();
     world.step();
     car.position.copy(body.translation());
     car.quaternion.copy(body.rotation());
     const near = nearestRoad(car.position, road.paths);
-    if (near.distance > tolerance(car.position, road.junctions))
+    if (
+      near.distance > tolerance(car.position, road.junctions) ||
+      car.position.y < near.path.pts[near.index].y - 6
+    )
       resetTo(near.path, near.index);
   }
   return { rearViews, accessories, car, shell, cabin, step, speed, reset };

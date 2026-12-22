@@ -1,5 +1,6 @@
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
+import { sweep } from "./tools/sweep.mjs";
 const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM || "/usr/bin/chromium",
   args: [
@@ -19,7 +20,9 @@ try {
     if (m.type() === "error") console.log(m.text().slice(0, 300));
   });
   const query = process.argv[2] || "?gl";
-  await page.goto((process.env.URL || "http://localhost:5173/") + query);
+  await page.goto(
+    (process.env.URL || "http://localhost:5173/") + query + "&check",
+  );
   await page.waitForSelector("#loading", { state: "detached", timeout: 90000 });
   const press = (k) => page.keyboard.press(k);
   if (query.includes("bench")) {
@@ -32,7 +35,15 @@ try {
     );
     console.log(await page.locator("pre").innerText());
     await press("F3");
-    assert.match(await page.locator("header").innerText(), /v0\.3\.6/);
+    // Nothing stands on a road or a junction: poles, signals, signs, trees,
+    // rails, walls, hills or tunnel linings.
+    const blocking = await page.evaluate(sweep);
+    assert.deepEqual(
+      blocking.slice(0, 40),
+      [],
+      `${blocking.length} on the road`,
+    );
+    assert.match(await page.locator("header").innerText(), /v0\.3\.7/);
     await page.screenshot({ path: "/tmp/drive.png" });
     assert.equal(await page.locator("#car option").count(), 4);
     await page.locator("#level").fill("24");

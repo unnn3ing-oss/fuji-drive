@@ -1,9 +1,12 @@
 import * as T from "three/webgpu";
+import { lift, deckCollider } from "./elevation";
 import { pavement } from "./roadside";
 import { furnish } from "./bridgework";
+import { junctionAreas } from "./junction";
 import {
   signalSite,
-  STOP_LINE,
+  roadway,
+  signalApproaches,
   makePath,
   raiseDeck,
   flat,
@@ -12,11 +15,16 @@ import {
 import { trafficModel } from "./traffic";
 import { buildExterior } from "./vehicles";
 import { roadSign, laneArrow } from "./markings";
-import { setback } from "./rules";
+import {
+  setback,
+  fromSouth,
+  NORTH,
+  NORTH_STOPS,
+  SOUTH,
+  SOUTH_AXES,
+} from "./rules";
 const up = new T.Vector3(0, 1, 0),
   forward = new T.Vector3(0, 0, 1);
-// 7.4 m of road with a 2 m sidewalk on each side, after street photos.
-const EDGE = 5.7;
 export function bridgeRoad(
   scene: T.Scene,
   coords: number[][],
@@ -26,7 +34,11 @@ export function bridgeRoad(
     others,
     junctions,
     inLake,
+    heights,
+    floor,
   }: {
+    heights: number[]; // surveyed altitudes along the bridge
+    floor: (x: number, z: number) => number;
     abutments: number[][];
     inLake: (x: number, z: number) => boolean;
     others: Path[];
@@ -41,26 +53,20 @@ export function bridgeRoad(
     curve.getSpacedPoints(Math.ceil(curve.getLength() / 3)),
   );
   const { pts, side } = path;
-  const { s, at } = raiseDeck(pts, abutments);
+  lift(pts, heights);
+  const { s, at } = raiseDeck(pts, abutments, true);
   const group = new T.Group();
   scene.add(group);
   group.add(new T.Mesh(pavement(pts, side, false), material));
-  const barriers = furnish(group, path, { s, at, others, junctions, inLake });
-  // Physics surface: road and both sidewalks in one ribbon.
-  const vertices = [],
-    triangles = [];
-  pts.forEach((p, i) => {
-    for (const w of [-EDGE, EDGE])
-      vertices.push(...p.clone().addScaledVector(side[i], w).toArray());
-    if (i) {
-      const k = i * 2;
-      triangles.push(k - 2, k, k - 1, k - 1, k, k + 1);
-    }
+  const barriers = furnish(group, path, {
+    s,
+    at,
+    others,
+    junctions,
+    inLake,
+    floor,
   });
-  const collider = {
-    vertices: new Float32Array(vertices),
-    triangles: new Uint32Array(triangles),
-  };
+  const collider = deckCollider(path);
   return { pts, side, path, group, barriers, collider };
 }
 
@@ -78,6 +84,8 @@ export function installTraffic(scene, road, origin) {
     bypass = road.paths[4];
   const fork = road.closest(bypass.pts[0]),
     join = road.closest(slipEnd);
+  // Posts keep off the junction surfaces as well as the carriageways.
+  const paved = roadway(road.paths, junctionAreas(road.junctions[1]));
   const flow = trafficModel(
     road,
     ringSignals,
@@ -93,9 +101,16 @@ export function installTraffic(scene, road, origin) {
   const lens = new T.CircleGeometry(0.15, 16);
   // The posts at the bridge junction are painted brown, as in street photos.
   const brown = new T.MeshLambertMaterial({ color: 0x6b4535 });
-  function signal(from: T.Vector3, node: T.Vector3, onBridge: boolean) {
+  function signal(approach) {
+    const { from, node, heading, width, across, onBridge } = approach;
     const post = node === north ? brown : steel;
-    const { dir, stop, head, arm } = signalSite(from, node, road.paths);
+    const { dir, stop, head, arm } = signalSite(
+      from,
+      node,
+      road.paths,
+      heading,
+      (x, z) => paved(x, z, 0.6),
+    );
     const yaw = Math.atan2(-dir.x, -dir.z);
     // Local +Z faces the driver and local -X is the driver's left.
     const root = new T.Group();
@@ -108,7 +123,13 @@ export function installTraffic(scene, road, origin) {
       return mesh;
     };
     part(new T.CylinderGeometry(0.11, 0.14, 6, 10), post, -arm, 3, -0.12);
-    part(new T.BoxGeometry(arm, 0.1, 0.1), post, -arm / 2, 5.45, -0.12);
+    part(
+      new T.BoxGeometry(Math.abs(arm), 0.1, 0.1),
+      post,
+      -arm / 2,
+      5.45,
+      -0.12,
+    );
     part(new T.BoxGeometry(1.25, 0.45, 0.16), casing, 0, 5.15, 0);
     // Japanese horizontal heads: green left, amber centre, red right.
     for (const [j, phase] of ["green", "amber", "red"].entries()) {
@@ -129,10 +150,16 @@ export function installTraffic(scene, road, origin) {
       });
     }
     const line = new T.Mesh(
-      new T.BoxGeometry(3.1, 0.012, 0.45),
+      new T.BoxGeometry(width, 0.012, 0.45),
       new T.MeshBasicMaterial({ color: 0xf4f4ee }),
     );
-    line.position.set(stop.x, stop.y + 0.035, stop.z);
+    // across is measured towards the driver's left from the centreline.
+    line.position.set(
+      stop.x + dir.z * (across - 1.62),
+      stop.y + 0.035,
+      stop.z - dir.x * (across - 1.62),
+    );
+    line.rotation.order = "YXZ";
     line.rotation.y = yaw;
     const pair = new T.Group();
     pair.position.copy(node);
@@ -140,22 +167,22 @@ export function installTraffic(scene, road, origin) {
     pair.add(root, line);
     signalGroup.add(pair);
   }
-  const back = Math.round(STOP_LINE / 3);
-  signal(road.at(at - back), north, false);
-  signal(road.at(at + back), north, false);
-  signal(bridge.pts[back], north, true);
-  for (const { index, setback } of ringSignals)
-    for (const [k, direction] of [1, -1].entries())
-      signal(
-        road.at(index - direction * Math.round(setback[k] / 3)),
-        road.at(index),
-        false,
-      );
+  for (const approach of signalApproaches(
+    road.paths[0],
+    road.paths[1],
+    north,
+    at,
+    NORTH_STOPS,
+    ringSignals,
+  ))
+    signal(approach);
   // Lane arrows on the approaches: ring index, travel direction, movements.
-  for (const [index, direction, ways] of [
-    [at - 9, 1, "S"],
-    [at + 9, -1, "LR"],
-    [fork - 7, 1, "LS"],
+  // The ring leg is one way north with two lanes: an arrow in each.
+  for (const [index, direction, ways, across] of [
+    [at - 10, 1, "S", 1.62],
+    [at + 9, -1, "L", 1.62],
+    [at + 9, -1, "R", -1.62],
+    [fork - 7, 1, "LS", 1.62],
   ] as const) {
     const p = road.at(index),
       way = road
@@ -164,32 +191,53 @@ export function installTraffic(scene, road, origin) {
         .sub(p)
         .normalize();
     const lane = new T.Vector3(way.z, 0, -way.x);
-    scene.add(laneArrow(p.clone().addScaledVector(lane, 1.62), way, ways));
+    scene.add(laneArrow(p.clone().addScaledVector(lane, across), way, ways));
   }
   {
     // Bridge approach heading north-east: straight on, or right to the south.
-    const p = bridge.pts[9],
-      way = bridge.pts[8].clone().sub(p).normalize();
+    const p = bridge.pts[11],
+      way = bridge.pts[10].clone().sub(p).normalize();
     const lane = new T.Vector3(way.z, 0, -way.x).setY(0).normalize();
-    scene.add(laneArrow(p.clone().addScaledVector(lane, 1.62), way, "SR"));
+    // Kept clear of the hatched median beside it.
+    scene.add(laneArrow(p.clone().addScaledVector(lane, 2.05), way, "SR"));
   }
-  // Wrong-way warning where the one-way slip leaves and rejoins the ring.
-  const slip = road.paths[2].pts,
-    travel = slip[1].clone().sub(slip[0]).normalize(),
-    exit = slip.length - 4,
-    out = slip[exit + 1].clone().sub(slip[exit]).normalize();
-  const kerb = (p, way, w) =>
-    p.clone().add(new T.Vector3(way.z, 0, -way.x).multiplyScalar(w));
-  scene.add(
-    roadSign("oneWay", kerb(slip[3], travel, 3.6), travel),
-    // Faces drivers who would turn into the slip from its far end.
-    roadSign("noEntry", kerb(slip[exit], out, 3.6), out.clone().negate()),
-  );
+  // Signs stand near the junctions and are hidden far from them.
+  const signs = new T.Group();
+  scene.add(signs);
+  // Signs on the island noses at the mouths of the two one-way roads.
+  for (const [face, [x, z], [u, v]] of NORTH.signs) {
+    const y = road.ground(new T.Vector3(x, 0, z));
+    signs.add(
+      roadSign(
+        face,
+        new T.Vector3(x, y, z),
+        new T.Vector3(u, 0, v).normalize(),
+      ),
+    );
+  }
+  // Crossing signs at the zebra south of the bridge.
+  const [, south] = road.junctions;
+  for (const way of [1, -1]) {
+    // Each stands on the left of the traffic it faces, clear of the paving.
+    let w = 4.5,
+      [x, z] = fromSouth(south, [SOUTH.crossing - way * 3, way * w]);
+    while (paved(x, z, 0.6) && w < 16)
+      [x, z] = fromSouth(south, [SOUTH.crossing - way * 3, way * (w += 0.2)]);
+    const [u, v] = SOUTH_AXES.along;
+    signs.add(
+      roadSign(
+        "crossing",
+        new T.Vector3(x, road.ground(new T.Vector3(x, 0, z)), z),
+        new T.Vector3(u * way, 0, v * way),
+      ),
+    );
+  }
   const cars = flow.cars.map((car, i) => {
     const { group, rearLamps } = buildExterior(car.model, {
       detail: "low",
       paint: [undefined, 0xf0eada, 0x2b3036, 0x8d9296, 0x7d2b22][i % 5],
     });
+    group.name = "vehicle";
     scene.add(group);
     return { mesh: group, rearLamps, car };
   });
@@ -200,6 +248,8 @@ export function installTraffic(scene, road, origin) {
     for (const pair of signalGroup.children)
       pair.visible = view.distanceToSquared(pair.position) < 500 ** 2;
     road.paint.update(view);
+    for (const sign of signs.children)
+      sign.visible = view.distanceToSquared(sign.position) < 400 ** 2;
     for (const { lamp, phase, onBridge, color } of lamps)
       lamp.material.color.set(
         flow.phase(onBridge) === phase ? color : 0x252e33,
