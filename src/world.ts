@@ -243,7 +243,10 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     chunks.get(key).lists[k].push(transform);
   }
   function tree(x, z) {
-    if ([...NORTH.islands, NORTH.gravel].some((o) => inPolygon(x, z, o)))
+    const walk = [...NORTH.walk.outer, ...[...NORTH.walk.inner].reverse()];
+    if (
+      [...NORTH.islands, NORTH.gravel, walk].some((o) => inPolygon(x, z, o))
+    )
       return;
     const s = 4 + random() * 7;
     if (model.height(x, z) < -0.3) return; // under water

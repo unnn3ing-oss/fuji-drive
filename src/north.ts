@@ -3,6 +3,7 @@
 // aerial. Places and sizes are estimates; kerbs and paint are in rules.ts.
 import * as T from "three/webgpu";
 import { builder, canvas } from "./furniture";
+import { pavers } from "./bridgework";
 import { inPolygon, type Path } from "./network";
 import { roadSign, type Face } from "./markings";
 import { NORTH, northAt, northShift } from "./rules";
@@ -101,8 +102,8 @@ export function northJunction(
     );
   // Yellow boards on the islands, and keep-left at the splitter's nose.
   sign("boardRight", 1634.5, 537, [-0.3, -1], -0.6);
-  sign("boardLeft", 1630, 556, [-0.6, 0.8], -0.6);
-  sign("keepLeft", 1629.6, 564.5, [-0.2, -1]);
+  sign("boardLeft", 1626.3, 562, [-0.6, 0.8], -0.6);
+  sign("keepLeft", 1624.8, 573, [-0.2, -1]);
   // The sign cluster where the eastern arm forks.
   for (const [face, x, y] of [
     ["noUTurn", 1644.2, 0],
@@ -117,6 +118,67 @@ export function northJunction(
     const [x, z] = northAt(78, -4.8),
       [u, v] = northAt(77, -4.8);
     sign("parting", x, z, [u - x, v - z]);
+  }
+
+  // The walk along the lake, on from the bridge's to the north-east, with the
+  // dark fence on its outer edge.
+  {
+    const paving = new T.MeshLambertMaterial({
+        map: pavers(),
+        side: T.DoubleSide,
+      }),
+      kerb = flat(0xb9b7ae);
+    const { outer, inner } = NORTH.walk;
+    const top: number[] = [],
+      uv: number[] = [];
+    let run = 0;
+    for (let i = 1; i < outer.length; i++) {
+      const length = Math.hypot(
+          outer[i][0] - outer[i - 1][0],
+          outer[i][1] - outer[i - 1][1],
+        ),
+        steps = Math.ceil(length / 2);
+      const at = (line: typeof outer, k: number, lift: number) => {
+        const [a, b] = [line[i - 1], line[i]],
+          t = k / steps;
+        return spot(
+          a[0] + (b[0] - a[0]) * t,
+          a[1] + (b[1] - a[1]) * t,
+          lift,
+        );
+      };
+      for (let k = 0; k < steps; k++) {
+        const quad = [
+          at(inner, k, 0.16),
+          at(outer, k, 0.16),
+          at(outer, k + 1, 0.16),
+          at(inner, k + 1, 0.16),
+        ];
+        const u = (run + (length * k) / steps) / 1.6,
+          v = (run + (length * (k + 1)) / steps) / 1.6;
+        const corners = [
+          [u, 0],
+          [u, 1.2],
+          [v, 1.2],
+          [v, 0],
+        ];
+        for (const c of [0, 1, 2, 0, 2, 3]) {
+          top.push(...quad[c].toArray());
+          uv.push(...corners[c]);
+        }
+        beam(at(inner, k, 0), at(inner, k + 1, 0), -0.1, 0.27, 0.15, kerb);
+        const [a, b] = [at(outer, k, 0.16), at(outer, k + 1, 0.16)];
+        for (const y of [0.55, 0.85]) beam(a, b, y, 0.08, 0.06, black);
+        box(a.clone().setY(a.y + 0.5), 0.13, 1, 0.13, 0, black);
+        block(a, b);
+      }
+      run += length;
+    }
+    const g = new T.BufferGeometry();
+    g.setAttribute("position", new T.Float32BufferAttribute(top, 3));
+    g.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
+    g.computeVertexNormals();
+    scene.add(new T.Mesh(g, paving));
   }
 
   // Gravel on the hill side of the approach, only where there is no road or
@@ -190,7 +252,7 @@ export function northJunction(
   // Twin-armed curved lamps.
   for (const [x, z] of [
     [1640.5, 530],
-    [1630.2, 561],
+    [1626.2, 566],
   ]) {
     const base = spot(x, z);
     const up = (y: number, far = 0) =>

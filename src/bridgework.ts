@@ -40,7 +40,7 @@ function pixels(
 }
 
 // Interlocking tan pavers, one tile per 1.6 m.
-const pavers = () =>
+export const pavers = () =>
   pixels(64, 64, (x, y) => {
     const row = Math.floor(y / 4),
       col = Math.floor((x + (row % 2) * 4) / 8);

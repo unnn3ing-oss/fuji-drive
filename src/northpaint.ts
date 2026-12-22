@@ -132,9 +132,9 @@ export function ringSpans(ring: Path) {
   return {
     // Lake side of the node and on down the leg past the gravel island.
     west: [index(-1, northAt(-23, -5.1)), index(-1, northAt(42, 22.3))] as Span,
-    corner: index(-1, northAt(19.9, 24.1)),
+    corner: index(-1, northAt(25, 26.3)),
     // Beside the splitter.
-    east: [index(1, [1626.7, 553]), index(1, [1622.5, 575.8])] as Span,
+    east: [index(1, [1623.5, 554]), index(1, [1623.2, 576])] as Span,
     // Where the north-east arm's edge line leaves off.
     arm: index(1, northAt(-22, 1.5)),
   };
@@ -265,13 +265,15 @@ export function northPaint(paths: Path[], node: T.Vector3) {
   const grown = grow(large, 0.35);
   // The south-west side of the island, from its nose to its foot.
   const side = grown
-    .slice(large.findIndex(([x, z]) => x === 1638.6 && z === 554.5))
-    .slice(1, 7)
+    .slice(
+      large.findIndex(([x, z]) => x === 1634.4 && z === 559.2),
+      large.findIndex(([x, z]) => x === 1625 && z === 540.4) + 1,
+    )
     .reverse();
   const bypassEnd = links
     .flatMap((l) => [l[0], l[l.length - 1]])
     .reduce((best, p) => {
-      const d = ([x, z]: Point) => Math.hypot(x - 1638.4, z - 557.3);
+      const d = ([x, z]: Point) => Math.hypot(x - 1636, z - 560);
       return d(p) < d(best) ? p : best;
     });
   const island = smooth([
@@ -292,7 +294,7 @@ export function northPaint(paths: Path[], node: T.Vector3) {
     )
       .getSpacedPoints(24)
       .map((p): Point => [p.x, p.y]);
-  const noseEnd = grown[large.findIndex(([x]) => x === 1628.4)];
+  const noseEnd = grown[large.findIndex(([x, z]) => x === 1625 && z === 540.4)];
   const splitterTip = around.reduce((a, b) => (b[1] < a[1] ? b : a));
   const waiting = bridgeEnd(northShift(flat(node, bridge.pts[mouth])));
   return {
@@ -317,9 +319,9 @@ export function northPaint(paths: Path[], node: T.Vector3) {
         waiting,
         at([12, 3.1]),
         at([5, 3.2]),
-        at([0, 4.6]),
-        at([-2.6, 8]),
-        at([-3, 12]),
+        at([0, 4.4]),
+        [1619.6, 546.6],
+        [1622.3, 550],
         splitterTip,
       ]),
     ],
