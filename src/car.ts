@@ -1,5 +1,5 @@
 import { nearestRoad, tolerance } from "./network";
-import { frame, instruments, wipers, mirrors } from "./cockpit";
+import { frame, instruments, steeringWheel, wipers, mirrors } from "./cockpit";
 import R from "@dimforge/rapier3d-compat";
 import * as T from "three/webgpu";
 import { vec, box } from "./world";
@@ -38,7 +38,8 @@ export async function vehicle(scene, road) {
     shell = new T.Group();
   scene.add(car);
   car.add(shell);
-  box(shell, 1.76, 0.68, 1.06, 0, 0, -1.55, 0xe26a3c);
+  // The sculpted hood in the cabin group closes the top of this block.
+  box(shell, 1.74, 0.57, 1.04, 0, -0.055, -1.56, 0xe26a3c);
   box(shell, 1.76, 0.68, 0.52, 0, 0, 1.82, 0xe26a3c);
   for (let x of [-0.62, 0.62]) {
     box(shell, 0.42, 0.14, 0.04, x, 0.14, 2.08, 0xb91c11);
@@ -61,24 +62,11 @@ export async function vehicle(scene, road) {
   }
   const cabin = new T.Group();
   car.add(cabin);
-  box(cabin, 1.61, 0.4, 0.53, 0, 0.15, -0.78, 0x1d2530);
-  box(cabin, 1.72, 0.05, 0.96, 0, 0.23, -1.55, 0xe36d41);
   frame(cabin);
   const gauges = instruments(cabin),
     wipe = wipers(cabin),
     rearViews = mirrors(cabin);
-  const wheel = new T.Mesh(
-    new T.TorusGeometry(0.18, 0.023, 8, 32),
-    new T.MeshLambertMaterial({ color: 0x101722 }),
-  );
-  wheel.position.set(0.37, 0.229, -0.478);
-  wheel.rotation.x = -0.16;
-  cabin.add(wheel);
-  box(wheel, 0.34, 0.05, 0.04, 0, 0, 0, 0x303743);
-  box(wheel, 0.14, 0.1, 0.05, 0, 0, 0.02, 0x15191f);
-  box(cabin, 1.57, 0.025, 0.05, 0, 0.32, -0.51, 0x959595);
-  for (let i = 0; i < 6; i++)
-    box(cabin, 0.32, 0.008, 0.04, -0.24, 0.28 - i * 0.017, -0.5, 0x0a1118);
+  const wheel = steeringWheel(cabin);
   const lamps = [-1, 1].map((s) => {
     const lens = box(shell, 0.1, 0.13, 0.05, s * 0.77, 0.14, 2.1, 0xff8a15);
     return lens.material;

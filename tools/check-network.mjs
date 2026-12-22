@@ -8,6 +8,8 @@ import {
   tolerance,
   groundHeight,
   railSegments,
+  signalSite,
+  STOP_LINE,
   flat,
   ABUTMENTS,
   LAKE,
@@ -120,6 +122,25 @@ for (const offset of [-5.7, -3.65, 3.65])
         for (const o of [ring, slip, stub])
           assert(o.pts.every((q) => flat(q, p) >= 4));
     }
+
+const closestTo = (path, p) =>
+  path.pts.reduce((b, q, i) => (flat(q, p) < flat(path.pts[b], p) ? i : b), 0);
+
+// Signals: stop line before the junction, head across it over the left lane
+for (const from of [
+  ring.pts[closestTo(ring, junctions[0]) - STOP_LINE / 3],
+  ring.pts[closestTo(ring, junctions[0]) + STOP_LINE / 3],
+  bridge.pts[STOP_LINE / 3],
+]) {
+  const site = signalSite(from, junctions[0], paths);
+  const along = (p) => p.clone().sub(junctions[0]).setY(0).dot(site.dir);
+  assert(along(site.stop) < -8, "stop line before the junction");
+  assert(along(site.head) > 8, "signal on the far side");
+  assert(site.arm < 14, "pole found clear of the roads");
+  assert(
+    paths.every((path) => path.pts.every((p) => flat(p, site.pole) >= 4.3)),
+  );
+}
 
 // Southbound traffic uses the slip road and never jumps
 const closest = (p) =>

@@ -28,7 +28,7 @@ export function junctionPad(center: T.Vector3, paths: Path[], radius: number) {
   for (const p of all) {
     position.push(p.x, -0.006, p.z);
     uv.push(p.x / 3, p.z / 3);
-    color.push(0.73, 0.8, 0.91);
+    color.push(0.93, 0.93, 0.93);
   }
   for (let i = 0; i < edge.length; i++)
     index.push(0, ((i + 1) % edge.length) + 1, i + 1);
@@ -41,24 +41,38 @@ export function junctionPad(center: T.Vector3, paths: Path[], radius: number) {
   return g;
 }
 
-/** Diagonal stripes on the centre of a road between two distances. */
-export function hatching(path: Path, center: T.Vector3, from = 16, to = 46) {
+export const HATCH = [16, 46]; // metres from the junction node
+
+/** A narrow hatched median between two solid lines; lanes stay clear. */
+export function hatching(path: Path, center: T.Vector3) {
   const out: T.Matrix4[] = [];
-  path.pts.forEach((p, i) => {
+  const mark = (p: T.Vector3, yaw: number, w: number, l: number) =>
+    out.push(
+      new T.Matrix4().compose(
+        new T.Vector3(p.x, p.y + 0.025, p.z),
+        new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), yaw),
+        new T.Vector3(w, 0.008, l),
+      ),
+    );
+  for (let i = 0; i < path.pts.length - 1; i++) {
+    const p = path.pts[i],
+      next = path.pts[i + 1];
     const d = flat(p, center);
-    if (d < from || d > to) return;
+    if (d < HATCH[0] || d > HATCH[1]) continue;
     const yaw = Math.atan2(-path.side[i].z, path.side[i].x);
-    const next = path.pts[i + 1] ?? p;
-    for (const t of [0, 0.5]) {
-      const q = p.clone().lerp(next, t);
-      out.push(
-        new T.Matrix4()
-          .makeRotationY(yaw + 0.75)
-          .scale(new T.Vector3(2.1, 0.008, 0.38))
-          .setPosition(q.x, q.y + 0.025, q.z),
+    for (const t of [0, 0.5])
+      mark(p.clone().lerp(next, t), yaw + 0.75, 1.2, 0.2);
+    for (const w of [-0.5, 0.5]) {
+      const a = p.clone().addScaledVector(path.side[i], w),
+        b = next.clone().addScaledVector(path.side[i + 1], w);
+      mark(
+        a.clone().lerp(b, 0.5),
+        Math.atan2(b.x - a.x, b.z - a.z),
+        0.12,
+        a.distanceTo(b),
       );
     }
-  });
+  }
   return out;
 }
 

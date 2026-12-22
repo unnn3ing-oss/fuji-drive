@@ -1,6 +1,6 @@
 {
   "name": "fuji-drive",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "",
   "scripts": {
     "test": "node tools/check.mjs && node tools/check-network.mjs && node test.mjs",
