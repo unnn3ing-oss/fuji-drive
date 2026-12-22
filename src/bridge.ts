@@ -1,6 +1,9 @@
 import * as T from "three/webgpu";
+import { HATCH } from "./junction";
 import { pavement } from "./roadside";
 import {
+  signalSite,
+  STOP_LINE,
   makePath,
   raiseDeck,
   railSegments,
@@ -75,23 +78,40 @@ export function bridgeRoad(
         0.14,
         lists.concrete,
       );
-      if (i % 3 === 0) beam(a, b, 0.023, 0.13, 0.01, lists.paint);
+      // The centre line stops where the median is hatched.
+      const hatched = junctions.some((j) => {
+        const d = flat(j, a);
+        return d >= HATCH[0] - 2 && d <= HATCH[1] + 1;
+      });
+      if (i % 3 === 0 && !hatched) beam(a, b, 0.023, 0.13, 0.01, lists.paint);
       for (const w of [-3.25, 3.25])
         beam(offset(i, w), offset(i + 1, w), 0.022, 0.12, 0.01, lists.paint);
     }
-    // A girder over water; a filled embankment on land.
+    // Girder over water, embankment walls on land. Both sit outside the paved
+    // width: a solid box just under the asphalt flickered through it.
     const wet = inLake((a.x + b.x) / 2, (a.z + b.z) / 2),
       deck = (a.y + b.y) / 2,
       depth = wet ? Math.min(1.6, deck) : deck + 0.3;
-    if (deck > 0.4)
-      beam(
-        offset(i, -1),
-        offset(i + 1, -1),
-        -depth / 2 - 0.02,
-        9.3,
-        depth,
-        lists.concrete,
-      );
+    if (deck > 0.4) {
+      for (const w of [WALK - 0.1, 3.8])
+        beam(
+          offset(i, w),
+          offset(i + 1, w),
+          -depth / 2 - 0.01,
+          0.2,
+          depth,
+          lists.concrete,
+        );
+      if (wet)
+        beam(
+          offset(i, -1),
+          offset(i + 1, -1),
+          -depth,
+          9.4,
+          0.2,
+          lists.concrete,
+        );
+    }
   }
   for (const w of [WALK, -3.65, 3.65])
     for (const [a, b] of railSegments(path, w, others, junctions)) {
@@ -167,44 +187,57 @@ export function installTraffic(scene, road, origin) {
   const lamps = [];
   const signalGroup = new T.Group();
   scene.add(signalGroup);
-  const dark = new T.MeshLambertMaterial({ color: 0x27313b });
-  function signal(path, i, dir, onBridge) {
+  const dark = new T.MeshLambertMaterial({ color: 0x27313b }),
+    steel = new T.MeshLambertMaterial({ color: 0x8b9296 }),
+    casing = new T.MeshLambertMaterial({ color: 0x565d63 });
+  const lens = new T.CircleGeometry(0.15, 16);
+  function signal(from: T.Vector3, onBridge: boolean) {
+    const { dir, stop, head, arm } = signalSite(from, north, road.paths);
+    const yaw = Math.atan2(-dir.x, -dir.z);
+    // Local +Z faces the driver and local -X is the driver's left.
     const root = new T.Group();
-    root.position.copy(path.pts[i]);
-    const d = path.pts[i + dir].clone().sub(path.pts[i]);
-    root.rotation.y = Math.atan2(-d.x, -d.z);
-    const pole = new T.Mesh(new T.CylinderGeometry(0.065, 0.08, 5.3, 8), dark);
-    pole.position.set(-3.85, 2.2, 0);
-    const arm = new T.Mesh(new T.BoxGeometry(2.48, 0.08, 0.08), dark);
-    arm.position.set(-2.65, 4.74, 0);
-    const back = new T.Mesh(new T.BoxGeometry(1.28, 0.48, 0.18), dark);
-    back.position.set(-1.65, 4.57, 0);
-    root.add(pole, arm, back);
+    root.position.copy(head);
+    root.rotation.y = yaw;
+    const part = (geometry, material, x, y, z) => {
+      const mesh = new T.Mesh(geometry, material);
+      mesh.position.set(x, y, z);
+      root.add(mesh);
+      return mesh;
+    };
+    part(new T.CylinderGeometry(0.11, 0.14, 6, 10), steel, -arm, 3, -0.12);
+    part(new T.BoxGeometry(arm, 0.1, 0.1), steel, -arm / 2, 5.45, -0.12);
+    part(new T.BoxGeometry(1.25, 0.45, 0.16), casing, 0, 5.15, 0);
+    // Japanese horizontal heads: green left, amber centre, red right.
     for (const [j, phase] of ["green", "amber", "red"].entries()) {
-      const lamp = new T.Mesh(
-        new T.CircleGeometry(0.157, 16),
-        new T.MeshBasicMaterial({ toneMapped: false }),
+      const x = -0.4 + j * 0.4;
+      const lamp = part(
+        lens,
+        new T.MeshBasicMaterial({ toneMapped: false, fog: false }),
+        x,
+        5.15,
+        0.085,
       );
-      lamp.position.set(-2.05 + j * 0.4, 4.57, 0.098);
-      root.add(lamp);
+      part(new T.BoxGeometry(0.34, 0.035, 0.16), casing, x, 5.33, 0.14);
       lamps.push({
         lamp,
         phase,
         onBridge,
-        color: [0x31ff94, 0xffbe20, 0xff3933][j],
+        color: [0x1fe8a8, 0xffc020, 0xff2a20][j],
       });
     }
-    const stopLine = new T.Mesh(
-      new T.BoxGeometry(3.1, 0.012, 0.3),
-      new T.MeshBasicMaterial({ color: 0xffffff }),
+    const line = new T.Mesh(
+      new T.BoxGeometry(3.1, 0.012, 0.45),
+      new T.MeshBasicMaterial({ color: 0xf4f4ee }),
     );
-    stopLine.position.set(-1.65, 0.047, 0);
-    root.add(stopLine);
-    signalGroup.add(root);
+    line.position.set(stop.x, stop.y + 0.035, stop.z);
+    line.rotation.y = yaw;
+    signalGroup.add(root, line);
   }
-  for (const j of junctions)
-    for (const dir of [1, -1]) signal(road, j - dir * 3, dir, false);
-  signal(bridge, 3, -1, true);
+  const at = junctions[0],
+    back = Math.round(STOP_LINE / 3);
+  signal(road.at(at - back), false);
+  signal(road.at(at + back), false);
+  signal(bridge.pts[back], true);
   const cars = flow.cars.map((car, i) => {
     const mesh = new T.Group();
     const body = new T.MeshLambertMaterial({

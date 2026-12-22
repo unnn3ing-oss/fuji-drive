@@ -99,7 +99,8 @@ export function trafficModel(
       if (signalPhase(time) !== "green")
         for (const j of junctions) {
           const ahead = distance(j);
-          if (ahead > 7) gap = Math.min(gap, ahead - 11);
+          // Past the stop line a car clears the junction.
+          if (ahead > 13) gap = Math.min(gap, ahead - 14.5);
         }
       for (const other of cars)
         if (other !== car && other.direction === direction)

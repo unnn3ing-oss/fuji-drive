@@ -123,3 +123,31 @@ export function railSegments(
   }
   return out;
 }
+
+export const STOP_LINE = 12; // metres before the junction node
+
+/**
+ * Japanese placement: stop line before the junction, signal head on the far
+ * side over the approaching lane, pole on the near verge of that far side.
+ */
+export function signalSite(
+  from: T.Vector3, // road centreline STOP_LINE metres before the junction
+  junction: T.Vector3,
+  paths: Path[],
+) {
+  const dir = junction.clone().sub(from).setY(0).normalize();
+  const left = dir.clone().applyAxisAngle(new T.Vector3(0, 1, 0), Math.PI / 2);
+  const stop = from.clone().addScaledVector(left, 1.62);
+  const head = junction
+    .clone()
+    .addScaledVector(dir, STOP_LINE)
+    .addScaledVector(left, 1.62);
+  let arm = 3;
+  const pole = () => head.clone().addScaledVector(left, arm);
+  while (
+    arm < 14 &&
+    paths.some((path) => path.pts.some((p) => flat(p, pole()) < 4.3))
+  )
+    arm += 0.5;
+  return { dir, stop, head, pole: pole(), arm };
+}

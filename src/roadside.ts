@@ -25,20 +25,64 @@ export function cableSpan(a: T.Vector3, b: T.Vector3) {
   });
 }
 
+/** Dark open-graded (drainage) asphalt: fine aggregate and pores, no cracks. */
 export function asphaltMaterial() {
-  const load = (kind: string) => {
-    const tex = new T.TextureLoader().load("./asphalt_02_" + kind + "_1k.jpg");
-    tex.wrapS = tex.wrapT = T.RepeatWrapping;
-    tex.anisotropy = 8;
-    return tex;
+  const size = 512; // one tile covers 3 m
+  let seed = 9;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const height = new Float32Array(size * size).fill(0.15),
+    shade = new Float32Array(size * size).fill(17);
+  // Stones about 13 mm across, packed loosely so pores show between them.
+  for (let n = 0; n < 34000; n++) {
+    const x = random() * size,
+      y = random() * size,
+      r = 1 + random() * 1.5,
+      tone = 34 + random() * 34 + (random() < 0.02 ? 45 : 0);
+    for (let dy = -3; dy <= 3; dy++)
+      for (let dx = -3; dx <= 3; dx++) {
+        const px = Math.floor(x + dx),
+          py = Math.floor(y + dy),
+          d = Math.hypot(px + 0.5 - x, py + 0.5 - y) / r;
+        if (d > 1) continue;
+        const k = ((py + size) % size) * size + ((px + size) % size);
+        height[k] = 1 - 0.45 * d * d;
+        shade[k] = tone;
+      }
+  }
+  const color = new Uint8Array(size * size * 4),
+    normal = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      const k = y * size + x,
+        h = (i: number, j: number) =>
+          height[((j + size) % size) * size + ((i + size) % size)];
+      const nx = (h(x - 1, y) - h(x + 1, y)) * 0.8,
+        ny = (h(x, y - 1) - h(x, y + 1)) * 0.8,
+        l = Math.hypot(nx, ny, 1);
+      color.set([shade[k], shade[k] + 1, shade[k] + 3, 255], k * 4);
+      normal.set(
+        [(nx / l) * 127 + 128, (ny / l) * 127 + 128, (1 / l) * 127 + 128, 255],
+        k * 4,
+      );
+    }
+  const texture = (data: Uint8Array) => {
+    const t = new T.DataTexture(data, size, size);
+    t.wrapS = t.wrapT = T.RepeatWrapping;
+    t.magFilter = T.LinearFilter;
+    t.minFilter = T.LinearMipmapLinearFilter;
+    t.generateMipmaps = true;
+    t.anisotropy = 8;
+    t.needsUpdate = true;
+    return t;
   };
-  const map = load("diff");
+  const map = texture(color);
   map.colorSpace = T.SRGBColorSpace;
   return new T.MeshStandardMaterial({
     map,
-    normalMap: load("nor_gl"),
-    normalScale: new T.Vector2(0.48, 0.48),
-    roughnessMap: load("arm"),
+    normalMap: texture(normal),
+    normalScale: new T.Vector2(0.6, 0.6),
+    roughness: 0.96,
+    metalness: 0,
     vertexColors: true,
   });
 }
@@ -75,7 +119,7 @@ export function pavement(pts: T.Vector3[], side: T.Vector3[], closed = true) {
         (0.91 +
           0.07 * Math.sin(0.13 * p.x + 0.09 * p.z) +
           0.05 * Math.sin(0.31 * p.z - 0.42 * p.x));
-      colors.push(fade * 0.8, fade * 0.88, fade);
+      colors.push(fade, fade, fade);
       if (i && j) {
         const b = i * widths.length + j,
           a = b - widths.length;
