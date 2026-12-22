@@ -48,6 +48,8 @@ export function northJunction(
   ground: (p: T.Vector3) => number,
   paved: (x: number, z: number, margin: number) => boolean,
   foot: ReturnType<typeof hillFoot>,
+  drawn: (x: number, z: number) => number,
+  ring: T.Vector3[],
 ) {
   const kit = builder(scene, ground);
   const { add, flat, spot, box, beam, block } = kit;
@@ -120,18 +122,38 @@ export function northJunction(
   // Gravel on the hill side of the approach, only where there is no road or
   // walk: the ring closes in on the bridge and leaves a narrowing wedge.
   const stones: number[] = [];
-  const free = (p: T.Vector3) => !paved(p.x, p.z, 1.2);
-  for (let d = 34; d < 130; d += 2) {
-    const inner = (k: number) => 3.9 + northShift(k);
-    for (let n = 0; n < 16; n++) {
+  // Clear of the asphalt, and of the ring's walk (its gravel shoulder where
+  // that is drawn). Vertices sit on the ground as drawn, in half-metre cells,
+  // so grass does not show through and no edge hangs in the air.
+  const beside = ring.filter((p) => Math.hypot(p.x - 1570, p.z - 575) < 120);
+  const free = (p: T.Vector3) => {
+    if (paved(p.x, p.z, 0.2)) return false;
+    const reach = Math.hypot(p.x - 1615.8, p.z - 539.8) > 75 ? 5.6 : 4.6;
+    return beside.every((a, i) => {
+      const b = beside[i + 1];
+      if (!b || Math.hypot(a.x - b.x, a.z - b.z) > 10) return true;
+      const u = b.x - a.x,
+        v = b.z - a.z;
+      const t = Math.min(
+        1,
+        Math.max(0, ((p.x - a.x) * u + (p.z - a.z) * v) / (u * u + v * v || 1)),
+      );
+      return Math.hypot(p.x - a.x - u * t, p.z - a.z - v * t) > reach;
+    });
+  };
+  const ROWS = 18;
+  for (let d = 34; d < 130; d += 0.5) {
+    const inner = (k: number) => 3.6 + northShift(k);
+    for (let n = 0; n < ROWS; n++) {
       const [a, b, c, e] = [
         [d, n],
-        [d + 2, n],
-        [d + 2, n + 1],
+        [d + 0.5, n],
+        [d + 0.5, n + 1],
         [d, n + 1],
-      ].map(([k, m]) =>
-        spot(...northAt(k, inner(k) + ((12.5 - inner(k)) * m) / 16), 0.012),
-      );
+      ].map(([k, m]) => {
+        const [x, z] = northAt(k, inner(k) + ((12.5 - inner(k)) * m) / ROWS);
+        return new T.Vector3(x, drawn(x, z) + 0.02, z);
+      });
       if (![a, b, c, e].every(free)) continue;
       for (const [p, q, r] of [
         [a, b, c],
