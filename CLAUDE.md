@@ -1,6 +1,6 @@
 # Fuji Drive 開發交接
 
-先讀 [README](README.md) 和 [開發計畫](docs/ROADMAP.md)。本檔記錄 v0.3.1 的設計與限制，不需取得舊對話或原開發機即可接手。
+先讀 [README](README.md) 和 [開發計畫](docs/ROADMAP.md)。本檔記錄 v0.3.2 的設計與限制，不需取得舊對話或原開發機即可接手。
 
 ## 協作方式
 
