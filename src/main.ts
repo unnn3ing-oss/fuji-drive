@@ -15,6 +15,7 @@ import { dof } from "three/addons/tsl/display/DepthOfFieldNode.js";
 import * as T from "three/webgpu";
 import { build, vec } from "./world";
 import { vehicle } from "./car";
+import { eye } from "./cockpit";
 import { db, download, album } from "./photo";
 const $ = (s: string): any => document.querySelector(s);
 const param = new URLSearchParams(location.search);
@@ -437,11 +438,11 @@ async function start() {
     );
     if (drive) {
       camera.position
-        .copy(chase ? vec(0, 2.6, 6) : vec(0.37, 0.68, 0.26))
+        .copy(chase ? vec(0, 2.6, 6) : eye.clone())
         .applyQuaternion(v.car.quaternion)
         .add(v.car.position);
       camera.quaternion.copy(v.car.quaternion).multiply(rot);
-      camera.rotateX(chase ? -0.24 : -0.062);
+      camera.rotateX(chase ? -0.24 : -0.085);
     } else {
       if (!photo) {
         const d = vec(
@@ -469,14 +470,15 @@ async function start() {
     camera.fov = photo
       ? T.MathUtils.radToDeg(2 * Math.atan(18 / (camera.aspect * focal)))
       : seated
-        ? Math.max(
-            64,
-            Math.min(
-              84,
-              T.MathUtils.radToDeg(2 * Math.atan(1.4 / camera.aspect)),
-            ),
+        ? T.MathUtils.clamp(
+            T.MathUtils.radToDeg(2 * Math.atan(1.08 / camera.aspect)),
+            56,
+            84,
           )
         : 64;
+    // The driver sits right of centre. Shifting the frustum, not the view
+    // direction, brings the far door mirror in without a wider lens.
+    camera.filmOffset = seated ? -0.2 * camera.getFilmWidth() : 0;
     camera.updateProjectionMatrix();
     renderer.toneMapping = T.ACESFilmicToneMapping;
     renderer.toneMappingExposure = photo ? Math.pow(2, ev) : 1;
