@@ -1,4 +1,5 @@
 import { nearestRoad, tolerance } from "./network";
+import type { TouchInput } from "./touch";
 import {
   frame,
   instruments,
@@ -162,14 +163,21 @@ export async function vehicle(scene, road, id: ModelId) {
       if (i < 2) hub.rotation.y = drive.angles[i];
     });
   }
-  function step(keys, gear, pad?: Gamepad) {
+  function step(keys, gear, pad?: Gamepad, touch?: TouchInput) {
     const axis = pad?.axes[0] ?? 0;
     const stick = Math.abs(axis) > 0.12;
+    // Keys win, then a finger on the slider, then the gamepad stick.
+    const slid = touch?.steer ?? null,
+      analog = slid ?? (stick ? axis : null);
     drive.control({
-      turn: keys.has("a") ? 1 : keys.has("d") ? -1 : stick ? -axis : 0,
-      analog: !keys.has("a") && !keys.has("d") && stick,
-      throttle: keys.has("w") ? 1 : (pad?.buttons[7]?.value ?? 0),
-      brake: keys.has("s") ? 1 : (pad?.buttons[6]?.value ?? 0),
+      turn: keys.has("a") ? 1 : keys.has("d") ? -1 : -(analog ?? 0),
+      analog: !keys.has("a") && !keys.has("d") && analog !== null,
+      throttle: keys.has("w")
+        ? 1
+        : Math.max(touch?.throttle ?? 0, pad?.buttons[7]?.value ?? 0),
+      brake: keys.has("s")
+        ? 1
+        : Math.max(touch?.brake ?? 0, pad?.buttons[6]?.value ?? 0),
       handbrake: keys.has(" "),
       gear,
     });

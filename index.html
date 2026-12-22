@@ -2,7 +2,10 @@
 <html lang="zh-Hant">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"
+    />
     <link rel="icon" href="data:," />
     <title>Fuji Drive v0.3.13 · 河口湖</title>
     <link rel="stylesheet" href="./src/style.css" />
@@ -70,7 +73,20 @@
       <button id="close">關閉 ×</button>
       <article></article>
     </dialog>
-    <div id="loading">FUJI DRIVE　·　正在載入河口湖</div>
+    <div id="loading">
+      <div id="menu">
+        <h2>FUJI DRIVE　·　河口湖</h2>
+        <div id="choices">
+          <label>車款<select id="m-car"></select></label>
+          <label>時段<select id="m-light"></select></label>
+          <label>畫質<select id="m-quality"></select></label>
+          <label>出發景點<select id="m-spot"></select></label>
+        </div>
+        <progress id="load" max="1" value="0" aria-label="載入進度"></progress>
+        <p id="stage">正在載入河口湖</p>
+        <button id="start" disabled>開始</button>
+      </div>
+    </div>
     <script type="module" src="./src/main.ts"></script>
   </body>
 </html>
