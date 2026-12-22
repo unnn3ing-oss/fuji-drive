@@ -1,8 +1,10 @@
 # Fuji Drive 開發交接
 
-先讀 [README](README.md) 和 [開發計畫](docs/ROADMAP.md)。本檔記錄 v0.3.0 的設計與限制，不需取得舊對話或原開發機即可接手。
+先讀 [README](README.md) 和 [開發計畫](docs/ROADMAP.md)。本檔記錄 v0.3.1 的設計與限制，不需取得舊對話或原開發機即可接手。
 
 ## 協作方式
+
+- 使用者的原則（2026-12-21）：遊戲以真實還原為準，有取捨時優先照實做，查證不到的要標明。
 
 - 使用者以繁體中文溝通，習慣從實際遊戲截圖回報問題。先在相同視角重現，保留前後對照並測試其他視角。
 - 目標是 MacBook 和一般內顯筆電可直接遊玩的日本自駕、步行、攝影遊戲。維持免費、無帳號、靜態託管。不要引入需要私鑰才能啟動的服務。
@@ -41,7 +43,8 @@ CHROMIUM="$(node -p "require('playwright').chromium.executablePath()")" URL=http
 | src/main.ts | 遊戲迴圈、輸入、音量、狀態、鏡面相機、光照與攝影。固定 60 Hz 模擬，畫面可降解析度，切到背景或開對話框暫停。 |
 | src/car.ts、src/cockpit.ts | Rapier 射線懸吊、車體、共用車艙、儀表與鏡座。車頭朝局部 −Z，右側為 +X。避免重複的前柱或寬度超過車門的內裝。兩側鏡需留在 A 柱底部，不能用長外伸桿補視角。 |
 | src/world.ts、src/roadside.ts、src/coast.ts | 封閉環線、道路與標線、植被與房屋分區、北岸設施。橫臂和線段共用接點。道路封口需要額外 UV 行。 |
-| src/bridge.ts、src/traffic.ts | 開放式橋面、護欄、號誌與雙向環湖車流。車輛索引按環線每約 3 m 一點換算，變更取樣密度需一起修改速度與停車距離。橋面不可首尾相接。 |
+| src/network.ts、src/junction.ts、tools/network.py | 橋面標高、道路查詢與重置容許值、路口鋪面與導流線。network.py 只改寫 world.json 兩端路口，需傳入 OSM 區塊目錄。 |
+| src/bridge.ts、src/traffic.ts | 升高橋面、橋墩、護欄、號誌與雙向環湖車流。南向車在北端改走單行匝道。車輛索引按環線每約 3 m 一點換算，變更取樣密度需一起修改速度與停車距離。橋面不可首尾相接。 |
 | src/worker.ts、src/terrain.ts | 背景讀取 world.json 和 dem.bin。地圖 X 向東，Y 向上，Z 向南，單位為公尺。標高為 801 × 801 小端序 uint16。 |
 | src/photo.ts | PNG 下載和 IndexedDB。本機照片依網頁來源隔離，localhost 與 GitHub Pages 不共用。 |
 | src/bench.ts、src/comparison.ts | 獨立合成效能測試。Babylon.js 是比較用途，實際遊戲走 Three.js。 |
@@ -56,7 +59,7 @@ CHROMIUM="$(node -p "require('playwright').chromium.executablePath()")" URL=http
 
 ## 尚未解決的風險
 
-- 地形在湖岸人工整平，橋梁使用平面碰撞，未還原橋拱和路面坡度。道路中心線和連通性來自 OSM，路寬、停車位置、號誌、速限、電桿與建物為示意，不能用於導航。更新 OSM 時需確認橋梁 way 26186130 和湖泊 relation 2313174 仍有效。
+- 地形在湖岸人工整平，大橋與引道有實測標高和三角網格碰撞，其他路段地面仍是平的（真實湖岸高出湖面數公尺）。橋墩間距、梁高、顏色、引道坡線為推定。道路中心線和連通性來自 OSM，路寬、停車位置、號誌、速限、電桿與建物為示意，不能用於導航。更新 OSM 時需確認橋梁 way 26186130 和湖泊 relation 2313174 仍有效。
 - AI 沿環線行進，尚不轉入橋面。固定號誌週期與簡化跟車沒有完整路權、換道或事故處理。玩家離道路中心過遠會回到附近道路。建物、樹木和多數路邊設施尚無碰撞。步行無完整角色碰撞。
 - 實機 Safari、Firefox、MacBook 長時間幀率、手把與 4K 相片仍需驗證。相簿無匯出全部或雲端備份。音效為合成引擎音。新裝置預設靜音，音量存 localStorage 的 fuji-volume。
 - 資料授權見 public/ATTRIBUTIONS.md，地理資料和素材不套用程式碼 MIT 授權。未採用 PLATEAU 城市模型，後續先重查富士河口湖町資料覆蓋與授權。

@@ -1,4 +1,6 @@
 import { bridgeRoad } from "./bridge";
+import { junctions } from "./junction";
+import { makePath, groundHeight, flat } from "./network";
 import { poleFrame, cableSpan, pavement, asphaltMaterial } from "./roadside";
 import { lakeside, grassTexture, windows } from "./coast";
 import * as T from "three/webgpu";
@@ -48,11 +50,26 @@ export function build(scene, map, dem) {
     );
   const asphalt = asphaltMaterial();
   scene.add(new T.Mesh(pavement(pts, side), asphalt));
-  const bridge = bridgeRoad(scene, map.bridge, asphalt);
-  const junction = (p) =>
-    p.distanceToSquared(bridge.pts[0]) < 100 ||
-    p.distanceToSquared(bridge.pts.at(-1)) < 100;
-  const nearBridge = (p) => bridge.pts.some((v) => v.distanceToSquared(p) < 49);
+  const centers = map.nodes.map((node) => vec(node.x, 0, node.z));
+  const spaced = (edge) => {
+    const c = new T.CatmullRomCurve3(edge.pts.map(([x, z]) => vec(x, 0, z)));
+    return c.getSpacedPoints(Math.ceil(c.getLength() / 3));
+  };
+  const ring = { id: "ring", pts, side, closed: true };
+  const links = map.edges.map((edge) => makePath(edge.id, spaced(edge)));
+  const bridge = bridgeRoad(scene, map.bridge, asphalt, {
+    abutments: map.abutments,
+    inLake,
+    others: [ring, ...links],
+    junctions: centers,
+  });
+  const paths = [ring, bridge.path, ...links];
+  junctions(scene, asphalt, paths, centers);
+  const junction = (p) => centers.some((c, i) => flat(c, p) < [14, 12, 8][i]);
+  const nearBridge = (p) =>
+    [bridge.path, ...links].some((path) =>
+      path.pts.some((v) => flat(v, p) < 7),
+    );
   function strip(a, b, y, color, dash = false) {
     const uv = [],
       pos = [],
@@ -166,7 +183,7 @@ export function build(scene, map, dem) {
       if (!nearBridge(r)) add(4, r.x, 0.28, r.z, 0.14, 0.8, 0.14);
     }
   }
-  for (const p of bridge.pts)
+  for (const p of [bridge.path, ...links].flatMap((path) => path.pts))
     for (let x = -2; x <= 2; x++)
       for (let z = -2; z <= 2; z++)
         roadCells.add(
@@ -284,6 +301,9 @@ export function build(scene, map, dem) {
   return {
     barriers: [...coast.barriers, ...bridge.barriers],
     bridge,
+    paths,
+    junctions: centers,
+    ground: (p) => groundHeight(p, bridge.path),
     bridgeIndex(p) {
       let id = 0,
         best = Infinity;

@@ -5,12 +5,30 @@ export function signalPhase(t: number, bridge = false) {
   const phase = (t + (bridge ? 16 : 0)) % 32;
   return phase < 12 ? "green" : phase < 15 ? "amber" : "red";
 }
-export function sampleLane(path: Lane, index: number, direction: number) {
+export type Detour = {
+  from: number;
+  to: number;
+  direction: number;
+  pts: T.Vector3[];
+};
+export function sampleLane(
+  path: Lane,
+  index: number,
+  direction: number,
+  detour?: Detour,
+) {
   const { pts, side } = path,
     n = pts.length;
   const a = ((Math.floor(index) % n) + n) % n,
     b = (a + 1) % n;
   const f = index - Math.floor(index);
+  if (
+    detour &&
+    direction === detour.direction &&
+    index >= detour.from &&
+    index <= detour.to
+  )
+    return sampleDetour(path, index, direction, detour);
   const forward = pts[b]
     .clone()
     .sub(pts[a])
@@ -22,7 +40,41 @@ export function sampleLane(path: Lane, index: number, direction: number) {
     .addScaledVector(side[a].clone().lerp(side[b], f), 1.62 * direction);
   return { pos, forward };
 }
-export function trafficModel(path: Lane, junctions: number[], origin: number) {
+// A one-way slip road replaces the ring for one direction. Positions blend
+// from the ring lane to the slip centreline so cars do not jump at either end.
+function sampleDetour(
+  path: Lane,
+  index: number,
+  direction: number,
+  { from, to, pts }: Detour,
+) {
+  const lengths = [0];
+  for (let i = 1; i < pts.length; i++)
+    lengths.push(lengths[i - 1] + pts[i].distanceTo(pts[i - 1]));
+  const u = ((index - from) / (to - from)) * lengths[lengths.length - 1];
+  let i = 1;
+  while (i < pts.length - 1 && lengths[i] < u) i++;
+  const slip = pts[i - 1]
+    .clone()
+    .lerp(pts[i], (u - lengths[i - 1]) / (lengths[i] - lengths[i - 1]));
+  const forward = pts[i]
+    .clone()
+    .sub(pts[i - 1])
+    .normalize()
+    .multiplyScalar(direction);
+  const ring = sampleLane(path, index, direction);
+  const w = Math.min(1, Math.min(index - from, to - index) / 4);
+  return {
+    pos: ring.pos.lerp(slip, w),
+    forward: ring.forward.lerp(forward, w).normalize(),
+  };
+}
+export function trafficModel(
+  path: Lane,
+  junctions: number[],
+  origin: number,
+  detour?: Detour,
+) {
   const n = path.pts.length,
     spacing = 3;
   const cars = Array.from({ length: 48 }, (_, i) => {
@@ -33,7 +85,7 @@ export function trafficModel(path: Lane, junctions: number[], origin: number) {
       index,
       direction,
       speed: 7,
-      ...sampleLane(path, index, direction),
+      ...sampleLane(path, index, direction, detour),
     };
   });
   let time = 0;
@@ -78,7 +130,7 @@ export function trafficModel(path: Lane, junctions: number[], origin: number) {
       car.speed = speeds[i];
       car.index =
         (car.index + (car.direction * car.speed * dt) / spacing + n) % n;
-      Object.assign(car, sampleLane(path, car.index, car.direction));
+      Object.assign(car, sampleLane(path, car.index, car.direction, detour));
     });
   }
   return {

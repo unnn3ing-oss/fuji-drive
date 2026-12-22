@@ -1,0 +1,125 @@
+// Road geometry that does not depend on rendering, so Node can test it.
+import * as T from "three/webgpu";
+
+// Heights in metres above sea level, from the GSI elevation tiles.
+export const LAKE = 830.5;
+export const ABUTMENTS = [837.75, 838.42];
+export const WATER_Y = -0.36;
+const FLAT = 20; // level run beside each junction before the ramp starts
+
+export type Path = {
+  id: string;
+  pts: T.Vector3[];
+  side: T.Vector3[];
+  closed: boolean;
+};
+
+export const flat = (a: T.Vector3, b: T.Vector3) =>
+  Math.hypot(a.x - b.x, a.z - b.z);
+
+export function makePath(id: string, pts: T.Vector3[], closed = false): Path {
+  const n = pts.length;
+  const side = pts.map((_, i) => {
+    const a = pts[closed ? (i - 1 + n) % n : Math.max(0, i - 1)],
+      b = pts[closed ? (i + 1) % n : Math.min(n - 1, i + 1)];
+    return b
+      .clone()
+      .sub(a)
+      .setY(0)
+      .normalize()
+      .applyAxisAngle(new T.Vector3(0, 1, 0), Math.PI / 2);
+  });
+  return { id, pts, side, closed };
+}
+
+/** Raise the bridge path to the measured deck heights. */
+export function raiseDeck(pts: T.Vector3[], abutments: number[][]) {
+  const s = [0];
+  for (let i = 1; i < pts.length; i++)
+    s.push(s[i - 1] + flat(pts[i - 1], pts[i]));
+  const total = s[s.length - 1];
+  const at = abutments.map(([x, z]) => {
+    let best = 0;
+    const p = new T.Vector3(x, 0, z);
+    pts.forEach((v, i) => {
+      if (flat(v, p) < flat(pts[best], p)) best = i;
+    });
+    return s[best];
+  });
+  const [north, south] = ABUTMENTS.map((h) => h - LAKE + WATER_Y);
+  const ease = (t: number) => {
+    const u = Math.min(1, Math.max(0, t));
+    return u * u * (3 - 2 * u);
+  };
+  pts.forEach((p, i) => {
+    const d = s[i];
+    p.y =
+      0.012 +
+      (d < at[0]
+        ? north * ease((d - FLAT) / (at[0] - FLAT))
+        : d > at[1]
+          ? south * ease((total - FLAT - d) / (total - FLAT - at[1]))
+          : north + ((south - north) * (d - at[0])) / (at[1] - at[0]));
+  });
+  return { s, at };
+}
+
+/** Nearest road point by map position; height only breaks ties. */
+export function nearestRoad(p: T.Vector3, paths: Path[]) {
+  let path = paths[0],
+    index = 0,
+    distance = Infinity,
+    score = Infinity;
+  for (const candidate of paths)
+    candidate.pts.forEach((v, i) => {
+      const d = flat(v, p),
+        value = d + Math.abs(v.y + 0.65 - p.y) * 0.5;
+      if (value < score) {
+        score = value;
+        distance = d;
+        path = candidate;
+        index = i;
+      }
+    });
+  return { path, index, distance };
+}
+
+export function tolerance(p: T.Vector3, junctions: T.Vector3[]) {
+  return junctions.some((j) => flat(j, p) <= 20) ? 18 : 8;
+}
+
+/** Deck height under p, or 0 where p is not on the bridge. */
+export function groundHeight(p: T.Vector3, bridge: Path) {
+  let i = 0;
+  bridge.pts.forEach((v, k) => {
+    if (flat(v, p) < flat(bridge.pts[i], p)) i = k;
+  });
+  const q = bridge.pts[i];
+  const across =
+    (p.x - q.x) * bridge.side[i].x + (p.z - q.z) * bridge.side[i].z;
+  // The sidewalk lies on the negative (north-west) side.
+  return flat(p, q) < 7 && across > -5.9 && across < 3.8 ? q.y : 0;
+}
+
+/** Guard rail pieces at a lateral offset, left open where roads meet. */
+export function railSegments(
+  bridge: Path,
+  offset: number,
+  others: Path[],
+  junctions: T.Vector3[],
+) {
+  const out: [T.Vector3, T.Vector3][] = [];
+  const at = (i: number) =>
+    bridge.pts[i].clone().addScaledVector(bridge.side[i], offset);
+  for (let i = 0; i < bridge.pts.length - 1; i++) {
+    const a = at(i),
+      b = at(i + 1);
+    const open = [a, b].some(
+      (p) =>
+        junctions.some((j) => flat(j, p) < 16) ||
+        (p.y < 1 && others.some((o) => o.pts.some((q) => flat(q, p) < 4))),
+    );
+    if (!open) out.push([a, b]);
+  }
+  return out;
+}
