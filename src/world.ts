@@ -1,6 +1,12 @@
 import { bridgeRoad } from "./bridge";
 import { junctions } from "./junction";
-import { makePath, groundHeight, flat, clearOfRoads } from "./network";
+import { makePath, deckAt, flat, clearOfRoads } from "./network";
+import {
+  groundModel,
+  roadColliders,
+  roadNetwork,
+  type Profile,
+} from "./elevation";
 import { poleFrame, cableSpan, pavement, asphaltMaterial } from "./roadside";
 import { lakeside, grassTexture, windows } from "./coast";
 import { markings } from "./markings";
@@ -18,7 +24,7 @@ export function box(parent, w, h, d, x, y, z, color) {
   parent.add(m);
   return m;
 }
-export function build(scene, map, dem) {
+export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
   scene.add(terrain(new Uint16Array(dem)));
   const lake = new T.Shape(map.lake.map(([x, z]) => new T.Vector2(x, -z)));
   const water = new T.Mesh(
@@ -28,39 +34,49 @@ export function build(scene, map, dem) {
   water.position.y = -0.36;
   scene.add(water);
   const grass = grassTexture();
-  grass.repeat.set(760, 530);
+  grass.repeat.setScalar(1 / 14.47);
+  // The plain far from the roads, cut out over the lake: two layers 14 cm
+  // apart cannot be told apart by the depth buffer in the distance.
+  const plain = new T.Shape(
+    [
+      [-5500, -3850],
+      [5500, -3850],
+      [5500, 3850],
+      [-5500, 3850],
+    ].map(([x, z]) => new T.Vector2(x, -z)),
+  );
+  plain.holes.push(new T.Path(lake.getPoints()));
   const land = new T.Mesh(
-    new T.PlaneGeometry(11000, 7700).rotateX(-Math.PI / 2),
+    new T.ShapeGeometry(plain).rotateX(-Math.PI / 2),
     new T.MeshBasicMaterial({ map: grass }),
   );
   land.position.y = -0.5;
   scene.add(land);
-  const curve = new T.CatmullRomCurve3(
-    map.road.map(([x, z]) => vec(x, 0, z)),
-    true,
-  );
-  curve.arcLengthDivisions = 16000;
-  const pts = curve.getSpacedPoints(Math.round(curve.getLength() / 3));
-  pts.pop();
-  const n = pts.length,
-    at = (i) => pts[(i + n) % n],
-    side = pts.map((p, i) =>
-      at(i + 1)
-        .clone()
-        .sub(at(i - 1))
-        .normalize()
-        .applyAxisAngle(vec(0, 1), Math.PI / 2),
-    );
+  const { curve, ring, links, centers } = roadNetwork(map, profile);
+  const { pts, side } = ring,
+    n = pts.length,
+    at = (i) => pts[(i + n) % n];
   const asphalt = asphaltMaterial();
   scene.add(new T.Mesh(pavement(pts, side), asphalt));
-  const centers = map.nodes.map((node) => vec(node.x, 0, node.z));
-  const spaced = (edge) => {
-    const c = new T.CatmullRomCurve3(edge.pts.map(([x, z]) => vec(x, 0, z)));
-    return c.getSpacedPoints(Math.ceil(c.getLength() / 3));
-  };
-  const ring = { id: "ring", pts, side, closed: true };
-  const links = map.edges.map((edge) => makePath(edge.id, spaced(edge)));
+  const heights = new Uint16Array(ground);
+  // The survey alone, for the bridge before all the roads are known.
+  const survey = groundModel(
+    profile.grid,
+    heights,
+    [],
+    undefined,
+    [],
+    map.lake,
+  );
   const bridge = bridgeRoad(scene, map.bridge, asphalt, {
+    heights: profile.paths.bridge,
+    // The land beside the deck, or the ring where it passes lower.
+    floor: (x, z) =>
+      pts.reduce(
+        (low, q) =>
+          Math.hypot(q.x - x, q.z - z) < 14 ? Math.min(low, q.y - 0.08) : low,
+        survey.natural(x, z),
+      ),
     abutments: map.abutments,
     inLake,
     others: [ring, ...links],
@@ -68,6 +84,14 @@ export function build(scene, map, dem) {
   });
   const paths = [ring, bridge.path, ...links];
   junctions(scene, asphalt, paths, centers);
+  const model = groundModel(
+    profile.grid,
+    heights,
+    paths,
+    bridge.path,
+    centers,
+    map.lake,
+  );
   const junction = (p) => centers.some((c, i) => flat(c, p) < [14, 12, 8][i]);
   const nearBridge = (p) =>
     [bridge.path, ...links].some((path) =>
@@ -81,7 +105,7 @@ export function build(scene, map, dem) {
       for (const w of [a, b]) {
         const p = pts[i].clone().addScaledVector(side[i], w);
         uv.push((w + 3.7) / 7.4, i / 3);
-        pos.push(p.x, y, p.z);
+        pos.push(p.x, p.y + y, p.z);
       }
       let j = i * 2,
         k = (j + 2) % (2 * n);
@@ -127,16 +151,7 @@ export function build(scene, map, dem) {
   const start = closest(vec(-384, 0, -321)),
     end = closest(vec(685, 0, -180));
   const coast = lakeside(scene, pts, side, start, end);
-  const gate = scenery(
-    scene,
-    pts,
-    side,
-    closest,
-    inLake,
-    new Uint16Array(dem),
-    paths.flatMap((path) => path.pts),
-    map.lake,
-  );
+  const gate = scenery(scene, paths, closest, inLake, model, profile.grid);
   let seed = 72;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const chunks = new Map<string, any>(),
@@ -153,13 +168,15 @@ export function build(scene, map, dem) {
     chunks.get(key).lists[k].push(transform);
   }
   function tree(x, z) {
-    const s = 4 + random() * 7;
-    add(0, x, 1, z, 0.3, 4, 0.3);
+    const s = 4 + random() * 7,
+      y = model.height(x, z);
+    if (y < -0.3) return; // under water
+    add(0, x, y + 1, z, 0.3, 4, 0.3);
     if (random() < 0.48) {
-      add(6, x, s * 0.59, z, s * 0.33, s * 0.42, s * 0.36);
+      add(6, x, y + s * 0.59, z, s * 0.33, s * 0.42, s * 0.36);
     } else {
-      add(1, x, s * 0.48, z, s * 0.32, s * 0.66, s * 0.32);
-      add(1, x, s * 0.77, z, s * 0.23, s * 0.55, s * 0.23);
+      add(1, x, y + s * 0.48, z, s * 0.32, s * 0.66, s * 0.32);
+      add(1, x, y + s * 0.77, z, s * 0.23, s * 0.55, s * 0.23);
     }
   }
   const wire = [],
@@ -178,7 +195,7 @@ export function build(scene, map, dem) {
   frames.forEach(({ center, arm, anchors }, i) => {
     const { x, z } = center;
     utility.push(
-      new T.Matrix4().makeScale(0.22, 9, 0.22).setPosition(x, 4, z),
+      new T.Matrix4().makeScale(0.22, 9, 0.22).setPosition(x, center.y - 4, z),
       arm,
     );
     anchors.forEach((p, j) => {
@@ -222,7 +239,7 @@ export function build(scene, map, dem) {
     }
     if (i % 2 === 0) {
       const r = p.clone().addScaledVector(side[i], -4);
-      if (!nearBridge(r)) add(4, r.x, 0.28, r.z, 0.14, 0.8, 0.14);
+      if (!nearBridge(r)) add(4, r.x, r.y + 0.28, r.z, 0.14, 0.8, 0.14);
     }
   }
   for (const p of [bridge.path, ...links].flatMap((path) => path.pts))
@@ -241,9 +258,16 @@ export function build(scene, map, dem) {
       !(x > -490 && x < -320 && z > -400 && z < -210)
     ) {
       let h = 3 + Math.floor(random() * 3) * 2;
-      add(2, x, h / 2 - 0.5, z, 9, h, 7);
-      add(3, x, h - 0.25, z, 10, 2.1, 8);
-      add(5, x, h * 0.5, z, 9.1, 1, 7.1);
+      // Set on the lowest corner, so no side of a house floats.
+      const y = Math.min(
+        ...[-4.5, 4.5].flatMap((a) =>
+          [-3.5, 3.5].map((b) => model.height(x + a, z + b)),
+        ),
+      );
+      if (y < -0.3) continue;
+      add(2, x, y + h / 2 - 0.5, z, 9, h, 7);
+      add(3, x, y + h - 0.25, z, 10, 2.1, 8);
+      add(5, x, y + h * 0.5, z, 9.1, 1, 7.1);
     }
   for (let i = 0; i < 10000; i++) {
     let x = random() * 9000 - 4500,
@@ -267,7 +291,7 @@ export function build(scene, map, dem) {
         flowers,
         matrix
           .makeScale(0.91, 0.65 + random() * 0.35, 0.93)
-          .setPosition(x, -0.15, z),
+          .setPosition(x, model.height(x, z) - 0.15, z),
       );
       petals.setColorAt(
         flowers++,
@@ -347,7 +371,13 @@ export function build(scene, map, dem) {
     paint,
     paths,
     junctions: centers,
-    ground: (p) => groundHeight(p, bridge.path),
+    ground: model.surface,
+    walkable: (p) =>
+      deckAt(p, bridge.path) !== undefined ||
+      (!inLake(p.x, p.z) && flat(p, pts[closest(p)]) < 250),
+    // The bridge has its own collider, as narrow as its deck.
+    surface: roadColliders([ring, ...links], centers),
+    model,
     bridgeIndex(p) {
       let id = 0,
         best = Infinity;

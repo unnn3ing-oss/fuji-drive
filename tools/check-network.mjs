@@ -6,7 +6,7 @@ import {
   raiseDeck,
   nearestRoad,
   tolerance,
-  groundHeight,
+  deckAt,
   railSegments,
   girderDepth,
   signalSite,
@@ -86,8 +86,8 @@ for (let i = 1; i < bridge.pts.length; i++)
     "grade at " + i,
   );
 const mid = bridge.pts[Math.floor(bridge.pts.length / 2)];
-assert(groundHeight(mid, bridge) > 6.5);
-assert.equal(groundHeight(V([0, 0]), bridge), 0);
+assert(deckAt(mid, bridge) > 6.5);
+assert.equal(deckAt(V([0, 0]), bridge), undefined);
 
 // Arched girder: deep over the piers, shallow between them and at the ends
 const supports = [0, 1, 2, 3, 4, 5].map(

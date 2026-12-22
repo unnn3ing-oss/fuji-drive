@@ -95,7 +95,9 @@ export function furnish(
     others,
     junctions,
     inLake,
+    floor,
   }: {
+    floor: (x: number, z: number) => number; // land height under the deck
     s: number[];
     at: number[];
     others: Path[];
@@ -109,12 +111,14 @@ export function furnish(
   const piers = [1, 2, 3, 4].map((k) => at[0] + ((at[1] - at[0]) * k) / 5);
   const supports = [at[0], ...piers, at[1]];
   const clear = (i: number) => !junctions.some((j) => flat(j, pts[i]) < 16);
-  const raised = (i: number) => clear(i) && pts[i].y > 0.4;
   const wet = (i: number) => inLake(pts[i].x, pts[i].z);
+  const land = pts.map((p, i) => (wet(i) ? 0 : floor(p.x, p.z)));
+  const raised = (i: number) => clear(i) && pts[i].y - land[i] > 0.4;
   const top = (dy: number) => (i: number) => pts[i].y + dy;
   const soffit = (i: number) => {
-    const depth = wet(i) ? girderDepth(s[i], supports) : pts[i].y + 0.3;
-    return pts[i].y - Math.min(depth, pts[i].y + 0.3);
+    const most = pts[i].y - land[i] + 0.3;
+    const depth = wet(i) ? girderDepth(s[i], supports) : most;
+    return pts[i].y - Math.min(depth, most);
   };
   const add = (geometry: T.BufferGeometry, material: T.Material) =>
     group.add(new T.Mesh(geometry, material));
@@ -209,7 +213,7 @@ export function furnish(
     for (const w of [-KERB, KERB]) {
       const p = offset(i, w),
         q = offset(i + 1, w);
-      if (p.y > 1) barriers.push(beam(p, q, 0.45, 0.001, 0.001, []));
+      if (p.y - land[i] > 1) barriers.push(beam(p, q, 0.45, 0.001, 0.001, []));
     }
     // Girder stiffeners every third segment.
     if (i % 3 === 0 && raised(i) && wet(i))

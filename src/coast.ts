@@ -107,16 +107,24 @@ export function lakeside(
     if ((i - start) % 78 < 9) continue;
     const a = shift(i, -4),
       b = shift(i + 1, -4),
-      p = a.clone().lerp(b, 0.5).setY(0.56);
+      p = a.clone().lerp(b, 0.5);
+    p.y += 0.56;
     const angle = Math.atan2(b.x - a.x, b.z - a.z),
       length = a.distanceTo(b) + 0.04;
-    rails.push(
-      new T.Matrix4()
-        .makeRotationY(angle)
-        .scale(new T.Vector3(0.12, 0.23, length))
-        .setPosition(p),
+    const tilt = new T.Euler(
+      -Math.atan2(b.y - a.y, Math.hypot(b.x - a.x, b.z - a.z)),
+      angle,
+      0,
+      "YXZ",
     );
-    barriers.push({ p, angle, length });
+    rails.push(
+      new T.Matrix4().compose(
+        p,
+        new T.Quaternion().setFromEuler(tilt),
+        new T.Vector3(0.12, 0.23, length),
+      ),
+    );
+    barriers.push({ p: p.clone().setY(p.y - 0.14), angle, length });
   }
   for (const list of [rails]) {
     const mesh = new T.InstancedMesh(new T.BoxGeometry(), white, list.length);

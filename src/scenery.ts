@@ -3,35 +3,12 @@
 // look of portals are estimated from street photos.
 import * as T from "three/webgpu";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { hillside } from "./hills";
+import { groundGeometry } from "./ground";
+import { grassTexture } from "./coast";
+import { TUNNELS } from "./tunnels";
+import type { GroundModel, Profile } from "./elevation";
+import type { Path } from "./network";
 
-// Portals of every tunnel on the route, from OpenStreetMap, in ring order.
-export const TUNNELS: [number, number][][] = [
-  [
-    [-2691, 1012],
-    [-2471, 957],
-  ],
-  [
-    [-2346, 865],
-    [-2018, 763],
-  ],
-  [
-    [-1582, 773],
-    [-1553, 811],
-  ],
-  [
-    [500, -293],
-    [673, -361],
-  ], // Nagasaki tunnel
-  [
-    [1540, 771],
-    [1511, 727],
-  ],
-  [
-    [2037, 1482],
-    [2016, 1518],
-  ],
-];
 const INNER = 4.7, // half width of the bore
   WALL = 2.4,
   CROWN = 5.6;
@@ -98,16 +75,71 @@ function loft(rows: T.Vector3[][]) {
   return flatShaded;
 }
 
+/** World-space texture and baked shade, so tunnel mounds match the land. */
+function grassed(g: T.BufferGeometry) {
+  const p = g.attributes.position,
+    n = g.attributes.normal,
+    uv: number[] = [],
+    color: number[] = [];
+  for (let i = 0; i < p.count; i++) {
+    const flat = Math.abs(n.getY(i)) > 0.5;
+    uv.push(
+      (flat ? p.getX(i) : p.getX(i) + p.getZ(i)) / 14.47,
+      (flat ? p.getZ(i) : p.getY(i)) / 14.47,
+    );
+    const steep = Math.min(1, (1 - Math.abs(n.getY(i))) * 2);
+    color.push(1 - 0.25 * steep, 1 - 0.15 * steep, 1 - 0.2 * steep);
+  }
+  g.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
+  g.setAttribute("color", new T.Float32BufferAttribute(color, 3));
+  return g;
+}
+
+function groundMeshes(
+  { tiles, shelves, trees, walls }: ReturnType<typeof groundGeometry>,
+  grass: T.Material,
+) {
+  const group = new T.Group();
+  const stone = new T.MeshLambertMaterial({
+      color: 0x8f9088,
+      side: T.DoubleSide,
+    }),
+    needles = new T.MeshLambertMaterial({ color: 0x31502c });
+  const geometry = (position: number[]) => {
+    const g = new T.BufferGeometry();
+    g.setAttribute("position", new T.Float32BufferAttribute(position, 3));
+    return g;
+  };
+  for (const tile of [...tiles, ...shelves]) {
+    const g = geometry(tile.land);
+    g.setAttribute("uv", new T.Float32BufferAttribute(tile.uv, 2));
+    g.setAttribute("color", new T.Float32BufferAttribute(tile.color, 3));
+    group.add(new T.Mesh(g, grass));
+  }
+  for (const wall of walls) {
+    const g = geometry(wall);
+    g.computeVertexNormals();
+    group.add(new T.Mesh(g, stone));
+  }
+  const cone = new T.ConeGeometry(1, 1, 6);
+  for (const list of trees) {
+    const mesh = new T.InstancedMesh(cone, needles, list.length);
+    list.forEach((m, i) => mesh.setMatrixAt(i, m));
+    group.add(mesh);
+  }
+  return group;
+}
+
 export function scenery(
   scene: T.Scene,
-  pts: T.Vector3[],
-  side: T.Vector3[],
+  paths: Path[], // ring, bridge, then the link roads
   closest: (p: T.Vector3) => number,
   inLake: (x: number, z: number) => boolean,
-  dem: Uint16Array,
-  roads: T.Vector3[],
-  lake: number[][],
+  model: GroundModel,
+  grid: Profile["grid"],
 ) {
+  const [ring, , ...links] = paths,
+    { pts, side } = ring;
   const n = pts.length,
     wrap = (i: number) => ((i % n) + n) % n;
   const index = ([x, z]: [number, number]) => closest(new T.Vector3(x, 0, z));
@@ -120,7 +152,11 @@ export function scenery(
       side: T.DoubleSide,
     }),
     lining = new T.MeshBasicMaterial({ color: 0x4a4c4b, side: T.DoubleSide }),
-    green = lambert(0x5d7e45),
+    green = new T.MeshBasicMaterial({
+      map: grassTexture(),
+      vertexColors: true,
+      side: T.DoubleSide,
+    }),
     brown = lambert(0x6b4535),
     paving = lambert(0x9c7f70);
   // Pieces are gathered by material and drawn as one mesh per tunnel.
@@ -130,13 +166,18 @@ export function scenery(
     parts.get(m)!.push(g.index ? g.toNonIndexed() : g);
   };
   function flush() {
-    for (const [m, list] of parts)
+    for (const [m, list] of parts) {
+      if (m === green) list.forEach(grassed);
       group.add(new T.Mesh(mergeGeometries(list), m));
+    }
     parts.clear();
   }
   const barriers: { p: T.Vector3; angle: number; length: number }[] = [];
   const at = (i: number, w: number, y: number) =>
-    pts[wrap(i)].clone().addScaledVector(side[wrap(i)], w).setY(y);
+    pts[wrap(i)]
+      .clone()
+      .addScaledVector(side[wrap(i)], w)
+      .setY(pts[wrap(i)].y + y);
   function wall(i: number, w: number) {
     const a = at(i, w, 0.42),
       b = at(i + 1, w, 0.42);
@@ -151,8 +192,10 @@ export function scenery(
     const [a, b] = portals.map(index).sort((m, n) => m - n);
     return pts.slice(a, b + 1);
   });
-  const hill = hillside(dem, roads, lake, bored);
-  group.add(hill.group);
+  const grass = green;
+  group.add(
+    groundMeshes(groundGeometry(model, grid, [ring, ...links], bored), grass),
+  );
   const bores: number[][] = [];
   // Tunnels: lining, portals and the mountain they run through.
   const joint = new T.MeshBasicMaterial({
@@ -173,13 +216,13 @@ export function scenery(
     const cover = (i: number) =>
       [-44, -34, -26, -18, -11, -6, 0, 6, 11, 18, 26, 34, 44].map((w) => {
         const p = at(i, w, 0);
-        const h = hill.natural(p.x, p.z);
-        const least = Math.abs(w) <= 6 ? 11 : Math.abs(w) <= 11 ? 8 : -0.5;
-        const most = Math.abs(w) <= 18 ? 14 : 3 + (Math.abs(w) - 9) * 0.8;
-        return [w, Math.min(most, Math.max(least, h || -0.5))] as [
-          number,
-          number,
-        ];
+        // Its outer edges tuck under the ground drawn there.
+        if (Math.abs(w) >= 26)
+          return [w, model.height(p.x, p.z) - p.y - 0.5] as [number, number];
+        const h = model.natural(p.x, p.z) - p.y;
+        const least =
+          Math.abs(w) <= 6 ? 11 : Math.abs(w) <= 11 ? 8 : Math.min(-0.5, h);
+        return [w, Math.min(14, Math.max(least, h - 0.5))] as [number, number];
       });
     add(loft(range.map((i) => section(i, arch(INNER, WALL, CROWN)))), lining);
     add(loft(range.map((i) => section(i, cover(i)))), green);
@@ -199,7 +242,13 @@ export function scenery(
         ),
       );
       const mound = cover(i);
-      const end = new T.Shape(mound.map(([x, y]) => new T.Vector2(x, y)));
+      // Down to below the lowest ground beside the portal.
+      const foot = Math.min(-1, ...mound.map(([, y]) => y)) - 0.5;
+      const end = new T.Shape(
+        [...mound, [44, foot], [-44, foot]].map(
+          ([x, y]) => new T.Vector2(x, y),
+        ),
+      );
       end.holes.push(
         new T.Path(
           [
@@ -222,7 +271,7 @@ export function scenery(
         add(
           new T.ShapeGeometry(shape)
             .applyMatrix4(turn)
-            .translate(pts[wrap(i)].x, 0, pts[wrap(i)].z),
+            .translate(pts[wrap(i)].x, pts[wrap(i)].y, pts[wrap(i)].z),
           material,
         );
     }
@@ -267,14 +316,24 @@ export function scenery(
         new T.Matrix4()
           .makeRotationY(angle)
           .scale(new T.Vector3(0.09, 0.09, length))
-          .setPosition(a.clone().lerp(b, 0.5).setY(y)),
+          .setPosition(
+            a
+              .clone()
+              .lerp(b, 0.5)
+              .setY(a.y + y),
+          ),
       );
     for (const t of [0, 0.5])
       rails.push(
         new T.Matrix4()
           .makeRotationY(angle)
           .scale(new T.Vector3(t ? 0.06 : 0.13, 1.1, t ? 0.06 : 0.13))
-          .setPosition(a.clone().lerp(b, t).setY(0.55)),
+          .setPosition(
+            a
+              .clone()
+              .lerp(b, t)
+              .setY(a.y + 0.55),
+          ),
       );
     wall(i, lakeward * 5.9);
   }
@@ -285,8 +344,17 @@ export function scenery(
   group.add(posts);
 
   /** Keep poles, trees and houses out of the hill. */
+  const raised = (x: number, z: number) => {
+    const near = model.nearest(x, z, 80);
+    if (!near || near.distance < 8) return false;
+    // In a hill, or hard behind a retaining wall.
+    return (
+      model.height(x, z) - near.y > 0.5 ||
+      (near.distance < 17 && model.natural(x, z) - near.y > 2)
+    );
+  };
   const covered = (x: number, z: number) =>
-    hill.raised(x, z) ||
+    raised(x, z) ||
     bores.some((range) =>
       range.some(
         (i) => Math.hypot(pts[wrap(i)].x - x, pts[wrap(i)].z - z) < 26,

@@ -30,7 +30,7 @@ async function start() {
     worker.onerror = reject;
     worker.postMessage(new URL(".", location.href).href);
   });
-  const { map, dem } = await data;
+  const { map, profile, dem, ground } = await data;
   worker.terminate();
   if (param.has("bench")) return (await import("./bench")).run(map, dem, param);
   const adapter = param.has("gl")
@@ -53,7 +53,7 @@ async function start() {
   document.body.append(renderer.domElement);
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera(64, 1, 0.06, 48000);
-  const road: any = build(scene, map, dem);
+  const road: any = build(scene, map, dem, profile, ground);
   const traffic = installTraffic(scene, road, road.closest(vec(-384, 0, -321)));
   road.flow = traffic.flow;
   const picker = $("#car") as HTMLSelectElement;
@@ -479,9 +479,7 @@ async function start() {
         const floor = road.ground(p);
         if (
           Math.abs(floor + 1.62 - walk.y) < 0.6 &&
-          (floor > 0 ||
-            (!road.inLake(p.x, p.z) &&
-              p.distanceTo(road.at(road.closest(p))) < 250)) &&
+          road.walkable(p) &&
           p.distanceTo(v.car.position) > 1.5
         )
           walk.copy(p).setY(floor + 1.62);

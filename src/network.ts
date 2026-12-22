@@ -33,7 +33,11 @@ export function makePath(id: string, pts: T.Vector3[], closed = false): Path {
 }
 
 /** Raise the bridge path to the measured deck heights. */
-export function raiseDeck(pts: T.Vector3[], abutments: number[][]) {
+export function raiseDeck(
+  pts: T.Vector3[],
+  abutments: number[][],
+  measured = false, // the approaches already carry surveyed heights
+) {
   const s = [0];
   for (let i = 1; i < pts.length; i++)
     s.push(s[i - 1] + flat(pts[i - 1], pts[i]));
@@ -53,6 +57,10 @@ export function raiseDeck(pts: T.Vector3[], abutments: number[][]) {
   };
   pts.forEach((p, i) => {
     const d = s[i];
+    if (measured && (d < at[0] || d > at[1])) {
+      p.y += 0.012;
+      return;
+    }
     p.y =
       0.012 +
       (d < at[0]
@@ -90,8 +98,8 @@ export function tolerance(p: T.Vector3, junctions: T.Vector3[]) {
   return junctions.some((j) => flat(j, p) <= 20) ? 18 : 8;
 }
 
-/** Deck height under p, or 0 where p is not on the bridge. */
-export function groundHeight(p: T.Vector3, bridge: Path) {
+/** Deck height under p, or undefined where p is not on the bridge. */
+export function deckAt(p: T.Vector3, bridge: Path) {
   let i = 0;
   bridge.pts.forEach((v, k) => {
     if (flat(v, p) < flat(bridge.pts[i], p)) i = k;
@@ -99,7 +107,7 @@ export function groundHeight(p: T.Vector3, bridge: Path) {
   const q = bridge.pts[i];
   const across =
     (p.x - q.x) * bridge.side[i].x + (p.z - q.z) * bridge.side[i].z;
-  return flat(p, q) < 7 && Math.abs(across) < 5.8 ? q.y : 0;
+  return flat(p, q) < 7 && Math.abs(across) < 5.8 ? q.y : undefined;
 }
 
 /** Whether a roadside post at p stands clear of every carriageway. */
@@ -123,7 +131,9 @@ export function railSegments(
     const open = [a, b].some(
       (p) =>
         junctions.some((j) => flat(j, p) < 16) ||
-        (p.y < 1 && others.some((o) => o.pts.some((q) => flat(q, p) < 4))),
+        others.some((o) =>
+          o.pts.some((q) => flat(q, p) < 4 && Math.abs(q.y - p.y) < 1.5),
+        ),
     );
     if (!open) out.push([a, b]);
   }

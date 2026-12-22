@@ -12,8 +12,14 @@ export function junctionPad(center: T.Vector3, paths: Path[], radius: number) {
   for (const path of paths)
     path.pts.forEach((p, i) => {
       if (Math.abs(flat(p, center) - radius) > 1.6) return;
-      for (const w of [-half, half])
-        edge.push(p.clone().addScaledVector(path.side[i], w));
+      for (const w of [-half, half]) {
+        const q = p.clone().addScaledVector(path.side[i], w);
+        // A corner inside another road's surface would notch the outline.
+        const buried = paths.some(
+          (other) => other !== path && other.pts.some((o) => flat(o, q) < 3.4),
+        );
+        if (!buried) edge.push(q);
+      }
     });
   edge.sort(
     (a, b) =>
@@ -26,7 +32,7 @@ export function junctionPad(center: T.Vector3, paths: Path[], radius: number) {
     color = [],
     index = [];
   for (const p of all) {
-    position.push(p.x, -0.006, p.z);
+    position.push(p.x, p.y - 0.006, p.z);
     uv.push(p.x / 3, p.z / 3);
     color.push(0.93, 0.93, 0.93);
   }
@@ -98,10 +104,12 @@ export function guides(ring: Path, bridge: Path, center: T.Vector3) {
     new T.QuadraticBezierCurve3(deck, center, end);
   const main = curve(straight),
     branch = curve(turn);
-  const bar = (a: T.Vector3, b: T.Vector3, width: number) =>
+  const bar = (a: T.Vector3, b: T.Vector3, width: number) => {
+    const middle = a.clone().lerp(b, 0.5);
+    middle.y += 0.026;
     out.push(
       new T.Matrix4().compose(
-        a.clone().lerp(b, 0.5).setY(0.026),
+        middle,
         new T.Quaternion().setFromAxisAngle(
           new T.Vector3(0, 1, 0),
           Math.atan2(b.x - a.x, b.z - a.z),
@@ -109,6 +117,7 @@ export function guides(ring: Path, bridge: Path, center: T.Vector3) {
         new T.Vector3(width, 0.008, a.distanceTo(b)),
       ),
     );
+  };
   for (const c of [main, branch]) {
     const steps = Math.round(c.getLength() / 1.5);
     for (let i = 0; i < steps; i += 2)

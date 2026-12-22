@@ -1,4 +1,5 @@
 import * as T from "three/webgpu";
+import { lift } from "./elevation";
 import { pavement } from "./roadside";
 import { furnish } from "./bridgework";
 import {
@@ -26,7 +27,11 @@ export function bridgeRoad(
     others,
     junctions,
     inLake,
+    heights,
+    floor,
   }: {
+    heights: number[]; // surveyed altitudes along the bridge
+    floor: (x: number, z: number) => number;
     abutments: number[][];
     inLake: (x: number, z: number) => boolean;
     others: Path[];
@@ -41,11 +46,19 @@ export function bridgeRoad(
     curve.getSpacedPoints(Math.ceil(curve.getLength() / 3)),
   );
   const { pts, side } = path;
-  const { s, at } = raiseDeck(pts, abutments);
+  lift(pts, heights);
+  const { s, at } = raiseDeck(pts, abutments, true);
   const group = new T.Group();
   scene.add(group);
   group.add(new T.Mesh(pavement(pts, side, false), material));
-  const barriers = furnish(group, path, { s, at, others, junctions, inLake });
+  const barriers = furnish(group, path, {
+    s,
+    at,
+    others,
+    junctions,
+    inLake,
+    floor,
+  });
   // Physics surface: road and both sidewalks in one ribbon.
   const vertices = [],
     triangles = [];
@@ -133,7 +146,9 @@ export function installTraffic(scene, road, origin) {
       new T.MeshBasicMaterial({ color: 0xf4f4ee }),
     );
     line.position.set(stop.x, stop.y + 0.035, stop.z);
+    line.rotation.order = "YXZ";
     line.rotation.y = yaw;
+    line.rotation.x = Math.atan2(node.y - from.y, STOP_LINE);
     const pair = new T.Group();
     pair.position.copy(node);
     for (const o of [root, line]) o.position.sub(node);
