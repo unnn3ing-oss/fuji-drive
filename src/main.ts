@@ -249,7 +249,7 @@ async function start() {
   $("#close").onclick = () => dialog.close();
   $("#help").onclick = () =>
     show(
-      '<h2>湖畔自駕</h2>W 加速　S 煞車　A / D 轉向　空白鍵 手煞車<br>P 停車　R 倒車　N 空檔　Shift+D 前進<br>拖曳環顧　V 切換視角　T 回正　E 上下車（先停穩入 P 檔）<br>步行 WASD　C 攝影　L 湖畔　G 回車旁　F 面向富士山　B 景深　[ ] 對焦　滾輪變焦　＋ / − 曝光　Enter 拍照　Shift+Enter 4K<br>Q / Z 左右方向燈　H 車燈　J 雨刷　手把左搖桿、RT 油門、LT 煞車<br>F3 效能　Esc 暫停　點景點快速移動<br><a href="?bench=three">Three.js 測試</a>　<a href="?bench=babylon">Babylon.js 測試</a>',
+      '<h2>湖畔自駕</h2>W 加速　S 煞車　A / D 轉向　空白鍵 手煞車<br>P 停車　R 倒車　N 空檔　Shift+D 前進（D、R 放開煞車會緩慢蠕行，換檔前按住 S 停穩）<br>拖曳環顧　V 切換視角　T 回正　E 上下車（先停穩入 P 檔）<br>步行 WASD　C 攝影　L 湖畔　G 回車旁　F 面向富士山　B 景深　[ ] 對焦　滾輪變焦　＋ / − 曝光　Enter 拍照　Shift+Enter 4K<br>Q / Z 左右方向燈　H 車燈　J 雨刷　手把左搖桿、RT 油門、LT 煞車<br>F3 效能　Esc 暫停　點景點快速移動<br><a href="?bench=three">Three.js 測試</a>　<a href="?bench=babylon">Babylon.js 測試</a>',
     );
   $("#album").onclick = () => {
     show("讀取中…");
