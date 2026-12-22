@@ -10,6 +10,7 @@ import {
   type Path,
 } from "./network";
 import { trafficModel } from "./traffic";
+import { buildExterior } from "./vehicles";
 const up = new T.Vector3(0, 1, 0),
   forward = new T.Vector3(0, 0, 1);
 // 7.4 m of road with a 2 m sidewalk on each side, after street photos.
@@ -75,8 +76,7 @@ export function installTraffic(scene, road, origin) {
   const lamps = [];
   const signalGroup = new T.Group();
   scene.add(signalGroup);
-  const dark = new T.MeshLambertMaterial({ color: 0x27313b }),
-    steel = new T.MeshLambertMaterial({ color: 0x8b9296 }),
+  const steel = new T.MeshLambertMaterial({ color: 0x8b9296 }),
     casing = new T.MeshLambertMaterial({ color: 0x565d63 });
   const lens = new T.CircleGeometry(0.15, 16);
   function signal(from: T.Vector3, onBridge: boolean) {
@@ -127,43 +127,12 @@ export function installTraffic(scene, road, origin) {
   signal(road.at(at + back), false);
   signal(bridge.pts[back], true);
   const cars = flow.cars.map((car, i) => {
-    const mesh = new T.Group();
-    const body = new T.MeshLambertMaterial({
-      color: [0xc44d32, 0xf0eada, 0x397398, 0x929796, 0x372f39][i % 5],
+    const { group, rearLamps } = buildExterior(car.model, {
+      detail: "low",
+      paint: [undefined, 0xf0eada, 0x2b3036, 0x8d9296, 0x7d2b22][i % 5],
     });
-    function part(x, y, z, w, h, l, m) {
-      const p = new T.Mesh(new T.BoxGeometry(w, h, l), m);
-      p.position.set(x, y, z);
-      mesh.add(p);
-      return p;
-    }
-    part(0, 0.53, 0, 1.73, 0.73, 4.05, body);
-    part(0, 1.13, 0.16, 1.53, 0.55, 2.48, dark);
-    part(0, 1.44, 0.16, 1.6, 0.1, 2.55, body);
-    const rear = new T.MeshBasicMaterial({ color: 0xb62927 });
-    for (const s of [-1, 1]) {
-      part(s * 0.61, 0.68, 2.04, 0.37, 0.15, 0.05, rear);
-      part(
-        s * 0.61,
-        0.68,
-        -2.04,
-        0.37,
-        0.15,
-        0.05,
-        new T.MeshBasicMaterial({ color: 0xffefca }),
-      );
-      for (const z of [-1.28, 1.28]) {
-        const wheel = new T.Mesh(
-          new T.CylinderGeometry(0.305, 0.305, 0.24, 12),
-          dark,
-        );
-        wheel.rotation.z = Math.PI / 2;
-        wheel.position.set(s * 0.79, 0.3, z);
-        mesh.add(wheel);
-      }
-    }
-    scene.add(mesh);
-    return { mesh, rear, car };
+    scene.add(group);
+    return { mesh: group, rearLamps, car };
   });
   function update(view) {
     signalGroup.visible = bridge.group.visible =
@@ -173,12 +142,12 @@ export function installTraffic(scene, road, origin) {
       lamp.material.color.set(
         flow.phase(onBridge) === phase ? color : 0x252e33,
       );
-    for (const { mesh, rear, car } of cars) {
+    for (const { mesh, rearLamps, car } of cars) {
       mesh.visible = view.distanceToSquared(car.pos) < 380 ** 2;
       if (!mesh.visible) continue;
       mesh.position.copy(car.pos);
       mesh.rotation.y = Math.atan2(-car.forward.x, -car.forward.z);
-      rear.color.set(car.speed < 4 ? 0xff3920 : 0xb62927);
+      rearLamps.emissive.set(car.speed < 4 ? 0xff1a10 : 0x330000);
     }
   }
   return { flow, update };

@@ -32,8 +32,9 @@ try {
     );
     console.log(await page.locator("pre").innerText());
     await press("F3");
-    assert.match(await page.locator("header").innerText(), /v0\.3\.3/);
+    assert.match(await page.locator("header").innerText(), /v0\.3\.4/);
     await page.screenshot({ path: "/tmp/drive.png" });
+    assert.equal(await page.locator("#car option").count(), 4);
     await page.locator("#level").fill("24");
     assert.equal(await page.locator("#percent").textContent(), "24%");
     assert.equal(
@@ -81,6 +82,13 @@ try {
     );
     await page.keyboard.up("w");
     await page.screenshot({ path: "/tmp/bridge.png" });
+    await page.selectOption("#car", "offroad");
+    await page.waitForURL(/car=offroad/);
+    await page.waitForSelector("#loading", {
+      state: "detached",
+      timeout: 90000,
+    });
+    assert.equal(await page.locator("#car").inputValue(), "offroad");
   }
   assert.deepEqual(errors, []);
 } finally {
