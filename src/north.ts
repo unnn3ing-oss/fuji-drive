@@ -117,6 +117,15 @@ export function northJunction(
     sign("parting", x, z, [u - x, v - z]);
   }
 
+  // The dark fence along the far side of the gravel.
+  for (let d = 34; d < 130; d += 2.5) {
+    const [a, b] = [d, d + 2.5].map((k) => spot(...northAt(k, 12.4)));
+    if (paved(a.x, a.z, 0.3) || paved(b.x, b.z, 0.3)) continue;
+    for (const y of [0.55, 0.85]) beam(a, b, y, 0.08, 0.06, black);
+    box(a.clone().setY(a.y + 0.5), 0.13, 1, 0.13, 0, black);
+    block(a, b);
+  }
+
   // Equipment cabinets on the large island.
   for (const [x, z, h] of [
     [1636.5, 534, 1.5],

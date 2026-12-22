@@ -327,7 +327,7 @@ export function signalApproaches(
       onBridge: true,
     }),
     // Two lanes: straight on, and the one waiting to turn right.
-    make(bridge, back(stops.bridge), -1, north, { width: 6.2, across: 0 }),
+    make(bridge, back(stops.bridge), -1, north, { width: 0, across: 0 }),
     ...signals.flatMap(({ index, setback }) =>
       [1, -1].map((direction, k) =>
         make(

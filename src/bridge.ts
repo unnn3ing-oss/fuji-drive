@@ -184,6 +184,8 @@ export function installTraffic(scene, road, origin) {
     line.rotation.order = "YXZ";
     line.rotation.y = yaw;
     const pair = new T.Group();
+    // Nothing is painted where the street photos show no stop line.
+    line.visible = width > 0;
     pair.position.copy(node);
     for (const o of [root, line]) o.position.sub(node);
     pair.add(root, line);

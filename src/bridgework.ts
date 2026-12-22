@@ -169,7 +169,7 @@ export function furnish(
   // Beside the widened north approach the hill side has a bare kerb and
   // gravel: no footway and no fence.
   const bare = (i: number, sign: number) =>
-    sign > 0 && flat(pts[i], junctions[0]) < 100;
+    sign > 0 && flat(pts[i], junctions[0]) < 135;
   for (const sign of [-1, 1]) {
     const w = (v: number) => (i: number) => (v + out(i, sign)) * sign;
     add(
@@ -258,19 +258,23 @@ export function furnish(
     const shift = (k: number) => northShift(flat(junctions[0], pts[k]));
     for (const w of [-3.25, 3.25]) {
       const at = (k: number) => offset(k, w + (w > 0 ? shift(k) : 0));
+      // Inside the north junction only the lake side keeps its edge line.
+      if (w > 0 && flat(junctions[0], pts[i]) < 22) continue;
       beam(at(i), at(i + 1), 0.022, 0.15, 0.01, lists.paint);
     }
     // Solid orange centre line with flexible posts, outside the hatched ends.
     const north = flat(junctions[0], a);
     const widened = north < HATCH[1] - 1;
-    beam(
-      offset(i, shift(i)),
-      offset(i + 1, shift(i + 1)),
-      0.024,
-      0.3,
-      0.01,
-      lists.orange,
-    );
+    // The centre line stops at the junction's mouth.
+    if (north > 22)
+      beam(
+        offset(i, shift(i)),
+        offset(i + 1, shift(i + 1)),
+        0.024,
+        0.3,
+        0.01,
+        lists.orange,
+      );
     if (!widened) {
       if (i % 3 === 0) {
         block(lists.post, a.clone().setY(a.y + 0.38), i, 0.1, 0.75, 0.1);
@@ -327,7 +331,7 @@ export function furnish(
     )) {
       // White parapet on the bridge only; a dark fence carries on south.
       const along = s[nearest(sign, a)];
-      if (along > at[1] || (sign > 0 && flat(a, junctions[0]) < 100)) continue;
+      if (along > at[1] || (sign > 0 && flat(a, junctions[0]) < 135)) continue;
       // The northern approach has a dark two-rail fence instead.
       if (along < at[0]) {
         barriers.push(beam(a, b, 0.8, 0.1, 0.1, []));
