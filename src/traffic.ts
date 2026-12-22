@@ -277,7 +277,7 @@ export function trafficModel(
     const pocket = lane(
       "pocket",
       tail
-        .slice(3)
+        .slice(3, -2)
         .map((i) =>
           offset(branch.bridge, i, 1).addScaledVector(
             branch.bridge.side[i],
@@ -285,13 +285,17 @@ export function trafficModel(
           ),
         ),
     );
+    // It waits short of the hatched wedge.
     const northR = (lanes.northR = connector("northR", north, pocket));
     northR.pts = [...northR.pts, ...pocket.pts.slice(1)];
     northR.at = lane("northR", northR.pts).at;
     north.next = [northS, northR];
-    for (const l of [northS, northR])
+    for (const [l, end] of [
+      [northS, CUT],
+      [northR, CUT + 2],
+    ] as const)
       l.stops.push({
-        s: length(l) - (NORTH_STOPS.bridge - CUT * 3),
+        s: length(l) - (NORTH_STOPS.bridge - end * 3),
         bridge: false,
         gate: "main",
       });

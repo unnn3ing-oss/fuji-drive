@@ -242,11 +242,23 @@ export const NORTH = {
       [1628.9, 545.3],
     ],
   ] as Point[][],
-  // Hatched wedge on the centre line, pointed towards the bridge.
+  // Hatched wedge inside the junction, measured off rectified street photos:
+  // straight beside the through lane, curved towards the turning traffic.
   wedge: [
-    [1608.6, 546.4],
-    [1616.8, 537.9],
-    [1619, 539],
+    northAt(18, 0),
+    northAt(8, 0),
+    northAt(-3, 0),
+    northAt(-3, 2.3),
+    northAt(3, 2.3),
+    northAt(9, 1.8),
+    northAt(14, 0.9),
+  ] as Point[],
+  // Gravel on the hill side of the approach, between its kerb and the ring.
+  verge: [
+    ...[34, 46, 58, 70, 82, 94, 106, 118, 130].map((d) =>
+      northAt(d, 3.9 + northShift(d)),
+    ),
+    ...[130, 118, 106, 94, 82, 70, 58, 46, 34].map((d) => northAt(d, 12.5)),
   ] as Point[],
   // Edge line and hatched band along island kerbs; `out` picks the island side.
   bands: [
@@ -267,14 +279,14 @@ export const NORTH = {
   ] as { edge: Point[]; out: number }[],
   // Dashed guide lines: start, control and end of each curve.
   guides: [
-    // The two right turns out of the waiting lane into the slip.
-    [northAt(24, 0.1), [1616, 540], [1629.8, 545.4]],
-    [northAt(24, 2.9), [1616, 546], [1627, 549.6]],
+    // The two sides of the right turn into the slip, swung wide as painted.
+    [northAt(13, 2.7), northAt(-4, 3.5), [1629.8, 545.4]],
+    [northAt(16, 5.4), northAt(2, 7), [1627, 549.6]],
     // Left from the ring leg onto the bridge.
     [[1619, 556], [1611, 549], northAt(23, 6.2)],
     // The main road carried across the mouths: its edge and its centre.
     [northAt(13, 6.2), [1618.5, 546], [1629.7, 531.1]],
-    [northAt(23, 3), [1612, 545], [1626.5, 529.8]],
+    [northAt(23, 3), northAt(2, 3.1), [1626.5, 529.8]],
   ] as Point[][],
   lines: [
     [

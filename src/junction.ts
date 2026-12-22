@@ -374,7 +374,13 @@ export function junctions(
 
   // North junction.
   solid.push(...NORTH.lines, NORTH.goreBase);
-  paint.hatch(NORTH.wedge, Math.atan2(0.15, -1), 1.2, 0.4);
+  // The gravel beside the approach.
+  scene.add(
+    new T.Mesh(
+      area(NORTH.verge, height, 0.035),
+      new T.MeshLambertMaterial({ color: 0x77776f }),
+    ),
+  );
   const dashes = roadPaint(height);
   for (const [a, b, c] of NORTH.guides) {
     const bend = new T.QuadraticBezierCurve(
@@ -384,7 +390,7 @@ export function junctions(
     );
     dashes.line(
       bend.getSpacedPoints(24).map((p): Point => [p.x, p.y]),
-      LINES.guide,
+      { width: 0.2, dash: 2.4, gap: 2.4 },
     );
   }
   // The road edge lines on both sides frame the gore; only its base is drawn.
@@ -445,6 +451,7 @@ export function junctions(
       0.48,
     );
 
+  dashes.hatch(NORTH.wedge, [0.72, -0.694], { pitch: 1.4 });
   for (const stroke of snapLines(solid, 0.6)) dashes.line(stroke, LINES.edge);
   scene.add(
     new T.Mesh(
