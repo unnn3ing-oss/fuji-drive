@@ -5,7 +5,7 @@ import * as T from "three/webgpu";
 import { builder, canvas } from "./furniture";
 import { inPolygon, type Path } from "./network";
 import { roadSign, type Face } from "./markings";
-import { NORTH, northAt } from "./rules";
+import { NORTH, northAt, northShift } from "./rules";
 
 /** How far up the eastern arm the wall runs from the junction, in metres. */
 const REACH = 170;
@@ -117,10 +117,41 @@ export function northJunction(
     sign("parting", x, z, [u - x, v - z]);
   }
 
+  // Gravel on the hill side of the approach, only where there is no road or
+  // walk: the ring closes in on the bridge and leaves a narrowing wedge.
+  const stones: number[] = [];
+  const free = (p: T.Vector3) => !paved(p.x, p.z, 1.2);
+  for (let d = 34; d < 130; d += 2) {
+    const inner = (k: number) => 3.9 + northShift(k);
+    for (let n = 0; n < 16; n++) {
+      const [a, b, c, e] = [
+        [d, n],
+        [d + 2, n],
+        [d + 2, n + 1],
+        [d, n + 1],
+      ].map(([k, m]) =>
+        spot(...northAt(k, inner(k) + ((12.5 - inner(k)) * m) / 16), 0.012),
+      );
+      if (![a, b, c, e].every(free)) continue;
+      for (const [p, q, r] of [
+        [a, b, c],
+        [a, c, e],
+      ]) {
+        // Wound to face up.
+        const up = new T.Triangle(p, q, r).getNormal(new T.Vector3()).y > 0;
+        for (const v of up ? [p, q, r] : [p, r, q]) stones.push(v.x, v.y, v.z);
+      }
+    }
+  }
+  const gravel = new T.BufferGeometry();
+  gravel.setAttribute("position", new T.Float32BufferAttribute(stones, 3));
+  gravel.computeVertexNormals();
+  scene.add(new T.Mesh(gravel, new T.MeshLambertMaterial({ color: 0x77776f })));
+
   // The dark fence along the far side of the gravel.
   for (let d = 34; d < 130; d += 2.5) {
     const [a, b] = [d, d + 2.5].map((k) => spot(...northAt(k, 12.4)));
-    if (paved(a.x, a.z, 0.3) || paved(b.x, b.z, 0.3)) continue;
+    if (!free(a) || !free(b)) continue;
     for (const y of [0.55, 0.85]) beam(a, b, y, 0.08, 0.06, black);
     box(a.clone().setY(a.y + 0.5), 0.13, 1, 0.13, 0, black);
     block(a, b);

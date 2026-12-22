@@ -374,13 +374,6 @@ export function junctions(
 
   // North junction.
   solid.push(...NORTH.lines, NORTH.goreBase);
-  // The gravel beside the approach.
-  scene.add(
-    new T.Mesh(
-      area(NORTH.verge, height, 0.035),
-      new T.MeshLambertMaterial({ color: 0x77776f }),
-    ),
-  );
   const dashes = roadPaint(height);
   for (const [a, b, c] of NORTH.guides) {
     const bend = new T.QuadraticBezierCurve(
