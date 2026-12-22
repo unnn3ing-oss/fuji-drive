@@ -3,13 +3,17 @@ import * as T from "three/webgpu";
 // The matrix's local X axis runs across the road. Each insulator and its
 // cable end share one point, including on bends and at the closing span.
 export function poleFrame(point: T.Vector3, side: T.Vector3) {
-  const center = point.clone().addScaledVector(side, 5).setY(8);
+  const center = point.clone().addScaledVector(side, 5);
+  center.y += 8;
   const arm = new T.Matrix4()
     .makeRotationY(Math.atan2(-side.z, side.x))
     .scale(new T.Vector3(2.2, 0.14, 0.16))
     .setPosition(center);
   const anchors = [-0.86, 0.32, 0.86].map((x) =>
-    center.clone().addScaledVector(side, x).setY(8.25),
+    center
+      .clone()
+      .addScaledVector(side, x)
+      .setY(point.y + 8.25),
   );
   return { center, arm, anchors };
 }

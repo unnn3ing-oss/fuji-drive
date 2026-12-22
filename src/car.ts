@@ -18,21 +18,18 @@ export async function vehicle(scene, road, id: ModelId) {
     { front, rear } = extent(id);
   await R.init();
   const world = new R.World(vec(0, -9.81, 0));
-  world.createCollider(
-    R.ColliderDesc.cuboid(6500, 0.2, 5000).setTranslation(0, -0.2, 0),
-  );
   for (const { p, q, angle, length } of road.barriers) {
-    // Bridge rails carry their own height and slope; shore rails are flat.
+    // Bridge rails carry their own slope; the others are level.
     world.createCollider(
       R.ColliderDesc.cuboid(0.065, 0.42, length / 2)
-        .setTranslation(p.x, q ? p.y - 0.38 : 0.42, p.z)
+        .setTranslation(p.x, q ? p.y - 0.38 : p.y, p.z)
         .setRotation(
           q ?? new T.Quaternion().setFromAxisAngle(vec(0, 1, 0), angle),
         ),
     );
   }
-  const { vertices, triangles } = road.bridge.collider;
-  world.createCollider(R.ColliderDesc.trimesh(vertices, triangles));
+  for (const { vertices, triangles } of [road.surface, road.bridge.collider])
+    world.createCollider(R.ColliderDesc.trimesh(vertices, triangles));
   const body = world.createRigidBody(
     R.RigidBodyDesc.dynamic()
       .setLinearDamping(0.13)
@@ -95,7 +92,7 @@ export async function vehicle(scene, road, id: ModelId) {
     const actor = world.createRigidBody(
       R.RigidBodyDesc.kinematicPositionBased().setTranslation(
         ai.pos.x,
-        0.61,
+        ai.pos.y + 0.6,
         ai.pos.z,
       ),
     );
@@ -119,9 +116,14 @@ export async function vehicle(scene, road, id: ModelId) {
     const d = pos(i + 2)
       .clone()
       .sub(pos(i));
-    const q = new T.Quaternion().setFromAxisAngle(
-      vec(0, 1, 0),
-      Math.atan2(-d.x, -d.z),
+    // Nose up or down with the grade, so the springs start level on it.
+    const q = new T.Quaternion().setFromEuler(
+      new T.Euler(
+        Math.atan2(d.y, Math.hypot(d.x, d.z)),
+        Math.atan2(-d.x, -d.z),
+        0,
+        "YXZ",
+      ),
     );
     body.setTranslation(p, true);
     body.setRotation(q, true);
@@ -210,7 +212,10 @@ export async function vehicle(scene, road, id: ModelId) {
     car.position.copy(body.translation());
     car.quaternion.copy(body.rotation());
     const near = nearestRoad(car.position, road.paths);
-    if (near.distance > tolerance(car.position, road.junctions))
+    if (
+      near.distance > tolerance(car.position, road.junctions) ||
+      car.position.y < near.path.pts[near.index].y - 6
+    )
       resetTo(near.path, near.index);
   }
   return { rearViews, accessories, car, shell, cabin, step, speed, reset };

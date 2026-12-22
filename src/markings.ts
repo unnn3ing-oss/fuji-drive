@@ -235,12 +235,20 @@ export function markings(
   // Left-hand traffic: direction +1 drives on the +side half.
   const at = (i: number, direction: number, w: number) =>
     pts[wrap(i)].clone().addScaledVector(side[wrap(i)], w * direction);
-  function bar(p: T.Vector3, yaw: number, w: number, l: number) {
+  /** A painted bar at p, lying along `way` on the grade. */
+  function bar(p: T.Vector3, way: T.Vector3, w: number, l: number) {
+    const tilt = new T.Euler(
+      -Math.atan2(way.y, Math.hypot(way.x, way.z)),
+      Math.atan2(way.x, way.z),
+      0,
+      "YXZ",
+    );
     paint.push(
-      new T.Matrix4()
-        .makeRotationY(yaw)
-        .scale(new T.Vector3(w, 0.008, l))
-        .setPosition(p.x, Y, p.z),
+      new T.Matrix4().compose(
+        new T.Vector3(p.x, p.y + Y, p.z),
+        new T.Quaternion().setFromEuler(tilt),
+        new T.Vector3(w, 0.008, l),
+      ),
     );
   }
   function post(face: Face, i: number, direction: number) {
@@ -250,9 +258,8 @@ export function markings(
   }
 
   for (const c of crossings) {
-    const d = forward(c, 1),
-      yaw = Math.atan2(d.x, d.z);
-    for (let k = -3; k <= 3; k++) bar(at(c, 1, k * 0.95), yaw, 0.48, 4);
+    const d = forward(c, 1);
+    for (let k = -3; k <= 3; k++) bar(at(c, 1, k * 0.95), d, 0.48, 4);
     const signalled = signals.some(
       (s) => Math.min(wrap(s - c), wrap(c - s)) * 3 < 30,
     );
@@ -276,7 +283,7 @@ export function markings(
             e = b.clone().sub(a);
           bar(
             centre.clone().add(a).addScaledVector(e, 0.5),
-            Math.atan2(e.x, e.z),
+            e,
             0.18,
             e.length(),
           );
@@ -316,8 +323,10 @@ export function markings(
     const material = numeral(limit);
     for (const [p, way] of list) {
       const mark = new T.Mesh(quad, material);
-      mark.position.set(p.x, 0.035, p.z);
+      mark.position.set(p.x, p.y + 0.035, p.z);
+      mark.rotation.order = "YXZ";
       mark.rotation.y = Math.atan2(-way.x, -way.z);
+      mark.rotation.x = Math.atan2(way.y, Math.hypot(way.x, way.z));
       near.push(mark);
     }
   }

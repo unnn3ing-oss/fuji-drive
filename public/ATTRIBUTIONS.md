@@ -2,5 +2,6 @@
 
 * world.json © OpenStreetMap contributors. This adapted road, building centroid and lake database is available under the Open Database License (ODbL) 1.0. https://www.openstreetmap.org/copyright and https://opendatacommons.org/licenses/odbl/1-0/
 * dem.bin 出典：国土地理院「標高タイル」https://maps.gsi.go.jp/development/ichiran.html#dem を加工して作成。座標変換、再標本化、量子化とゲーム内での標高調整を実施。https://www.gsi.go.jp/kikakuchousei/kikakuchousei40182.html
+* profile.json、ground.bin 出典：国土地理院「標高タイル」（基盤地図情報数値標高モデル DEM5A・DEM5B、DEM10B）https://maps.gsi.go.jp/development/ichiran.html を加工して作成。道路沿いの標高抽出、平滑化、勾配制限、トンネル区間の補間、15 m 格子への再標本化を tools/elevation.py で実施。
 * Roads and heights have been edited for game use. Do not use for navigation.
 * Code is MIT. Third-party libraries retain their own licenses. See third-party.txt in the release build.
