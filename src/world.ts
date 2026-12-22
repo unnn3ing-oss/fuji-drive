@@ -4,6 +4,7 @@ import { makePath, groundHeight, flat, clearOfRoads } from "./network";
 import { poleFrame, cableSpan, pavement, asphaltMaterial } from "./roadside";
 import { lakeside, grassTexture, windows } from "./coast";
 import { markings } from "./markings";
+import { scenery } from "./scenery";
 import { NO_PASSING, span } from "./rules";
 import * as T from "three/webgpu";
 import { terrain } from "./terrain";
@@ -106,10 +107,8 @@ export function build(scene, map, dem) {
   const paint = markings(scene, pts, side, closest);
   // Centre line: white dashes, solid yellow where passing across is banned.
   const banned = new Set(
-    span(
-      closest(vec(NO_PASSING[0][0], 0, NO_PASSING[0][1])),
-      closest(vec(NO_PASSING[1][0], 0, NO_PASSING[1][1])),
-      n,
+    NO_PASSING.flatMap(([from, to]) =>
+      span(closest(vec(from[0], 0, from[1])), closest(vec(to[0], 0, to[1])), n),
     ),
   );
   const clear = (i) =>
@@ -128,6 +127,16 @@ export function build(scene, map, dem) {
   const start = closest(vec(-384, 0, -321)),
     end = closest(vec(685, 0, -180));
   const coast = lakeside(scene, pts, side, start, end);
+  const gate = scenery(
+    scene,
+    pts,
+    side,
+    closest,
+    inLake,
+    new Uint16Array(dem),
+    paths.flatMap((path) => path.pts),
+    map.lake,
+  );
   let seed = 72;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const chunks = new Map<string, any>(),
@@ -164,7 +173,7 @@ export function build(scene, map, dem) {
       centers.some((c) => flat(c, frame.center) < 17) ||
       (centers.some((c) => flat(c, point) < 60) &&
         !clearOfRoads(frame.center, [bridge.path, ...links]));
-    return blocked ? [] : [frame];
+    return blocked || gate.covered(point.x, point.z) ? [] : [frame];
   });
   frames.forEach(({ center, arm, anchors }, i) => {
     const { x, z } = center;
@@ -178,7 +187,10 @@ export function build(scene, map, dem) {
           .makeScale(0.095, 0.19, 0.095)
           .setPosition(p.x, p.y - 0.09, p.z),
       );
-      const span = cableSpan(p, frames[(i + 1) % frames.length].anchors[j]);
+      const next = frames[(i + 1) % frames.length];
+      // No cable bridges a gap left by missing poles, such as the tunnel.
+      if (next.center.distanceTo(center) > 50) return;
+      const span = cableSpan(p, next.anchors[j]);
       for (let k = 1; k < span.length; k++)
         wire.push(...span[k - 1].toArray(), ...span[k].toArray());
     });
@@ -206,7 +218,7 @@ export function build(scene, map, dem) {
     if (junction(p)) continue;
     if (i % 4 === 0) {
       const t = p.clone().addScaledVector(side[i], 9 + random() * 18);
-      if (!nearBridge(t)) tree(t.x, t.z);
+      if (!nearBridge(t) && !gate.covered(t.x, t.z)) tree(t.x, t.z);
     }
     if (i % 2 === 0) {
       const r = p.clone().addScaledVector(side[i], -4);
@@ -224,6 +236,7 @@ export function build(scene, map, dem) {
   for (let [x, z] of map.homes)
     if (
       safe(x, z) &&
+      !gate.covered(x, z) &&
       Math.abs(z) < 2600 &&
       !(x > -490 && x < -320 && z > -400 && z < -210)
     ) {
@@ -329,7 +342,7 @@ export function build(scene, map, dem) {
     return inside;
   }
   return {
-    barriers: [...coast.barriers, ...bridge.barriers],
+    barriers: [...coast.barriers, ...gate.barriers, ...bridge.barriers],
     bridge,
     paint,
     paths,

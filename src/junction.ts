@@ -130,10 +130,10 @@ export function junctions(
   paths: Path[],
   centers: T.Vector3[],
 ) {
-  const [ring, bridge, slip, stub] = paths;
+  const [ring, bridge, slip, stub, bypass] = paths;
   for (const center of centers.slice(0, 2))
     scene.add(new T.Mesh(junctionPad(center, paths, 13), material));
-  for (const path of [slip, stub]) {
+  for (const path of [slip, stub, bypass]) {
     const mesh = new T.Mesh(pavement(path.pts, path.side, false), material);
     mesh.position.y = -0.003;
     scene.add(mesh);

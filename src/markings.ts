@@ -162,6 +162,53 @@ export function roadSign(face: Face, p: T.Vector3, travel: T.Vector3) {
   return sign;
 }
 
+/** A lane arrow; `ways` holds any of L (left), S (straight), R (right). */
+export function laneArrow(p: T.Vector3, way: T.Vector3, ways: string) {
+  const shapes: T.Shape[] = [];
+  const poly = (points: number[][]) =>
+    shapes.push(new T.Shape(points.map(([x, y]) => new T.Vector2(x, y))));
+  const straight = ways.includes("S");
+  const top = straight ? 3.4 : 2.2;
+  poly([
+    [-0.09, 0],
+    [0.09, 0],
+    [0.09, top],
+    [-0.09, top],
+  ]);
+  if (straight)
+    poly([
+      [-0.4, 3.4],
+      [0.4, 3.4],
+      [0, 5],
+    ]);
+  for (const [letter, s] of [
+    ["L", -1],
+    ["R", 1],
+  ] as const) {
+    if (!ways.includes(letter)) continue;
+    poly([
+      [0, 1.9],
+      [0.45 * s, 2.3],
+      [0.45 * s, 2.55],
+      [0, 2.2],
+    ]);
+    poly([
+      [0.45 * s, 1.95],
+      [0.95 * s, 2.55],
+      [0.45 * s, 3.05],
+    ]);
+  }
+  const mesh = new T.Mesh(
+    new T.ShapeGeometry(shapes).rotateX(-Math.PI / 2),
+    new T.MeshBasicMaterial({ color: 0xf1f0e8, side: T.DoubleSide }),
+  );
+  mesh.position.set(p.x, p.y + 0.035, p.z);
+  mesh.rotation.order = "YXZ";
+  mesh.rotation.y = Math.atan2(-way.x, -way.z);
+  mesh.rotation.x = Math.atan2(way.y, Math.hypot(way.x, way.z));
+  return mesh;
+}
+
 /**
  * Crosswalks, diamond warnings, speed numerals and signs along the ring.
  * Returns the ring indices of the crossings and a visibility update.

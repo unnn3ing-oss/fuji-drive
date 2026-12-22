@@ -102,6 +102,11 @@ export type Branch = {
   at: number; // ring index of the junction
   bridge: Lane;
   stub: Lane;
+  // Southbound, in ring order: where the left-turn slip leaves, where traffic
+  // is back on the ring, and the curve from the junction to that point.
+  fork: number;
+  join: number;
+  slip: Lane;
 };
 
 function lane(id: string, pts: T.Vector3[], unit?: number): TrafficLane {
@@ -173,11 +178,12 @@ export function trafficModel(
     start: number,
     count: number,
     direction: number,
+    via: Detour | undefined = detour,
   ) => {
     const pts = Array.from(
       { length: count + 1 },
       (_, k) =>
-        sampleLane(path, wrap(start + k * direction), direction, detour).pos,
+        sampleLane(path, wrap(start + k * direction), direction, via).pos,
     );
     const l = lane(id, pts, spacing);
     l.ring = { start, direction };
@@ -186,11 +192,20 @@ export function trafficModel(
   for (const [k, direction] of [1, -1].entries()) {
     const name = direction > 0 ? "F" : "B";
     let main: TrafficLane;
-    if (branch) {
-      const before = wrap(branch.at - CUT * direction),
-        after = wrap(branch.at + CUT * direction);
-      main = ringLane("ring" + name, after, n - 2 * CUT, direction);
-      const through = ringLane("through" + name, before, 2 * CUT, direction);
+    if (branch && direction > 0) {
+      // Southbound: turn off early, or carry on to the junction and the bridge.
+      const { fork, join, at } = branch;
+      main = ringLane("ringF", join, wrap(fork - join), 1);
+      const through = ringLane("throughF", fork, wrap(join - fork), 1);
+      const into = ringLane("inF", fork, wrap(at - CUT - fork), 1, undefined);
+      main.next = [through, into];
+      into.stops.push({ s: length(into), bridge: false });
+      through.next = [main];
+    } else if (branch) {
+      const before = wrap(branch.at + CUT),
+        after = wrap(branch.at - CUT);
+      main = ringLane("ringB", after, n - 2 * CUT, -1);
+      const through = ringLane("throughB", before, 2 * CUT, -1);
       main.next = [through];
       main.stops.push({ s: length(main), bridge: false });
       through.next = [main];
@@ -230,29 +245,27 @@ export function trafficModel(
       north = (lanes.north = lane("north", up));
     north.stops.push({ s: length(north), bridge: true });
     south.next = [north];
-    for (const name of ["F", "B"]) {
-      const main = lanes["ring" + name];
-      const on = (lanes["on" + name] = connector("on" + name, main, south));
-      const off = (lanes["off" + name] = connector("off" + name, north, main));
-      main.next.push(on);
-      north.next.push(off);
-      off.turn = heading(north, off);
-    }
+    // The bridge approach curves through the slip before rejoining the ring.
+    const into = lanes.inF,
+      onF = (lanes.onF = connector("onF", into, south));
+    into.next = [onF];
+    // The ramp is a single lane; its last metres ease into the ring lane.
+    const ramp = lane(
+      "slipF",
+      branch.slip.pts.slice(0, -2).map((p) => p.clone()),
+    );
+    const bend = (lanes.bendF = connector("bendF", ramp, lanes.ringF));
+    ramp.next = [bend];
+    lanes.slipF = ramp;
+    lanes.offF = connector("offF", north, ramp);
+    const onB = (lanes.onB = connector("onB", lanes.ringB, south));
+    lanes.ringB.next.push(onB);
+    const offB = (lanes.offB = connector("offB", north, lanes.ringB));
+    north.next.push(lanes.offF, offB);
     // A right turn gives way to the oncoming movement that goes straight on.
-    for (const [name, other] of ["FB", "BF"]) {
-      const approach = lanes["ring" + name],
-        oncoming = lanes["ring" + other];
-      for (const movement of approach.next) {
-        movement.turn = heading(approach, movement);
-        if (movement.turn > 45)
-          movement.yieldTo = {
-            approach: oncoming,
-            movement: oncoming.next.find(
-              (m) => Math.abs(heading(oncoming, m)) < 30,
-            )!,
-          };
-      }
-    }
+    for (const movement of lanes.ringB.next)
+      if (heading(lanes.ringB, movement) > 45)
+        movement.yieldTo = { approach: into, movement: onF };
   }
 
   const spawn = (i: number) => {

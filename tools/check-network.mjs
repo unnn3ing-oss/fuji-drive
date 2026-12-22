@@ -197,12 +197,17 @@ for (let t = 0; t < 60 * 600; t++) {
   });
 }
 // Lane graph: cars turn onto the bridge and back, obey it, and never lock up.
-const full = trafficModel(ring, [], 0, detour, {
-  at: detour.from,
-  bridge,
-  stub,
-});
-const turns = ["ringF", "ringB"].flatMap((id) => full.lanes[id].next);
+const bypass = makePath("bypass", sample(world.edges[2].pts, false).pts);
+const fork = closest(bypass.pts[0]),
+  join = detour.to;
+const full = trafficModel(
+  ring,
+  [],
+  0,
+  { from: fork, to: join, direction: 1, pts: bypass.pts },
+  { at: detour.from, bridge, stub, fork, join, slip },
+);
+const turns = ["inF", "ringB"].flatMap((id) => full.lanes[id].next);
 assert.equal(turns.filter((m) => m.yieldTo).length, 1, "one yielding turn");
 const seen = new Set(),
   still = full.cars.map(() => 0);
@@ -222,7 +227,7 @@ for (let step = 0; step < 60 * 900; step++) {
       assert(was.at.at(-1) - s <= 1.5, "bridge car ran the red");
   });
 }
-for (const id of ["onF", "onB", "offF", "offB", "south", "north"])
+for (const id of ["onF", "onB", "offF", "offB", "slipF", "throughF", "inF"])
   assert(seen.has(id), "unused lane " + id);
 
 console.log("network ok", {

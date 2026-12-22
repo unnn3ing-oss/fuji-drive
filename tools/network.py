@@ -63,6 +63,9 @@ world.update(
          "pts": down + [slip_end], "oneway": True, "priority": 1},
         {"id": "stub-south", "from": "bridge-south", "to": None,
          "pts": stub, "oneway": False, "priority": 2},
+        # Left-turn slip from the north-east arm straight to the south.
+        {"id": "bypass", "from": None, "to": "slip-end",
+         "pts": way("109405226"), "oneway": True, "priority": 1},
     ],
 )
 json.dump(world, open("public/world.json", "w"))
