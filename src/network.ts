@@ -59,7 +59,9 @@ export function raiseDeck(pts: T.Vector3[], abutments: number[][]) {
         ? north * ease((d - FLAT) / (at[0] - FLAT))
         : d > at[1]
           ? south * ease((total - FLAT - d) / (total - FLAT - at[1]))
-          : north + ((south - north) * (d - at[0])) / (at[1] - at[0]));
+          : north +
+            ((south - north) * (d - at[0])) / (at[1] - at[0]) +
+            CAMBER * Math.sin((Math.PI * (d - at[0])) / (at[1] - at[0])) ** 2);
   });
   return { s, at };
 }
@@ -97,8 +99,7 @@ export function groundHeight(p: T.Vector3, bridge: Path) {
   const q = bridge.pts[i];
   const across =
     (p.x - q.x) * bridge.side[i].x + (p.z - q.z) * bridge.side[i].z;
-  // The sidewalk lies on the negative (north-west) side.
-  return flat(p, q) < 7 && across > -5.9 && across < 3.8 ? q.y : 0;
+  return flat(p, q) < 7 && Math.abs(across) < 5.8 ? q.y : 0;
 }
 
 /** Guard rail pieces at a lateral offset, left open where roads meet. */
@@ -150,4 +151,23 @@ export function signalSite(
   )
     arm += 0.5;
   return { dir, stop, head, pole: pole(), arm };
+}
+
+export const CAMBER = 1.8; // crest above the straight line between abutments
+
+/**
+ * Girder depth along the deck: shallow at mid-span and the abutments, deep
+ * over the piers, as the arched soffit appears in street photos.
+ */
+export function girderDepth(d: number, supports: number[]) {
+  const last = supports.length - 1;
+  let i = 0;
+  while (i < last - 1 && d > supports[i + 1]) i++;
+  const u = Math.min(
+    1,
+    Math.max(0, (d - supports[i]) / (supports[i + 1] - supports[i])),
+  );
+  const near = u < 0.5 ? i : i + 1;
+  const reach = near === 0 || near === last ? 0 : (2 * u - 1) ** 2;
+  return 1.3 + 2.7 * reach;
 }

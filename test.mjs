@@ -32,7 +32,7 @@ try {
     );
     console.log(await page.locator("pre").innerText());
     await press("F3");
-    assert.match(await page.locator("header").innerText(), /v0\.3\.2/);
+    assert.match(await page.locator("header").innerText(), /v0\.3\.3/);
     await page.screenshot({ path: "/tmp/drive.png" });
     await page.locator("#level").fill("24");
     assert.equal(await page.locator("#percent").textContent(), "24%");
