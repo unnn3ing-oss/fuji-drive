@@ -8,6 +8,7 @@ import {
   tolerance,
   groundHeight,
   railSegments,
+  girderDepth,
   signalSite,
   STOP_LINE,
   flat,
@@ -87,6 +88,18 @@ const mid = bridge.pts[Math.floor(bridge.pts.length / 2)];
 assert(groundHeight(mid, bridge) > 6.5);
 assert.equal(groundHeight(V([0, 0]), bridge), 0);
 
+// Arched girder: deep over the piers, shallow between them and at the ends
+const supports = [0, 1, 2, 3, 4, 5].map(
+  (k) => at[0] + ((at[1] - at[0]) * k) / 5,
+);
+for (let k = 1; k <= 4; k++) assert(girderDepth(supports[k], supports) > 3.5);
+for (let k = 0; k < 5; k++)
+  assert(girderDepth((supports[k] + supports[k + 1]) / 2, supports) < 1.6);
+assert(
+  girderDepth(at[0], supports) < 1.8 && girderDepth(at[1], supports) < 1.8,
+);
+assert(mid.y > top((ABUTMENTS[0] + ABUTMENTS[1]) / 2) + 1, "deck crests");
+
 // Reset tolerance
 const ring = makePath("ring", ringData.pts, true);
 const slip = makePath("slip", sample(world.edges[0].pts, false).pts);
@@ -109,7 +122,7 @@ for (let a = 0; a < 16; a++) {
 assert(off(V([0, 0])));
 
 // Rails leave every other road open
-for (const offset of [-5.7, -3.65, 3.65])
+for (const offset of [-5.6, 5.6])
   for (const [a, b] of railSegments(
     bridge,
     offset,
