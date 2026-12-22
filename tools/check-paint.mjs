@@ -151,6 +151,22 @@ for (const orange of [...paint.orange, ...ringCentre])
   for (const line of white)
     for (const p of walk(line))
       if (dist(p, ...orange) < 0.15 + 0.075 + 0.02) fault("white on orange", p);
+// Hatch blocks stop short of the orange line.
+for (const bar of paint.bars)
+  for (const orange of paint.orange)
+    for (const p of walk(bar, 0.1))
+      if (dist(p, ...orange) < 0.15 + 0.1) fault("bar on orange", p);
+// A guide meets a line at its ends; it does not run along one.
+for (const [k, guide] of paint.guides.entries())
+  for (const p of walk(guide))
+    if (
+      ends(guide).every((e) => gap(e, p) > 2) &&
+      [...white, ...paint.orange].some((l) => toLine(p, l) < 0.2) &&
+      walk(guide, 0.5).filter((q) =>
+        [...white, ...paint.orange].some((l) => toLine(q, l) < 0.2),
+      ).length > 8
+    )
+      fault(`guide ${k} runs along a line`, p);
 // Nothing solid or hatched within a lane's 1.4 m either side.
 const lanes = Object.values(flow.lanes).filter((l) =>
   l.pts.some((p) => near([p.x, p.z])),

@@ -102,9 +102,12 @@ export function median(bridge: Path, node: T.Vector3) {
   for (let m = from + 2; m < to; m += 3) {
     // From the white line to just short of the orange one, shortening into
     // the way into the waiting lane.
-    const reach = Math.min(northShift(m) - 0.35, (m - from) * 0.25 + 0.3);
+    let reach = Math.min(northShift(m) - 0.35, (m - from) * 0.25 + 0.3);
+    // The orange line has closed in by the outer end of a slanted block.
+    while (reach > 0.3 && reach > northShift(m + reach * 0.7) - 0.45)
+      reach -= 0.05;
     // Slanted, the outer end away from the junction.
-    if (reach > 0.3) bars.push([spot(m, 0), spot(m + reach * 0.7, reach)]);
+    if (reach > 0.3) bars.push([spot(m, 0.07), spot(m + reach * 0.7, reach)]);
   }
   return {
     edge,

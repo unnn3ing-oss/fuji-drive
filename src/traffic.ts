@@ -334,6 +334,7 @@ export function trafficModel(
         }
       }
       onF.at = lane("onF", onF.pts).at;
+      into.at = lane(into.id, into.pts).at;
     }
     // The ramp is a single lane; its last metres ease into the ring lane.
     const ramp = lane(

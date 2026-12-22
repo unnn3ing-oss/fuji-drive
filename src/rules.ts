@@ -86,7 +86,7 @@ const WIDE = Array.from({ length: 31 }, (_, i) => 6 + (i * 89) / 30);
 export const NORTH = {
   // The widening itself, laid as paving beside the bridge's own.
   widen: [
-    ...WIDE.map((d) => northAt(d, 3.6)),
+    ...WIDE.map((d) => northAt(d, 3.4)),
     ...WIDE.map((d) => northAt(d, 3.76 + northShift(d))).reverse(),
   ],
   // The gravel island in the corner between the approach and the ring leg:
