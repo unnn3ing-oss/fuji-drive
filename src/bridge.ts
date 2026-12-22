@@ -74,12 +74,18 @@ export function installTraffic(scene, road, origin) {
     index,
     setback: setback(index, road.paint.crossings, n),
   }));
-  const flow = trafficModel(road, [at, ...ringSignals], origin, {
-    from: at,
-    to: road.closest(slipEnd),
-    direction: 1,
-    pts: road.paths[2].pts,
-  });
+  const flow = trafficModel(
+    road,
+    ringSignals,
+    origin,
+    {
+      from: at,
+      to: road.closest(slipEnd),
+      direction: 1,
+      pts: road.paths[2].pts,
+    },
+    { at, bridge: bridge, stub: road.paths[3] },
+  );
   const lamps = [];
   const signalGroup = new T.Group();
   scene.add(signalGroup);
@@ -178,7 +184,10 @@ export function installTraffic(scene, road, origin) {
       mesh.visible = view.distanceToSquared(car.pos) < 380 ** 2;
       if (!mesh.visible) continue;
       mesh.position.copy(car.pos);
-      mesh.rotation.y = Math.atan2(-car.forward.x, -car.forward.z);
+      const f = car.forward;
+      mesh.rotation.order = "YXZ";
+      mesh.rotation.y = Math.atan2(-f.x, -f.z);
+      mesh.rotation.x = Math.atan2(f.y, Math.hypot(f.x, f.z));
       rearLamps.emissive.set(car.speed < 4 ? 0xff1a10 : 0x330000);
     }
   }

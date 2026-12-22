@@ -182,11 +182,15 @@ export async function vehicle(scene, road, id: ModelId) {
     }
     movers.forEach((actor, i) => {
       const { pos, forward } = road.flow.cars[i];
-      actor.setNextKinematicTranslation(vec(pos.x, 0.61, pos.z));
+      actor.setNextKinematicTranslation(vec(pos.x, pos.y + 0.6, pos.z));
       actor.setNextKinematicRotation(
-        new T.Quaternion().setFromAxisAngle(
-          vec(0, 1, 0),
-          Math.atan2(-forward.x, -forward.z),
+        new T.Quaternion().setFromEuler(
+          new T.Euler(
+            Math.atan2(forward.y, Math.hypot(forward.x, forward.z)),
+            Math.atan2(-forward.x, -forward.z),
+            0,
+            "YXZ",
+          ),
         ),
       );
     });

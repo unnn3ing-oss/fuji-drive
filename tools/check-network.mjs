@@ -188,6 +188,35 @@ for (let t = 0; t < 60 * 600; t++) {
     assert(!(crossed && red > 180), "ran the red at " + t);
   });
 }
+// Lane graph: cars turn onto the bridge and back, obey it, and never lock up.
+const full = trafficModel(ring, [], 0, detour, {
+  at: detour.from,
+  bridge,
+  stub,
+});
+const turns = ["ringF", "ringB"].flatMap((id) => full.lanes[id].next);
+assert.equal(turns.filter((m) => m.yieldTo).length, 1, "one yielding turn");
+const seen = new Set(),
+  still = full.cars.map(() => 0);
+let held = 0;
+for (let step = 0; step < 60 * 900; step++) {
+  const before = full.cars.map((c) => [c.pos, c.lane, c.s]);
+  full.advance(1 / 60, []);
+  held = full.phase(true) === "red" ? held + 1 : 0;
+  full.cars.forEach((c, i) => {
+    const [pos, was, s] = before[i];
+    seen.add(c.lane.id);
+    if (was.id !== "south" || c.lane.id !== "north")
+      assert(c.pos.distanceTo(pos) < 0.6, `car ${i} jumped on ${c.lane.id}`);
+    still[i] = c.speed < 0.05 ? still[i] + 1 : 0;
+    assert(still[i] < 60 * 90, `car ${i} stuck on ${c.lane.id} at ${c.s}`);
+    if (held > 180 && was.id === "north" && c.lane.id !== "north")
+      assert(was.at.at(-1) - s <= 1.5, "bridge car ran the red");
+  });
+}
+for (const id of ["onF", "onB", "offF", "offB", "south", "north"])
+  assert(seen.has(id), "unused lane " + id);
+
 console.log("network ok", {
   bridge: Math.round(bridgeData.length),
   deck: +mid.y.toFixed(2),
