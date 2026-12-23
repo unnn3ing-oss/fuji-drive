@@ -77,6 +77,12 @@ export type Survey = {
 const { lerp, clamp, smoothstep } = T.MathUtils;
 export const lengthOf = (stretch: Stretch) => stretch.rows.at(-1)![ROW.s];
 
+/** Every metre of a stretch, as its walks were measured. */
+export function stationsOf(stretch: Stretch) {
+  const total = lengthOf(stretch);
+  return [...Array(Math.floor(total) + 1).keys(), total];
+}
+
 /** Values of a table at s, whose key column is evenly rising. */
 function sample(rows: number[][], s: number, key: number | undefined) {
   const at = (i: number) => (key === undefined ? i : rows[i][key]);
@@ -248,8 +254,11 @@ export function between(
   const a = survey?.rows[i],
     b = survey?.rows[j];
   if (!a || !b || a.stretch !== b.stretch) return;
-  const s = lerp(a.s, b.s, t);
-  if (s < 0 || s > lengthOf(a.stretch)) return;
+  const total = lengthOf(a.stretch);
+  let s = lerp(a.s, b.s, t);
+  // The end of a line drawn at the very end may lie a hair outside.
+  if (s < -0.3 || s > total + 0.3) return;
+  s = clamp(s, 0, total);
   return {
     i,
     j,
@@ -264,7 +273,7 @@ export function between(
 /** The ring points either side of a station. */
 export function placeAt(path: Path, stretch: Stretch, s: number): Place {
   const { rows, runs } = path.survey!;
-  const run = runs.find((r) => r.stretch === stretch)!;
+  const run = runs.find((r) => r.stretch.id === stretch.id)!;
   let lo = run.from,
     hi = run.to;
   while (hi - lo > 1) {
@@ -338,19 +347,56 @@ export function riseAt(path: Path, place: Place, w: number) {
   return y;
 }
 
-/** The place `w` metres left of the surveyed centre line at a station. */
+/** The place `w` metres left of the road's centre at a station. */
 export function onSurvey(
   path: Path,
   place: Place,
   w: number,
-  y = riseAt(path, place, w + place.shift),
+  y = riseAt(path, place, w),
 ) {
-  const { i, j, t, shift } = place;
-  const p = path.pts[i].clone().addScaledVector(path.side[i], w + shift),
-    q = path.pts[j].clone().addScaledVector(path.side[j], w + shift);
+  const { i, j, t } = place;
+  const p = path.pts[i].clone().addScaledVector(path.side[i], w),
+    q = path.pts[j].clone().addScaledVector(path.side[j], w);
   p.lerp(q, t);
   p.y = lerp(path.pts[i].y, path.pts[j].y, t) + y;
   return p;
+}
+
+/**
+ * The surveyed row a map place lies on, with its offset from the road's centre
+ * and the height there. `i` is a ring point near it, if one is known.
+ */
+export function nearSurvey(path: Path, x: number, z: number, i?: number) {
+  const { pts, side, survey } = path;
+  for (const run of survey?.runs ?? []) {
+    let near = i;
+    if (near === undefined) {
+      let best = 40;
+      for (let k = run.from; k <= run.to; k++) {
+        const d = Math.hypot(pts[k].x - x, pts[k].z - z);
+        if (d < best) [best, near] = [d, k];
+      }
+    }
+    if (near === undefined || near < run.from || near > run.to) continue;
+    for (const a of [near, near - 1]) {
+      const b = a + 1;
+      if (a < run.from || b > run.to) continue;
+      // Between the two rows, by the distance to each.
+      const u = (x - pts[a].x) * -side[a].z + (z - pts[a].z) * side[a].x,
+        v = (x - pts[b].x) * -side[b].z + (z - pts[b].z) * side[b].x;
+      if (u < -1e-3 || v > 1e-3) continue;
+      const t = clamp(u / (u - v), 0, 1);
+      const place = between(survey, a, b, t);
+      if (!place) continue;
+      const w = lerp(
+        (x - pts[a].x) * side[a].x + (z - pts[a].z) * side[a].z,
+        (x - pts[b].x) * side[b].x + (z - pts[b].z) * side[b].z,
+        t,
+      );
+      const base = lerp(pts[a].y, pts[b].y, t);
+      return { place, w, base, y: base + riseAt(path, place, w) };
+    }
+  }
 }
 
 /** Whether the ring from point i to the next lies wholly in a stretch. */
@@ -371,4 +417,22 @@ export function edgeLineAt(path: Path, i: number, sign: number) {
   return (
     sign * lerp(EDGE_LINE, Math.abs(sign > 0 ? v.leftLine : v.rightLine), row.k)
   );
+}
+
+/**
+ * Metres from a surveyed stop line to the signal at ring point `node`, for
+ * traffic along the ring (1) or against it (-1), if there is one within 30 m.
+ */
+export function surveyedStop(path: Path, node: number, direction: number) {
+  const { x, z } = path.pts[node];
+  for (const { stretch } of path.survey?.runs ?? []) {
+    const { s, gap } = locate(stretch, x, z);
+    if (gap > 6) continue;
+    for (const [[a, w]] of stretch.paint.stopLines) {
+      const before = (s - a) * direction;
+      // Traffic keeps left: its line lies on its own side.
+      if (before > 0 && before < 30 && Math.max(w * direction, 0) > 1)
+        return before;
+    }
+  }
 }

@@ -35,6 +35,9 @@ import { southJunction, southCovered } from "./south";
 import { hillFoot, northJunction } from "./north";
 import { route137, route137Layout } from "./route137";
 import { NO_PASSING, NORTH_STOPS, NORTH, LAKESIDE, span } from "./rules";
+import { pavers } from "./bridgework";
+import { edgeLineAt, inSurvey, placeAt, sideNodes } from "./survey";
+import { sidewalkGeometry, surveyPaint, walkAreas } from "./sidewalks";
 import * as T from "three/webgpu";
 import { terrain, farHeight } from "./terrain";
 export const vec = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
@@ -180,7 +183,36 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
   }
   // Gravel shoulders, except round the north junction, where the only walk is
   // on the lake side.
-  strip(-5.5, 5.5, -0.04, 0x99978c, (i) => flat(pts[i], centers[0]) > 75);
+  strip(
+    -5.5,
+    5.5,
+    -0.04,
+    0x99978c,
+    (i) => flat(pts[i], centers[0]) > 75 && !inSurvey(ring, i),
+  );
+  // Where the road was surveyed: its walks, kerbs, side roads and own paint.
+  const walks = sidewalkGeometry(ring);
+  // Tints matched by eye to the scan's own colours.
+  const tinted = (r: number, g: number, b: number) =>
+    new T.MeshLambertMaterial({
+      map: pavers(),
+      color: new T.Color().setRGB(r, g, b),
+    });
+  const concrete = new T.MeshLambertMaterial({
+    color: 0xaeaba2,
+    side: T.DoubleSide,
+  });
+  for (const [geometry, material] of [
+    [walks.gutter, concrete],
+    [walks.kerb, concrete],
+    [walks.pavers, tinted(1.25, 1.55, 1.5)],
+    [walks.grey, tinted(0.55, 0.83, 1.1)],
+    [walks.asphalt, asphalt],
+    [walks.bed, new T.MeshBasicMaterial({ map: grass })],
+    [surveyPaint(ring), new T.MeshBasicMaterial({ vertexColors: true })],
+  ] as const)
+    scene.add(new T.Mesh(geometry, material));
+  const besideWalk = roadway([], walkAreas(ring));
   const paint = markings(scene, ring, closest);
   // Centre line: white dashes, solid yellow where passing across is banned.
   const banned = new Set(
@@ -199,11 +231,20 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
       before * 3 <= NORTH_STOPS.northEast && before * 3 >= -NORTH_STOPS.leg
     );
   };
+  // The surveyed paint takes over at the very start of its stretch.
+  const unsurveyed = (i: number) =>
+    !inSurvey(ring, i) &&
+    !(ring.survey.rows[i]?.s > 0 && !inSurvey(ring, i + 1));
+  const upTo = (i: number) => {
+    const [a, b] = [ring.survey.rows[i], ring.survey.rows[(i + 1) % n]];
+    return a && b && a.s < 0 && b.s > 0 ? -a.s / (b.s - a.s) : 1;
+  };
   const clear = (i) =>
     !junction(pts[i]) &&
     !areas.some((o) => inPolygon(pts[i].x, pts[i].z, o)) &&
     !nearNode(i) &&
     !r137.owns(pts[i]) &&
+    unsurveyed(i) &&
     paint.crossings.every(
       (c) => Math.min((c - i + n) % n, (i - c + n) % n) > 1,
     );
@@ -218,6 +259,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     central,
     LINES.centre,
     (i) => visible(i) && !banned.has(i) && !oneWay.has(i),
+    upTo,
   );
   markingsMesh.pathLine(
     ring,
@@ -230,11 +272,12 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     central,
     LINES.noPassing,
     (i) => visible(i) && banned.has(i),
+    upTo,
   );
   // Edge lines stop at junction outlines and where another road joins.
   const spans = ringSpans(ring);
   for (let s of [-1, 1]) {
-    const edge = (i: number) => roadEdge(ring, i, s) - s * 0.4;
+    const edge = (i: number) => edgeLineAt(ring, i, s);
     const open = pts.map((p, i) => {
       const q = roadPoint(ring, i, edge(i));
       return (
@@ -246,7 +289,12 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
       ring,
       edge,
       LINES.edge,
-      (i) => open[i] && open[(i + 1) % n] && !ringCovered(spans, s, i),
+      (i) =>
+        open[i] &&
+        open[(i + 1) % n] &&
+        !ringCovered(spans, s, i) &&
+        unsurveyed(i),
+      upTo,
     );
   }
   scene.add(
@@ -286,6 +334,10 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     if (r137.keepClear(x, z, s * 0.4)) return;
     if (model.height(x, z) < -0.3) return; // under water
     if (paved(x, z, s * 0.36 + 0.3)) return; // the crown clears the road
+    if (besideWalk(x, z, 0.8)) {
+      random(); // the trees after this one stay as they are
+      return;
+    }
     const y = top(x, z);
     add(0, x, y + 1, z, 0.3, 4, 0.3);
     if (random() < 0.48) {
@@ -341,10 +393,27 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     }
   const wire = [],
     utility = [];
+  // Where walks were surveyed a pole stands behind them, and moves along to
+  // keep out of the drives. Where the real ones stand was not traced.
+  function polePlace(i: number) {
+    if (!inSurvey(ring, i)) return poleFrame(pts[i], side[i]);
+    for (const step of [0, 1, -1, 2, -2, 3, -3, 4, -4]) {
+      const k = i + step;
+      if (!inSurvey(ring, k)) continue;
+      const { stretch, s } = ring.survey.rows[k];
+      const outer = sideNodes(ring, placeAt(ring, stretch, s), "left").outer[0];
+      const frame = poleFrame(
+        pts[k].clone().addScaledVector(side[k], outer - 5 + 0.5),
+        side[k],
+      );
+      if (!besideWalk(frame.center.x, frame.center.z, 0.3)) return frame;
+    }
+  }
   // Poles that would stand on a crossing road are left out.
   const frames = pts.flatMap((point, i) => {
     if (i % 12) return [];
-    const frame = poleFrame(point, side[i]);
+    const frame = polePlace(i);
+    if (!frame) return [];
     // The junction pads are wider than the roads that meet on them.
     const blocked =
       paved(frame.center.x, frame.center.z, 0.6) ||
@@ -409,7 +478,12 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     }
     if (i % 2 === 0) {
       const r = p.clone().addScaledVector(side[i], -4);
-      if (!nearBridge(r) && !paved(r.x, r.z, 0.1) && !r137.keepClear(r.x, r.z))
+      if (
+        !nearBridge(r) &&
+        !inSurvey(ring, i) &&
+        !paved(r.x, r.z, 0.1) &&
+        !r137.keepClear(r.x, r.z)
+      )
         add(4, r.x, r.y + 0.28, r.z, 0.14, 0.8, 0.14);
     }
   }
@@ -442,6 +516,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
         low = Math.min(...heights),
         high = Math.max(...heights);
       if (high - low > 3 || spots.some(([a, b]) => paved(a, b, 0.5))) continue;
+      if (spots.some(([a, b]) => besideWalk(a, b, 0.3))) continue;
       const wall = h + high - low;
       add(2, x, low - 0.5 + wall / 2, z, 9, wall, 7);
       add(3, x, high + h - 0.25, z, 10, 2.1, 8);
@@ -589,7 +664,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     surface: roadColliders(
       [ring, ...links],
       centers,
-      [...slabs, cornerSlab(bridge.path.pts, ring.pts)],
+      [...slabs, cornerSlab(bridge.path.pts, ring.pts), walks.bed],
       [bridge.path],
     ),
     model,

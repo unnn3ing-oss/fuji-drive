@@ -23,7 +23,7 @@ Decisions:
 - Each part has `evidence` (source, accuracy, note). What the scan did not see is listed in `unseen`, or marked per row (`seen` bits), and has source `estimated`.
 - Joins: over the first and last 15 m the survey fades in (smoothstep) from the old line, height, crossfall and width. `exactM` gives the part between, where the tolerances of the spec apply.
 - Heights beside the road are relative to the road at the centre line, so they follow it through the joins.
-- One height function per road row (`sideRise`) serves the drawn walks, the ground below, the walker and the collider.
+- One height function per road row (`sideNodes`, `riseAt`) serves the drawn walks, the ground below, the walker and the collider.
 
 ## Global constraints
 
@@ -47,8 +47,8 @@ Decisions:
 
 ### 3. Walks, verges, mouths and paint
 - Files: `src/sidewalks.ts`, `src/world.ts`, `src/roadpaint.ts`, `src/markings.ts`, `src/bridge.ts` (measured stop line), `src/elevation.ts` (ground and collider beside the road).
-- `sideRise(path, i, w)`, `sidewalkGeometry(path)`, `sideCollider(path)`, `surveyPaint(paint, path)`.
+- `sideNodes(path, place, side)` and `riseAt(path, place, w)` in `survey.ts`; `sidewalkGeometry(path)`, `surveyPaint(path)`, `walkAreas(path)` in `sidewalks.ts`; `roadColliders` lays the sides itself.
 - Test: no gap between pavement and kerb; walk width and height as in the data; the collider under a walk matches what is drawn; no ground above a walk; painted lengths of the centre line match the measured dashes; no estimated paint left in the stretch.
 
 ### 4. Verify
-- `npm ci`, build, preview, `npm test`; comparison images; `CLAUDE.md` guide rows for the new files.
+- `npm ci`, build, preview, `npm test`; comparison images. `CLAUDE.md` guide rows for the new files are left for the owner's session to add.

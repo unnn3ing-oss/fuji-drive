@@ -233,8 +233,10 @@ for side, sign in (("left", 1), ("right", -1)):
             m = np.array([np.nanmedian(v[max(0, j - 3) : j + 4]) for j in range(len(v))])
             v[abs(v - m) > 0.12] = np.nan
         seen_side.append(~np.isnan(v))
+        # Between the mouths the far edge is level with the walk, from 3 m off.
+        far_from_mouths = np.array([np.isnan(v[max(0, j - 3) : j + 4]).all() for j in range(len(v))])
         nodes.append(smooth(fill(stations, v), 0.5, SIDE) if name != "far"
-                     else np.where(np.isnan(v), nodes[-1], v))  # off the mouths, level with the walk
+                     else fill(stations, np.where(far_from_mouths, nodes[-1], v)))
     sides[side] = {
         "columns": ["kerb", "gutter", "top", "inner", "back", "backHeight", "outer", "outerHeight", "farHeight", "seen"],
         "rows": np.column_stack([edge.round(2), gutter.round(3), np.maximum(nodes[0], gutter).round(3),
@@ -274,7 +276,7 @@ def runs(name, least=0.5):
 
 
 blue = []
-s = np.arange(0, 330, 0.1)
+s = np.arange(0, runs("right")[-1][1] - 0.4, 0.1)  # up to where the lines end
 bright = np.array([patch(INTENSITY, a, np.interp(a, fine, offset["right"]) + 0.2, 0.06, 0.04)
                    - patch(INTENSITY, a, np.interp(a, fine, offset["right"]) + 0.55, 0.06, 0.04) for a in s])
 on = fill(s, bright) > 1500
