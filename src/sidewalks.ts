@@ -74,13 +74,14 @@ function mouthPoint(
   m: Mouth,
   t: number,
   out: number,
+  under = 0, // metres back towards the road
 ) {
   const near = lerp(m.near[0], m.near[1], t),
     far = lerp(m.far[0], m.far[1], t);
   const s = Math.max(0, Math.min(lengthOf(stretch), lerp(near, far, out)));
   const place = placeAt(path, stretch, s);
   const { outer, far: end } = sideNodes(path, place, m.side);
-  const w = lerp(outer[0], end[0], out);
+  const w = lerp(outer[0], end[0], out) - (m.side === "left" ? under : -under);
   return { p: onSurvey(path, place, w), u: s, v: w };
 }
 const mouthSteps = (m: Mouth) =>
@@ -135,13 +136,17 @@ export function sidewalkGeometry(path: Path) {
           ]),
         ) as Record<keyof SideNodes, Vertex>;
         // The concrete gutter lies on the asphalt, along the kerb.
-        const [rim, lip] = [0, GUTTER].map((inside) => {
-          const w = nodes.foot[0] - (left ? inside : -inside);
-          const p = onSurvey(path, place, w);
-          p.y += 0.012; // under the paint
-          return { p, u: s, v: w };
-        });
-        return { s, nodes, at, rim, lip };
+        // It bends with the paving's edge, not to dip under it.
+        const across = Math.abs(nodes.foot[0]) - Math.abs(nodes.edge[0]);
+        const [rim, fold, lip] = [0, Math.min(across, GUTTER), GUTTER].map(
+          (inside) => {
+            const w = nodes.foot[0] - (left ? inside : -inside);
+            const p = onSurvey(path, place, w);
+            p.y += 0.012; // under the paint
+            return { p, u: s, v: w };
+          },
+        );
+        return { s, nodes, at, rim, fold, lip };
       });
       rows.slice(1).forEach((b, i) => {
         const a = rows[i],
@@ -157,7 +162,10 @@ export function sidewalkGeometry(path: Path) {
         // Past the kerb's end the side road's own asphalt runs through.
         const open = s > side.kerbEnd;
         strip(wide || open ? parts.asphalt : parts.gutter, "edge", "foot");
-        if (!open) lay(parts.gutter, left, a.lip, b.lip, b.rim, a.rim);
+        if (!open) {
+          lay(parts.gutter, left, a.lip, b.lip, b.fold, a.fold);
+          lay(parts.gutter, left, a.fold, b.fold, b.rim, a.rim);
+        }
         strip(parts.kerb, "foot", "top");
         const floor =
           !walk || open
@@ -220,7 +228,16 @@ export function sidewalkGeometry(path: Path) {
         OUT = 4;
       const grid = Array.from({ length: steps + 1 }, (_, i) =>
         Array.from({ length: OUT + 1 }, (_, j) => {
-          const v = mouthPoint(path, stretch, m, i / steps, j / OUT);
+          // The near edge tucks under the walk's, whose corners lie elsewhere.
+          const v = mouthPoint(
+            path,
+            stretch,
+            m,
+            i / steps,
+            j / OUT,
+            j ? 0 : 0.15,
+          );
+          if (!j) v.p.y -= 0.008;
           // Continues the pattern of the land around it.
           return "grass" in m ? { p: v.p, u: v.p.x, v: v.p.z } : v;
         }),
