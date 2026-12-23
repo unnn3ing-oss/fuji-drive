@@ -364,6 +364,18 @@ const routes = {
     from(L.ringB, 30),
   ),
   "ring southbound bypass": route(into(L.throughF, 40), from(L.ringF, 40)),
+  // Through the surveyed stretches in both lanes, joins included.
+  ...Object.fromEntries(
+    ring.survey.runs.flatMap(({ stretch, from: a, to: b }) =>
+      ["ringF", "ringB"].map((name) => {
+        const near = (p) =>
+          ring.pts.slice(a - 8, b + 9).some((q) => flat(p, q) < 5);
+        const pts = L[name].pts.filter(near);
+        assert(pts.length > 100, name + " through " + stretch.id);
+        return [`${name} through ${stretch.id}`, pts];
+      }),
+    ),
+  ),
 };
 function drive(pts, speed) {
   const id = "hatch",

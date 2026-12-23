@@ -711,6 +711,34 @@ export function roadColliders(
             count,
           );
       }
+  // The level strips stop at the last points outside a survey. Carry them on
+  // to where the surveyed sides begin, at its very ends.
+  for (const [k, path] of paths.entries())
+    for (const { stretch } of path.survey?.runs ?? [])
+      for (const s of [0, lengthOf(stretch)]) {
+        const place = placeAt(path, stretch, s),
+          { i, j, t } = place;
+        const far = s ? j : i; // the point outside
+        for (const [e, sign] of [-1, 1].entries()) {
+          const limit = reach[k][far][e].w;
+          const outside = [roadEdge(path, far, sign), limit].map((w) =>
+            roadPoint(path, far, w),
+          );
+          const edge = T.MathUtils.lerp(
+            roadEdge(path, i, sign),
+            roadEdge(path, j, sign),
+            t,
+          );
+          const cut = [edge, limit].map((w) =>
+            roadPoint(path, i, w).lerp(roadPoint(path, j, w), t),
+          );
+          const base = vertices.length / 3;
+          // From the right to the left and onwards, as in the strips.
+          for (const row of s ? [cut, outside] : [outside, cut])
+            for (const p of sign < 0 ? row.reverse() : row) push(p);
+          connectRows(vertices, triangles, base, base + 2, 2);
+        }
+      }
   for (const node of nodes) {
     // Just under the road strips, to fill the corners between them.
     const centre = push(new T.Vector3(node.x, node.y - 0.01, node.z));
