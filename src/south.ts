@@ -139,6 +139,20 @@ export function southJunction(
   // The southbound approach (street photos): the left edge bows out, a lane
   // for turning left parts from the one going on, and past the hatched island
   // a third opens for turning right.
+  // The orange centre line goes on from where the bridge's paint stops to the
+  // stop line, along the bridge's axis (about 1.5 degrees off `along`).
+  const amber = new T.MeshBasicMaterial({ color: 0xe89a2c });
+  for (let t = -42; t < SOUTH.stopLine; t += 3) {
+    const to = Math.min(t + 3, SOUTH.stopLine);
+    beam(
+      at([t, -0.0262 * t]),
+      at([to, -0.0262 * to]),
+      0.022,
+      0.006,
+      0.3,
+      amber,
+    );
+  }
   const edge = (points: Point[], width = 0.15) =>
     points.slice(1).forEach((p, i) => line(points[i], p, width));
   const [pocket, middle, kerb] = SOUTH.lanes;
