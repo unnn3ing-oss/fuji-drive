@@ -62,7 +62,7 @@ CHROMIUM="$(node -p "require('playwright').chromium.executablePath()")" URL=http
 | src/photo.ts | PNG 下載和 IndexedDB。本機照片依網頁來源隔離，localhost 與 GitHub Pages 不共用。 |
 | src/bench.ts、src/comparison.ts | 獨立合成效能測試。Babylon.js 是比較用途，實際遊戲走 Three.js。 |
 
-## 日本道路規範、橫斷面與標線（開發分支，Phase 1–5）
+## 日本道路規範、橫斷面與標線（v0.5.1，Phase 1–5）
 
 - `src/road-data/` 儲存日本道路構造、標線、交通管制的規範資料與來源，以及現有河口湖道路的相容尺寸。規範值適用於各自的條件，不可直接認定為既有道路的法定種級或量測結果。中央虛線、車線境界線、外側線已比對國土交通省的區畫線標準，其餘估計尺寸於資料中個別標記。
 - `src/crosssection.ts` 定義沿中心線平面累計距離（公尺）的區段、車道、路側設施和來源。`standardCrossSection()` 產生選定種級的參考橫斷面； `makePath()` 預設仍使用遊戲現有尺寸，區段可依現地資料分段覆寫。
