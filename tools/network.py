@@ -40,6 +40,11 @@ if north not in road:
     road[a + 1 : b] = [through[1], through[0]] + up[::-1][1:-1]
     bridge = bridge[bridge.index(north) :]
 south = bridge[-1]
+# OSM draws the last 167 m as a chord; the prefecture's road scan has the
+# centre line curving up to 1.2 m to the south-east of it.
+SOUTH_CURVE = [[1128.8, 1184.5], [1111.4, 1208.9], [1097.0, 1229.3], [1085.1, 1245.5], [1073.1, 1261.5]]
+if SOUTH_CURVE[0] not in bridge:
+    bridge = bridge[:-1] + SOUTH_CURVE + [south]
 road[road.index(north) + 1 : road.index(slip_end)] = LEG
 bypass = way("109405226")
 bypass = bypass[: bypass.index([1657.3, 514.6]) + 1] + BYPASS + [slip_end]

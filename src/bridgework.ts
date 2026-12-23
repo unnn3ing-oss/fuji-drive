@@ -4,7 +4,7 @@ import { northShift } from "./rules";
 import * as T from "three/webgpu";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { junctionAreas } from "./junction";
-import { centreLine, HATCH, MOUTH } from "./northpaint";
+import { HATCH, MOUTH } from "./northpaint";
 import {
   flat,
   girderDepth,
@@ -255,18 +255,37 @@ export function furnish(
     if (!clear(i) || !clear(i + 1)) continue;
     const a = pts[i],
       b = pts[i + 1];
+    // Towards the south junction the paint stops exactly 72 m out, where the
+    // traced lines take over (rules.ts).
+    const far = flat(junctions[1], a),
+      next = flat(junctions[1], b),
+      part = next < 72 && far >= 72 ? (far - 72) / (far - next) : 1;
+    const end = (p: T.Vector3, q: T.Vector3) => p.clone().lerp(q, part);
     // Towards the north junction the hill side and centre line move out.
     const shift = (k: number) => northShift(flat(junctions[0], pts[k]));
     for (const w of [-3.25, 3.25]) {
       const at = (k: number) => offset(k, w + (w > 0 ? shift(k) : 0));
       // Inside the north junction its own lines take over (northpaint.ts).
       if (flat(junctions[0], pts[i]) <= MOUTH) continue;
-      beam(at(i), at(i + 1), 0.022, 0.15, 0.01, lists.paint);
+      // The south junction's outline takes over from them (junction.ts).
+      if (flat(junctions[1], pts[i]) < 72) continue;
+      beam(at(i), end(at(i), at(i + 1)), 0.022, 0.15, 0.01, lists.paint);
     }
-    // Solid orange centre line with flexible posts, outside the hatched ends.
+    // Solid orange centre line, stopping at the north junction's mouth. Each
+    // end takes its height from its own point of the deck.
+    if (flat(junctions[0], pts[i]) > MOUTH && flat(junctions[1], pts[i]) >= 72)
+      beam(
+        offset(i, shift(i)),
+        end(offset(i, shift(i)), offset(i + 1, shift(i + 1))),
+        0.024,
+        0.3,
+        0.01,
+        lists.orange,
+      );
+    // Flexible posts stand on it, outside the hatched ends.
     const north = flat(junctions[0], a);
     const widened = north < HATCH[1] - 1;
-    if (!widened) {
+    if (!widened && flat(junctions[1], a) >= 72) {
       if (i % 3 === 0) {
         block(lists.post, a.clone().setY(a.y + 0.38), i, 0.1, 0.75, 0.1);
         for (const y of [0.6, 0.7])
@@ -295,21 +314,6 @@ export function furnish(
           0.14,
         );
       }
-  }
-
-  // Solid orange centre line; it stops at the north junction's mouth.
-  const flatAt = ([x, z]: number[], y: number) => new T.Vector3(x, y, z);
-  for (const [a, b] of centreLine(path, junctions[0])) {
-    const i = pts.findIndex((p) => Math.hypot(p.x - a[0], p.z - a[1]) < 3.1);
-    if (!clear(i) || !clear(i + 1)) continue;
-    beam(
-      flatAt(a, pts[i].y),
-      flatAt(b, pts[i + 1].y),
-      0.024,
-      0.3,
-      0.01,
-      lists.orange,
-    );
   }
 
   function nearest(sign: number, a: T.Vector3) {
@@ -411,6 +415,7 @@ export function furnish(
     list.forEach((m, i) => mesh.setMatrixAt(i, m));
     // Flexible posts stand on the centre line, between the two lanes.
     if (name === "post" || name === "band") mesh.name = "centre-posts";
+    if (name === "orange") mesh.name = "centre-line";
     group.add(mesh);
   }
 
@@ -519,8 +524,8 @@ function southEnd(
       ribbon(
         path,
         walk,
-        [4.55, (i) => pts[i].y + 0.165],
-        [4.85, (i) => pts[i].y + 0.165],
+        [(i) => 4.55 + out(i, 1), (i) => pts[i].y + 0.165],
+        [(i) => 4.85 + out(i, 1), (i) => pts[i].y + 0.165],
       ),
       lambert(0xd8b53a),
     ),

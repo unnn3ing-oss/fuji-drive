@@ -1,4 +1,5 @@
-import { nearestRoad, tolerance } from "./network";
+import { inPolygon, nearestRoad, tolerance } from "./network";
+import { fromSouth, SOUTH } from "./rules";
 import type { TouchInput } from "./touch";
 import {
   frame,
@@ -40,7 +41,10 @@ export async function vehicle(scene, road, id: ModelId) {
     0.32,
     spec.length / 2,
   ).setTranslation(0, 0, (front + rear) / 2);
-  world.createCollider(chassis(box, id, spec, (front + rear) / 2), body);
+  const hull = world.createCollider(
+    chassis(box, id, spec, (front + rear) / 2),
+    body,
+  );
   const v = world.createVehicleController(body);
   v.indexUpAxis = 1;
   v.setIndexForwardAxis = 2;
@@ -98,12 +102,25 @@ export async function vehicle(scene, road, id: ModelId) {
       ),
     );
     const size = SPECS[ai.model];
-    world.createCollider(
+    const shape = world.createCollider(
       R.ColliderDesc.cuboid(size.width / 2, 0.5, size.length / 2),
       actor,
     );
-    return actor;
+    return { actor, shape };
   });
+  const southPad = SOUTH.pad.map((p) => fromSouth(road.junctions[1], p));
+  // Where the car was lately while standing squarely on the ground, oldest
+  // first: it is put back a couple of metres when it leaves that ground.
+  type Pose = { p: T.Vector3; q: T.Quaternion };
+  let trail: Pose[] = [],
+    ticks = 0,
+    lost = 0;
+  // Wedged: frames of throttle in each gear that have not moved it from here.
+  const wedged = { at: new T.Vector3(), D: 0, R: 0 };
+  const stop = () => {
+    body.setLinvel(vec(), true);
+    body.setAngvel(vec(), true);
+  };
   function resetTo(path, i) {
     const n = path.pts.length;
     if (!path.closed) i = Math.min(i, n - 3);
@@ -130,7 +147,14 @@ export async function vehicle(scene, road, id: ModelId) {
     body.setAngvel(vec(), true);
     car.position.copy(p);
     car.quaternion.copy(q);
+    trail = [{ p: p.clone(), q: q.clone() }];
+    lost = 0;
     drive.reset();
+    // A traffic car that stands where the player is put is passed through
+    // until the two are apart, or the contact would throw or lock the car.
+    movers.forEach(({ shape }, i) => {
+      if (road.flow.cars[i].pos.distanceTo(p) < 7) shape.setEnabled(false);
+    });
   }
   const reset = (i, onBridge = false) =>
     resetTo(road.paths[onBridge ? 1 : 0], i);
@@ -167,14 +191,15 @@ export async function vehicle(scene, road, id: ModelId) {
     const axis = pad?.axes[0] ?? 0;
     const stick = Math.abs(axis) > 0.12;
     // Keys win, then a finger on the slider, then the gamepad stick.
+    const throttle = keys.has("w")
+      ? 1
+      : Math.max(touch?.throttle ?? 0, pad?.buttons[7]?.value ?? 0);
     const slid = touch?.steer ?? null,
       analog = slid ?? (stick ? axis : null);
     drive.control({
       turn: keys.has("a") ? 1 : keys.has("d") ? -1 : -(analog ?? 0),
       analog: !keys.has("a") && !keys.has("d") && analog !== null,
-      throttle: keys.has("w")
-        ? 1
-        : Math.max(touch?.throttle ?? 0, pad?.buttons[7]?.value ?? 0),
+      throttle,
       brake: keys.has("s")
         ? 1
         : Math.max(touch?.brake ?? 0, pad?.buttons[6]?.value ?? 0),
@@ -183,7 +208,7 @@ export async function vehicle(scene, road, id: ModelId) {
     });
     // A steering ratio of about 15 : 1.
     wheel.rotation.z = drive.steer * 15;
-    movers.forEach((actor, i) => {
+    movers.forEach(({ actor }, i) => {
       const { pos, forward } = road.flow.cars[i];
       actor.setNextKinematicTranslation(vec(pos.x, pos.y + 0.6, pos.z));
       actor.setNextKinematicRotation(
@@ -200,14 +225,81 @@ export async function vehicle(scene, road, id: ModelId) {
     v.updateVehicle(1 / 60, R.QueryFilterFlags.ONLY_FIXED);
     drive.resist();
     world.step();
+    // Running into another car stops both where they are, as a crash does:
+    // the other one does not drive on and shove.
+    movers.forEach(({ shape }, i) => {
+      if (!shape.isEnabled()) {
+        if (road.flow.cars[i].pos.distanceTo(car.position) > 7)
+          shape.setEnabled(true);
+        return;
+      }
+      let touching = false;
+      world.contactPair(hull, shape, (m) => {
+        for (let k = 0; k < m.numContacts(); k++)
+          if (m.contactDist(k) < 0.05) touching = true;
+      });
+      if (!touching) return;
+      const other = road.flow.cars[i];
+      if (!(other.halt! > 0)) stop();
+      other.halt = 1.5;
+      other.speed = 0;
+    });
     car.position.copy(body.translation());
     car.quaternion.copy(body.rotation());
     const near = nearestRoad(car.position, road.paths);
+    // Off the ground round the roads (past its edge, tipped over, or with the
+    // wheels hanging) the car is put back where it just was, for the driver to
+    // back out. It is never carried somewhere else.
+    let wheels = 0;
+    for (let i = 0; i < 4; i++) if (v.wheelIsInContact(i)) wheels++;
+    const up = vec(0, 1, 0).applyQuaternion(car.quaternion).y,
+      // The south junction's paving reaches farther from a centreline.
+      reach = inPolygon(car.position.x, car.position.z, southPad)
+        ? 18
+        : tolerance(car.position, road.junctions);
+    // Three wheels off and it is falling: that is not waited out.
+    lost =
+      up < 0.5 || (wheels < 3 && speed() < 0.5)
+        ? lost + 1
+        : wheels
+          ? 0
+          : lost + 3;
+    if (car.position.distanceTo(wedged.at) > 0.3) {
+      wedged.at.copy(car.position);
+      wedged.D = wedged.R = 0;
+    } else if (throttle > 0.5 && (gear === "D" || gear === "R")) wedged[gear]++;
+    // It will go neither way.
+    const stuck = wedged.D > 90 && wedged.R > 90;
     if (
-      near.distance > tolerance(car.position, road.junctions) ||
-      car.position.y < near.path.pts[near.index].y - 6
-    )
-      resetTo(near.path, near.index);
+      near.distance > reach ||
+      car.position.y < near.path.pts[near.index].y - 6 ||
+      lost > 60 ||
+      // Falling: no grade here drops a car faster than about 1.5 m/s.
+      body.linvel().y < -3 ||
+      stuck
+    ) {
+      let k = trail.length - 1;
+      while (k > 0 && trail[k].p.distanceTo(car.position) < (stuck ? 2 : 1))
+        k--;
+      const { p, q } = trail[k];
+      // Falling again from there starts further back.
+      trail.length = k + 1;
+      lost = wedged.D = wedged.R = 0;
+      body.setTranslation(p, true);
+      body.setRotation(q, true);
+      stop();
+      car.position.copy(p);
+      car.quaternion.copy(q);
+    } else if (
+      ++ticks % 6 === 0 &&
+      wheels === 4 &&
+      up > 0.95 &&
+      near.distance < reach - 0.5 &&
+      speed() > 0.5
+    ) {
+      trail.push({ p: car.position.clone(), q: car.quaternion.clone() });
+      if (trail.length > 40) trail.shift();
+    }
   }
   return { rearViews, accessories, car, shell, cabin, step, speed, reset };
 }

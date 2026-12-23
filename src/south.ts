@@ -3,6 +3,7 @@
 // corners. Buildings follow OpenStreetMap footprints; the rest is placed after
 // street photos (2024-10) and is an estimate. The signals do not run a cycle.
 import * as T from "three/webgpu";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { builder, canvas, nameplate } from "./furniture";
 import { inPolygon } from "./network";
 import { laneArrow, roadSign, type Face } from "./markings";
@@ -116,64 +117,84 @@ export function southJunction(
     for (let k = 0; k < steps; k++)
       beam(at(part(k)), at(part(k + 1)), 0.022, 0.006, width, white);
   };
-  // Outlined diamonds on the centre line, striped inside.
-  for (const [from, to, w, half] of [
-    [-13, -3, 0.5, 1.3],
-    [4, 15, -0.3, 1.4],
-  ]) {
-    const mid = (from + to) / 2;
-    const corners: Point[] = [
-      [from, w],
-      [mid, w - half],
-      [to, w],
-      [mid, w + half],
-    ];
-    corners.forEach((c, i) => line(c, corners[(i + 1) % 4], 0.18));
-    for (const f of [-0.45, 0, 0.45]) {
-      const t = mid + (f * (to - from)) / 2,
-        reach = half * (1 - Math.abs(f)) - 0.1;
-      line([t - 0.5, w - reach], [t + 0.5, w + reach], 0.35);
-    }
+  // Paint traced from the road scan (SOUTH in rules.ts).
+  const edge = (points: Point[], width = 0.15) =>
+    points.slice(1).forEach((p, i) => line(points[i], p, width));
+  const closed = (points: Point[]) => edge([...points, points[0]], 0.18);
+  // Curved chains are drawn as short straight pieces.
+  const [nw, corner, se, ...islands] = SOUTH.hatches;
+  edge(nw.outline.slice(0, nw.inner), 0.18);
+  edge(se.outline.slice(0, se.inner), 0.18);
+  for (const h of [corner, ...islands]) closed(h.outline);
+  // The lanes' own edges run into the zones from the bridge's lines.
+  edge([[-72, -0.25], nw.outline[0]]);
+  edge([[-72, 6.25], se.outline[0]]);
+  const amber = new T.MeshBasicMaterial({ color: 0xe89a2c });
+  const centre = SOUTH.curve(SOUTH.centre);
+  for (let i = 1; i < centre.length; i++) {
+    const [a, b] = [centre[i - 1], centre[i]];
+    beam(at(a), at(b), 0.022, 0.006, 0.3, amber);
   }
-  // The approach from the bridge: two lanes, with their arrows.
-  line([-42, 3.9], [-17, 3.9], 0.15);
-  for (const [w, ways] of [
-    [2.2, "R"],
-    [5.8, "LS"],
-  ] as [number, string][])
-    for (const t of [-34, -55]) {
-      if (t < -45 && w > 3) continue;
-      add(
-        laneArrow(at([t, w]), along, ways).geometry.applyMatrix4(
-          new T.Matrix4().compose(
-            at([t, w], 0.035),
-            new T.Quaternion().setFromAxisAngle(
-              new T.Vector3(0, 1, 0),
-              Math.atan2(-along.x, -along.z),
-            ),
-            new T.Vector3(1, 1, 1),
-          ),
-        ),
-        white,
-      );
-    }
-  // Zebra over the road towards the herb hall: bars along the road, side by
-  // side across it.
-  const [dx, dz] = [0.54, 0.84];
-  for (let k = 0; k < 7; k++) {
-    const w = k * 0.95 - 2.85,
-      x = 1058.6 + dz * w,
-      z = 1311 - dx * w;
-    beam(
-      spot(x - dx * 2, z - dz * 2),
-      spot(x + dx * 2, z + dz * 2),
-      0.024,
-      0.006,
-      0.48,
+  // Left-turn lane: solid near the stop line, broken farther up. No line parts
+  // the straight-on and right-turn traffic.
+  line([-46, SOUTH.left], [SOUTH.stopLine, SOUTH.left], 0.15);
+  for (let t = -66; t < -48; t += 10) line([t, 6.3], [t + 6, 6.3], 0.15);
+  const yaw = new T.Quaternion().setFromAxisAngle(
+    new T.Vector3(0, 1, 0),
+    Math.atan2(-along.x, -along.z),
+  );
+  // Each arrow's tail.
+  for (const [t, w, ways] of [
+    [-24, 7.6, "L"],
+    [-24, 4.3, "S"],
+    [-24, 2.4, "R"],
+    [-35, 4.3, "S"],
+    [-35, 2.5, "R"],
+    [-46.5, 7.8, "L"],
+    [-46.5, 4.5, "SR"],
+  ] as [number, number, string][])
+    add(
+      laneArrow(at([t, w]), along, ways).geometry.applyMatrix4(
+        new T.Matrix4().compose(at([t, w], 0.035), yaw, new T.Vector3(1, 1, 1)),
+      ),
       white,
     );
+  // Flexible posts along both of the long hatched zones: paint and posts only,
+  // nothing to hit.
+  const posts: T.BufferGeometry[] = [],
+    bands: T.BufferGeometry[] = [];
+  for (const row of SOUTH.posts)
+    row.slice(1).forEach((b, i) => {
+      const a = row[i];
+      const n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 3.5);
+      for (let k = 0; k < n; k++) {
+        const f = k / n;
+        const p = at([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]);
+        const block = (list: T.BufferGeometry[], w: number, h: number, y) =>
+          list.push(new T.BoxGeometry(w, h, w).translate(p.x, p.y + y, p.z));
+        block(posts, 0.1, 0.75, 0.38);
+        for (const y of [0.6, 0.7]) block(bands, 0.11, 0.045, y);
+      }
+    });
+  for (const [list, color] of [
+    [posts, 0x2b2f33],
+    [bands, 0xf4f4f4],
+  ] as [T.BufferGeometry[], number][]) {
+    const mesh = new T.Mesh(mergeGeometries(list), flat(color));
+    mesh.name = "flex-posts";
+    scene.add(mesh);
   }
-
+  // Zebra over the side road at the south-east corner (road scan): bars
+  // slant across it from the junction's edge to the far kerb.
+  for (let t = 10; t <= 18.5; t += 1.15)
+    beam(
+      at([t, 15.3], 0.02),
+      at([t - 1.7, 12.1], 0.02),
+      0.024,
+      0.006,
+      0.5,
+      white,
+    );
   // Dark guard fences along both kerbs.
   const dark = flat(0x3a2f2b);
   const fence = (path: Point[]) => {
@@ -248,11 +269,12 @@ export function southJunction(
   ]);
   wall([
     [-108, 9.5],
-    [-72, 8],
-    [-55, 9],
-    [-40, 9.5],
-    [-28, 13],
-    [-20, 15],
+    [-80, 10],
+    [-64, 11],
+    [-55, 13],
+    [-46, 15],
+    [-36, 15.4],
+    [-20, 16],
   ]);
 
   // Brown signal poles with their mountain-shaped crest and the name plate.
@@ -330,7 +352,7 @@ export function southJunction(
   for (const [place, travel, faces] of [
     [[-58, -8.4], back, ["noUTurn", "noStopping"]],
     [[-95, -7.2], back, ["40", "noOvertaking"]],
-    [[-60, 9.6], along, ["noUTurn", "noStopping"]],
+    [[-60, 11], along, ["noUTurn", "noStopping"]],
   ] as [Point, T.Vector3, Face[]][])
     faces.forEach((face, i) => {
       const p = at([place[0] + i * 0.1, place[1]], i * 0.85);

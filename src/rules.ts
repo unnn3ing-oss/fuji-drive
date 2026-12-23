@@ -376,63 +376,227 @@ export const NORTH = {
 // The south junction, in metres along (towards the south-west) and across
 // (towards the south-east) from its node.
 export const SOUTH_AXES = { along: [-0.565, 0.825], across: [0.825, 0.565] };
-export const SOUTH = {
-  // The long edge to the north-west first, then the one to the south-east.
+const TRACED = {
+  // Traced from the top-down ground intensity of Yamanashi prefecture's road
+  // scan (MMS, mesh 08LE8519). The long edge to the north-west first, then the
+  // one to the south-east, back to the far end.
   pad: [
-    [-72, -1.8],
-    [-62, -3.5],
-    [-55, -4.9],
-    [-45, -7.6],
-    [-36, -9.2],
-    [-22, -9.8],
-    [-12, -8.3],
-    [-5, -7.4],
-    [8, -7.6],
-    [18, -6],
-    [27, -3.7],
-    [27, 3.7],
-    [18, 5],
-    [6, 9.5],
-    [0, 11],
-    [-20, 11.4],
-    [-28, 8],
-    [-40, 3.7],
-    // Across the far end; the bridge runs about 1.5 degrees off `along`.
-    [-72, 1.9],
+    [-80, -0.9],
+    [-72, -1.5],
+    [-63, -4],
+    [-54, -5.6],
+    [-45, -7],
+    [-36, -7.9],
+    [-27, -8.8],
+    [-18, -9],
+    [-5, -9.6],
+    [3, -9.8],
+    [10, -9.6],
+    [18, -8],
+    [23, -6.5],
+    [27, -4.5],
+    [27, 4.8],
+    [22, 9],
+    [19, 12.5],
+    [17, 15.8],
+    [10, 15.8],
+    [8, 13.8],
+    [5, 12.4],
+    [0, 12],
+    [-18, 12.2],
+    [-40, 12.3],
+    [-48, 11.9],
+    [-56, 10.1],
+    [-64, 8.4],
+    [-72, 7.4],
+    [-80, 7.1],
   ] as Point[],
-  northWest: 11, // points of the outline on the north-west edge
+  northWest: 14, // points of the outline on the north-west edge
+  // Outlines of the hatched zones, each with the way its stripes lean.
   hatches: [
-    // The long zone on the north-west side of the bridge approach, from the
-    // GSI aerial photo. Trees hide parts of it; good to a few metres.
+    // North-west of the bridge approach; its first 13 points are the line
+    // along the northbound lane.
+    {
+      edge: 13,
+      lean: -0.8,
+      outline: [
+        [-68, -0.5],
+        [-63, -0.7],
+        [-57, -1.1],
+        [-50, -1.4],
+        [-41, -1.6],
+        [-32, -1.8],
+        [-27, -1.9],
+        [-23, -2.1],
+        [-20, -2.6],
+        [-19, -3.6],
+        [-18.8, -5],
+        [-20, -8],
+        [-23, -8.2],
+        [-36, -7.3],
+        [-45, -6.3],
+        [-54, -4.9],
+        [-63, -3.2],
+      ],
+    },
+    // North-west corner of the junction.
+    {
+      lean: -0.8,
+      outline: [
+        [19.3, -3],
+        [15, -2.9],
+        [10, -2.9],
+        [7.6, -2.7],
+        [4.5, -3.5],
+        [0.8, -5.1],
+        [-1.9, -6.7],
+        [-4.9, -8.2],
+        [3, -9.1],
+        [10.4, -8.7],
+        [14, -8.2],
+        [18.5, -7.2],
+      ],
+    },
+    // South-east of the approach; its first 15 points are the lane's edge.
+    {
+      edge: 15,
+      lean: -0.8,
+      outline: [
+        [-68, 6.5],
+        [-64, 7],
+        [-60, 7.6],
+        [-56, 8.4],
+        [-51, 9.1],
+        [-45, 9.6],
+        [-37, 9.4],
+        [-27, 9.2],
+        [-18, 9.1],
+        [-6, 8.6],
+        [0, 8.5],
+        [2, 8.8],
+        [3.8, 9.6],
+        [5.8, 11],
+        [7, 12.2],
+        [0, 11.5],
+        [-18, 11.7],
+        [-40, 11.8],
+        [-48, 11.3],
+        [-56, 9.7],
+        [-64, 8],
+      ],
+    },
+    // The island beside the centre line, pointed at both ends.
+    {
+      edge: 7,
+      lean: 0.8,
+      outline: [
+        [-66, 3.2],
+        [-59, 3.3],
+        [-54, 3.4],
+        [-50, 3.5],
+        [-46, 3.4],
+        [-41, 2.75],
+        [-35, 1.9],
+        [-41, 2.15],
+        [-50, 2.5],
+        [-59, 3],
+      ],
+    },
+    // Two lozenges inside the junction.
+    {
+      lean: 0.8,
+      outline: [
+        [12.9, 0.4],
+        [10.4, 2.1],
+        [9.2, 2.1],
+        [8.1, 0.5],
+      ],
+    },
+    {
+      lean: 0.8,
+      outline: [
+        [-0.1, 2.2],
+        [-1.5, 0.8],
+        [-7.6, 0.9],
+        [-9.4, 2.5],
+      ],
+    },
+  ] as { lean: number; outline: Point[]; edge?: number }[],
+  // The orange centre line, continuing the bridge's from its far end.
+  centre: [
+    [-72, 2.95],
+    [-60, 2.6],
+    [-45, 1.8],
+    [-30, 1.35],
+    [-16, 1.2],
+  ] as Point[],
+  posts: [
     [
-      [-69, -1.6],
-      [-55, -4.4],
-      [-45, -7.1],
-      [-36, -8.7],
-      [-22, -9.3],
-      [-16, -8.5],
-      [-18, -3.1],
-      [-45, -2.3],
+      [-54, -4],
+      [-45, -5.3],
+      [-36, -6.3],
+      [-24, -7.2],
     ],
     [
-      [-5, -6.4],
-      [1, -3.8],
-      [18, -3.8],
-      [19, -4.6],
-      [8, -7],
-    ],
-    [
-      [-27, 7.4],
-      [-20, 10.8],
-      [4, 9.8],
-      [6, 8.3],
-      [-9, 4.2],
-      [-22, 4.2],
+      [-48, 10.4],
+      [-36, 10.6],
+      [-18, 10.4],
+      [-3, 10],
     ],
   ] as Point[][],
-  stopLine: -16, // across the southbound lane
+  stopLine: -16, // across the southbound lanes
+  northStop: 26.7,
+  left: 6.1, // the line parting the left-turn lane from the other
+  through: 4.4, // where southbound cars run past the island
   sideStop: [-18, 24], // along the ring from the node, south-east and north
-  crossing: 22,
+  crossing: 21.5,
+};
+
+// The kerbs and lane edges are curves: each chain is rounded through its points
+// so that no corner shows where two traced segments meet.
+const curve = (pts: Point[], step = 1.5) =>
+  pts.slice(1).flatMap((b, i) => {
+    const a = pts[i],
+      before = pts[i - 1] ?? a,
+      after = pts[i + 2] ?? b;
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    // Slopes per metre along the chain, from the neighbours on either side.
+    const slope = (p: Point, q: Point) =>
+      [0, 1].map(
+        (k) => (q[k] - p[k]) / (Math.hypot(q[0] - p[0], q[1] - p[1]) || 1),
+      );
+    const m = slope(before, b),
+      n = slope(a, after);
+    const count = Math.ceil(length / step);
+    const out = Array.from({ length: count }, (_, j): Point => {
+      const u = j / count,
+        v = 1 - u;
+      return [0, 1].map(
+        (k) =>
+          a[k] * v * v * (1 + 2 * u) +
+          m[k] * length * u * v * v +
+          b[k] * u * u * (3 - 2 * u) -
+          n[k] * length * u * u * v,
+      ) as Point;
+    });
+    return i === pts.length - 2 ? [...out, b] : out;
+  });
+/** The first n points rounded as one chain and the rest as another. */
+const chains = (pts: Point[], n: number) => {
+  const first = curve(pts.slice(0, n));
+  return { first: first.length, points: [...first, ...curve(pts.slice(n))] };
+};
+const paved = chains(TRACED.pad, TRACED.northWest);
+export const SOUTH = {
+  ...TRACED,
+  curve,
+  pad: paved.points,
+  northWest: paved.first,
+  hatches: TRACED.hatches.map((h) => {
+    if (!("edge" in h)) return { ...h, inner: 0 };
+    const { first, points } = chains(h.outline, h.edge!);
+    return { ...h, outline: points, inner: first };
+  }),
 };
 
 // Road that runs under the south end of the bridge (OSM way 93395016).
@@ -458,6 +622,20 @@ export function fromSouth(
   const { along: a, across: c } = SOUTH_AXES;
   return [node.x + a[0] * t + c[0] * w, node.z + a[1] * t + c[1] * w];
 }
+
+/** Metres the southbound car path keeps left of its old line, into the middle
+ * of the straight-on lane past the hatched island. */
+export function southSwing(
+  node: { x: number; z: number },
+  p: { x: number; z: number },
+) {
+  const [dx, dz] = [p.x - node.x, p.z - node.z],
+    t = dx * SOUTH_AXES.along[0] + dz * SOUTH_AXES.along[1],
+    w = dx * SOUTH_AXES.across[0] + dz * SOUTH_AXES.across[1];
+  const k = T01(Math.min((t + 68) / 22, (22 - t) / 28));
+  return k * Math.max(0, SOUTH.through - w);
+}
+const T01 = (v: number) => Math.max(0, Math.min(1, v));
 
 /** Indices from a to b inclusive on a closed path of n points. */
 export function span(a: number, b: number, n: number) {

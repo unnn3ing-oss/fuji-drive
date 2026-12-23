@@ -113,7 +113,9 @@ export function sweep() {
       }
   }
   (function visit(object) {
-    if (object.name === "vehicle" || object.name === "centre-posts") return;
+    // Flexible posts: cars drive over them. check-paint.mjs keeps the ones at the
+    // south junction inside the hatched zones.
+    if (["vehicle", "centre-posts", "flex-posts"].includes(object.name)) return;
     if (object.isMesh) {
       const p = object.geometry.attributes.position,
         index = object.geometry.index?.array,

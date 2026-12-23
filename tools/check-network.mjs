@@ -283,7 +283,15 @@ const full = trafficModel(
   [],
   0,
   { from: fork, to: join, direction: 1, pts: bypass.pts },
-  { at: detour.from, bridge, stub, fork, join, slip },
+  {
+    at: detour.from,
+    bridge,
+    stub,
+    south: { x: world.nodes[1].x, z: world.nodes[1].z },
+    fork,
+    join,
+    slip,
+  },
 );
 const turns = ["inF", "ringB"].flatMap((id) => full.lanes[id].next);
 assert.equal(turns.filter((m) => m.yieldTo).length, 1, "one yielding turn");

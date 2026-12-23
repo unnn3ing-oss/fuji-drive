@@ -11,7 +11,9 @@ import { fromSouth, NORTH, northAt, SOUTH, type Point } from "./rules";
 type Height = (x: number, z: number) => number;
 
 /** Height of the nearest road surface. */
-export function roadHeight(paths: Path[]): Height {
+export function roadHeight(paths: Path[], reach = 0): Height {
+  // With a reach, the highest road within it wins over the nearest one, so
+  // nothing laid on an area is covered by the ribbon of another road.
   // Segments by 40 m cell, so a search looks only at its neighbours.
   const cells = new Map<number, [T.Vector3, T.Vector3][]>();
   for (const { pts, closed } of paths)
@@ -23,7 +25,8 @@ export function roadHeight(paths: Path[]): Height {
     }
   return (x, z) => {
     let best = Infinity,
-      y = 0;
+      y = 0,
+      top = -Infinity;
     const i = Math.floor(x / 40),
       j = Math.floor(z / 40);
     for (let u = i - 1; u <= i + 1; u++)
@@ -36,12 +39,14 @@ export function roadHeight(paths: Path[]): Height {
             Math.max(0, ((x - a.x) * p + (z - a.z) * q) / (p * p + q * q || 1)),
           );
           const d = Math.hypot(x - a.x - p * t, z - a.z - q * t);
+          const h = a.y + (b.y - a.y) * t;
+          if (d < reach) top = Math.max(top, h);
           if (d < best) {
             best = d;
-            y = a.y + (b.y - a.y) * t;
+            y = h;
           }
         }
-    return y;
+    return Math.max(y, top);
   };
 }
 
@@ -59,10 +64,11 @@ export function junctionAreas(south: { x: number; z: number }) {
 export function junctionSurfaces(
   south: { x: number; z: number },
   height: Height,
+  over = height, // for the south junction, where another road runs higher
 ) {
   const areas = junctionAreas(south);
   return [...areas, ...NORTH.fill].map((outline, i) =>
-    area(outline, height, i < areas.length ? -0.006 : -0.009),
+    area(outline, i === 2 ? over : height, i < areas.length ? -0.006 : -0.009),
   );
 }
 
@@ -156,11 +162,21 @@ export function area(outline: Point[], height: Height, lift = -0.006) {
 }
 
 /** White paint as unit boxes, gathered into one instanced mesh. */
-export function painter(height: Height) {
+export function painter(height: Height, lift = 0.025) {
   const out: T.Matrix4[] = [];
   function bar(a: Point, b: Point, width: number) {
-    const p = new T.Vector3(a[0], height(...a) + 0.025, a[1]),
-      q = new T.Vector3(b[0], height(...b) + 0.025, b[1]);
+    // Laid in short pieces, so a long stripe does not cut under a crown.
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]),
+      steps = Math.ceil(length / 2);
+    const at = (k: number): Point => [
+      a[0] + ((b[0] - a[0]) * k) / steps,
+      a[1] + ((b[1] - a[1]) * k) / steps,
+    ];
+    for (let k = 0; k < steps; k++) piece(at(k), at(k + 1), width);
+  }
+  function piece(a: Point, b: Point, width: number) {
+    const p = new T.Vector3(a[0], height(...a) + lift, a[1]),
+      q = new T.Vector3(b[0], height(...b) + lift, b[1]);
     const way = q.clone().sub(p),
       length = way.length();
     if (length < 0.05) return;
@@ -292,7 +308,8 @@ export function junctions(
   const height = roadHeight(paths);
   const south = { x: centers[1].x, z: centers[1].z };
   const areas = junctionAreas(south);
-  const slabs = junctionSurfaces(south, height);
+  const over = roadHeight(paths, 4.2);
+  const slabs = junctionSurfaces(south, height, over);
   scene.add(new T.Mesh(mergeGeometries(slabs), material));
   for (const path of paths.slice(2)) {
     const mesh = new T.Mesh(
@@ -332,19 +349,23 @@ export function junctions(
 
   // South junction: hatched zones, stop line and zebra crossing.
   const at = (t: number, w: number) => fromSouth(south, [t, w]);
-  SOUTH.hatches.forEach((h, k) =>
-    paint.hatch(
-      h.map((p) => fromSouth(south, p)),
-      Math.atan2(-0.565, 0.825) + (k === 2 ? -0.8 : 0.8),
-      1.5,
+  const southPaint = painter(over, 0.045);
+  for (const { outline, lean } of SOUTH.hatches)
+    southPaint.hatch(
+      outline.map((p) => fromSouth(south, p)),
+      Math.atan2(-0.565, 0.825) + lean,
+      1.4,
       0.45,
-    ),
-  );
+    );
   const outline = SOUTH.pad.map((p) => fromSouth(south, p));
   // Outer edges only: the two ends are the mouths of the road.
   solid.push(outline.slice(0, SOUTH.northWest));
-  solid.push(outline.slice(SOUTH.northWest, -1));
-  paint.bar(at(SOUTH.stopLine, 0.15), at(SOUTH.stopLine, 3.4), 0.45);
+  // The south-east edge breaks where the side road's zebra meets it.
+  const se = SOUTH.pad.slice(SOUTH.northWest);
+  for (const part of [se.filter(([t]) => t > 19), se.filter(([t]) => t < 7)])
+    solid.push(part.map((p) => fromSouth(south, p)));
+  southPaint.bar(at(SOUTH.stopLine, 1.2), at(SOUTH.stopLine, 8.9), 0.45);
+  southPaint.bar(at(SOUTH.northStop, -3.4), at(SOUTH.northStop, 1.3), 0.45);
   // The ring crosses here and gives way: a stop line on each of its arms.
   let node = 0;
   ring.pts.forEach((p, i) => {
@@ -362,12 +383,15 @@ export function junctions(
       0.45,
     );
   }
-  for (let k = -3; k <= 3; k++)
-    paint.bar(
-      at(SOUTH.crossing - 2, k * 0.95),
-      at(SOUTH.crossing + 2, k * 0.95),
-      0.48,
+  // Zebra, from kerb to kerb; the bars shorten at the south-east corner.
+  for (let w = -5.3; w <= 10.6; w += 0.9)
+    southPaint.bar(
+      at(SOUTH.crossing - 2.2, w),
+      at(SOUTH.crossing + Math.min(2.2, (10.9 - w) * 1.6 - 2.2), w),
+      0.45,
     );
+
+  paint.out.push(...southPaint.out);
 
   for (const { outline, along } of north.zones)
     dashes.hatch(outline, along, { pitch: 1.4 });
@@ -397,6 +421,18 @@ export function junctions(
   });
   scene.add(new T.Mesh(area(bed, height, 0.165), grass));
   kerbRing(scene, NORTH.gravel, height);
+  // Unseen ground just past the south junction's kerbs, so a wheel that
+  // strays over one still has something under it before the fence.
+  const shoulder = area(
+    SOUTH.pad.map(([t, w], i) =>
+      fromSouth(south, [t, w + (i < SOUTH.northWest ? -1.5 : 1.5)]),
+    ),
+    over,
+    -0.03,
+  );
+  // For the colliders only: nothing counts it as paving.
+  shoulder.userData.unseen = true;
+  slabs.push(shoulder);
   return slabs;
 }
 

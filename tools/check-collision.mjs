@@ -44,7 +44,7 @@ const paths = [ring, bridge, ...links];
 const [slip, stub, bypass] = links;
 const { route137Layout } = await import("../src/route137.ts");
 const slabs = [
-  ...junctionSurfaces(centers[1], roadHeight(paths)),
+  ...junctionSurfaces(centers[1], roadHeight(paths), roadHeight(paths, 4.2)),
   // The second lane of Route 137 past the north junction.
   route137Layout(ring, centers[0]).slab(),
 ];
@@ -130,6 +130,7 @@ const flow = trafficModel(
     bridge,
     stub,
     fork: nearest(ring, bypass.pts[0]),
+    south: { x: map.nodes[1].x, z: map.nodes[1].z },
     join: nearest(ring, slip.pts.at(-1)),
     slip,
   },

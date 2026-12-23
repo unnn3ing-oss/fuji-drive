@@ -55,6 +55,7 @@ const flow = trafficModel(
     bridge,
     stub,
     fork: closest(bypass.pts[0]),
+    south: { x: world.nodes[1].x, z: world.nodes[1].z },
     join: closest(centers[2]),
     slip,
   },
@@ -247,3 +248,14 @@ console.log("paint ok", {
   bars: paint.bars.length,
   closestToLane: +least.toFixed(2),
 });
+
+// The flexible posts south of the bridge stand in the hatched zones, not in a lane.
+{
+  const { SOUTH } = await import("../src/rules.ts");
+  const { inPolygon } = await import("../src/network.ts");
+  for (const [t, w] of SOUTH.posts.flat())
+    assert.ok(
+      SOUTH.hatches.some((h) => inPolygon(t, w, h.outline)),
+      `post at t ${t}, w ${w} stands outside the hatched zones`,
+    );
+}
