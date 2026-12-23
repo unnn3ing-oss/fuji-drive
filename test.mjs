@@ -130,6 +130,8 @@ async function touchTest() {
   await mode("drive");
 
   // The menu button shows the spots. A car under way waits while it is open.
+  // Back on the road: steering earlier left the car stopped off it.
+  await page.evaluate(() => window.__check.v.reset(900));
   await tap("d");
   await down(1, '[data-hold="throttle"]');
   await dash("[1-9]\\d+ km");
@@ -197,7 +199,7 @@ try {
       [],
       `${blocking.length} on the road`,
     );
-    assert.match(await page.locator("header").innerText(), /v0\.3\.16/);
+    assert.match(await page.locator("header").innerText(), /v0\.3\.17/);
     await page.screenshot({ path: "/tmp/drive.png" });
     assert.equal(await page.locator("#car option").count(), 4);
     await page.locator("#level").fill("24");
@@ -247,6 +249,66 @@ try {
     );
     await page.keyboard.up("w");
     await page.screenshot({ path: "/tmp/bridge.png" });
+    // The bridge's centre line lies on the deck everywhere, never under it.
+    const sunk = await page.evaluate(() => {
+      const { scene, road, T } = window.__check;
+      const mesh = scene.getObjectByName("centre-line"),
+        deck = road.paths[1].pts;
+      const m = new T.Matrix4(),
+        p = new T.Vector3();
+      const out = [];
+      for (let k = 0; k < mesh.count; k++) {
+        mesh.getMatrixAt(k, m);
+        p.setFromMatrixPosition(m);
+        let best = 1e9,
+          y = 0;
+        for (let i = 1; i < deck.length; i++) {
+          const a = deck[i - 1],
+            b = deck[i];
+          const u = b.x - a.x,
+            v = b.z - a.z;
+          const t = Math.max(
+            0,
+            Math.min(1, ((p.x - a.x) * u + (p.z - a.z) * v) / (u * u + v * v)),
+          );
+          const d = Math.hypot(p.x - a.x - u * t, p.z - a.z - v * t);
+          if (d < best) [best, y] = [d, a.y + (b.y - a.y) * t];
+        }
+        const lift = p.y - y;
+        if (lift < 0.01 || lift > 0.05) out.push([k, +lift.toFixed(3)]);
+      }
+      return { count: mesh.count, out: out.slice(0, 5), n: out.length };
+    });
+    assert.ok(sunk.count > 100);
+    assert.equal(
+      sunk.n,
+      0,
+      `centre line off the deck: ${JSON.stringify(sunk)}`,
+    );
+    // Driving off the road stops the car there: it is never carried back.
+    const off = await page.evaluate(() => {
+      const { v, road } = window.__check;
+      for (const car of road.flow.cars) car.pos.y = -500;
+      const at = v.car.position,
+        prev = at.clone();
+      let jump = 0;
+      v.reset(900);
+      prev.copy(at);
+      for (let i = 0; i < 960; i++) {
+        v.step(new Set(i > 60 && i < 100 ? ["w", "a"] : ["w"]), "D");
+        jump = Math.max(jump, prev.distanceTo(at));
+        prev.copy(at);
+      }
+      const stopped = at.clone();
+      for (let i = 0; i < 300; i++) v.step(new Set(["w"]), "D");
+      const crept = stopped.distanceTo(at);
+      for (let i = 0; i < 60; i++) v.step(new Set(["s"]), "R");
+      for (let i = 0; i < 300; i++) v.step(new Set(["w"]), "R");
+      return { jump, crept, backed: stopped.distanceTo(at) };
+    });
+    assert.ok(off.jump < 1, `the car jumped ${off.jump} m`);
+    assert.ok(off.crept < 1, `the car went on ${off.crept} m`);
+    assert.ok(off.backed > 3, "the car could not back out");
     await page.selectOption("#car", "offroad");
     await page.waitForURL(/car=offroad/);
     await page.waitForSelector("#loading", {

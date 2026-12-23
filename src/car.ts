@@ -40,7 +40,10 @@ export async function vehicle(scene, road, id: ModelId) {
     0.32,
     spec.length / 2,
   ).setTranslation(0, 0, (front + rear) / 2);
-  world.createCollider(chassis(box, id, spec, (front + rear) / 2), body);
+  const hull = world.createCollider(
+    chassis(box, id, spec, (front + rear) / 2),
+    body,
+  );
   const v = world.createVehicleController(body);
   v.indexUpAxis = 1;
   v.setIndexForwardAxis = 2;
@@ -98,12 +101,18 @@ export async function vehicle(scene, road, id: ModelId) {
       ),
     );
     const size = SPECS[ai.model];
-    world.createCollider(
+    const shape = world.createCollider(
       R.ColliderDesc.cuboid(size.width / 2, 0.5, size.length / 2),
       actor,
     );
-    return actor;
+    return { actor, shape };
   });
+  // Where the car last stood on or beside a road.
+  const safe = { p: new T.Vector3(), q: new T.Quaternion() };
+  const stop = () => {
+    body.setLinvel(vec(), true);
+    body.setAngvel(vec(), true);
+  };
   function resetTo(path, i) {
     const n = path.pts.length;
     if (!path.closed) i = Math.min(i, n - 3);
@@ -130,6 +139,8 @@ export async function vehicle(scene, road, id: ModelId) {
     body.setAngvel(vec(), true);
     car.position.copy(p);
     car.quaternion.copy(q);
+    safe.p.copy(p);
+    safe.q.copy(q);
     drive.reset();
   }
   const reset = (i, onBridge = false) =>
@@ -183,7 +194,7 @@ export async function vehicle(scene, road, id: ModelId) {
     });
     // A steering ratio of about 15 : 1.
     wheel.rotation.z = drive.steer * 15;
-    movers.forEach((actor, i) => {
+    movers.forEach(({ actor }, i) => {
       const { pos, forward } = road.flow.cars[i];
       actor.setNextKinematicTranslation(vec(pos.x, pos.y + 0.6, pos.z));
       actor.setNextKinematicRotation(
@@ -200,14 +211,41 @@ export async function vehicle(scene, road, id: ModelId) {
     v.updateVehicle(1 / 60, R.QueryFilterFlags.ONLY_FIXED);
     drive.resist();
     world.step();
+    // Running into another car stops both where they are, as a crash does:
+    // the other one does not drive on and shove.
+    movers.forEach(({ shape }, i) => {
+      let touching = false;
+      world.contactPair(hull, shape, (m) => {
+        for (let k = 0; k < m.numContacts(); k++)
+          if (m.contactDist(k) < 0.05) touching = true;
+      });
+      if (!touching) return;
+      const other = road.flow.cars[i];
+      if (!(other.halt! > 0)) stop();
+      other.halt = 1.5;
+      other.speed = 0;
+    });
     car.position.copy(body.translation());
     car.quaternion.copy(body.rotation());
     const near = nearestRoad(car.position, road.paths);
+    // Past the edge of the ground round the roads the car stops where it was,
+    // for the driver to back out. It is never carried somewhere else.
     if (
       near.distance > tolerance(car.position, road.junctions) ||
       car.position.y < near.path.pts[near.index].y - 6
-    )
-      resetTo(near.path, near.index);
+    ) {
+      body.setTranslation(safe.p, true);
+      body.setRotation(safe.q, true);
+      stop();
+      car.position.copy(safe.p);
+      car.quaternion.copy(safe.q);
+    } else if (
+      near.distance < tolerance(car.position, road.junctions) - 0.2 &&
+      Math.abs(body.linvel().y) < 1
+    ) {
+      safe.p.copy(car.position);
+      safe.q.copy(car.quaternion);
+    }
   }
   return { rearViews, accessories, car, shell, cabin, step, speed, reset };
 }

@@ -101,6 +101,7 @@ export type Car = {
   plan: TrafficLane;
   trips: number;
   speed: number;
+  halt?: number; // seconds left standing after the player ran into it
   pos: T.Vector3;
   forward: T.Vector3;
   index: number; // ring point, while on a ring lane
@@ -476,6 +477,11 @@ export function trafficModel(
       return k < 0 ? Infinity : (k + 1) * 2;
     };
     const speeds = cars.map((car, i) => {
+      // A car in a collision stops where it is.
+      if (car.halt! > 0) {
+        car.halt! -= dt;
+        return 0;
+      }
       let gap = Infinity;
       for (const stop of car.lane.stops) {
         const d = stop.s - car.s;

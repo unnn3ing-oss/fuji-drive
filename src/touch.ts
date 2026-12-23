@@ -138,8 +138,12 @@ export function touchControls(press: (key: string, shift?: boolean) => void) {
     (e) => {
       const r = steer.getBoundingClientRect(),
         travel = (r.width - steerKnob.offsetWidth) / 2;
-      input.steer = clamp((e.clientX - r.left - r.width / 2) / travel);
-      steerKnob.style.translate = input.steer * travel + "px";
+      const x = clamp((e.clientX - r.left - r.width / 2) / travel);
+      // Gentle round the middle, full lock still at the ends: a thumb is far
+      // coarser than a wheel.
+      const beyond = Math.max(0, Math.abs(x) - 0.06) / 0.94;
+      input.steer = Math.sign(x) * beyond ** 2.2;
+      steerKnob.style.translate = x * travel + "px";
     },
     () => {
       input.steer = null;
