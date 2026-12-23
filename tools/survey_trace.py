@@ -23,6 +23,7 @@ STEP = 0.5  # metres between raw measurements
 ROW = 2  # metres between rows of the road
 SIDE = 1  # metres between rows of the roadside
 FAR = 10.4  # how far out the mouths are kept
+SHRUB = 0.21  # no kerb in the open is higher; beside a planted bed it is leaves
 hand = lambda name, s: np.interp(s, *np.array(name).T)
 
 
@@ -207,6 +208,10 @@ for side, sign in (("left", 1), ("right", -1)):
     f = ours(trace["flares"][side])
     flare = stations > f[0, 0]
     edge[flare] = np.interp(stations[flare], *f.T)
+    # Round a corner the kerb runs askew: nearer samples, along its own normal.
+    askew = np.where(flare, np.hypot(1, np.gradient(edge)), 1)
+    reach = np.where(flare, 0.12, 0.45)
+    kerb_end = float(ours([[trace["kerbEnds"][side], hand(trace["flares"][side], trace["kerbEnds"][side])]])[0, 0])
     curve = lambda name: np.interp(stations, *ours(walk[name]).T)
     outer = curve("outer")
     back = curve("back") if "back" in walk else (edge + outer) / 2
@@ -214,10 +219,15 @@ for side, sign in (("left", 1), ("right", -1)):
     back = sign * np.clip(abs(back), abs(edge) + 0.2, abs(outer) - 0.1)
     centre_y = np.interp(stations, fine, altitude)
     # The gutter's own height, and the step above it, dropped at the driveways.
-    gutter = np.array([patch(HEIGHT, s, x - sign * 0.12, 0.45, 0.06) for s, x in zip(stations, edge)]) - centre_y
+    # The lowest of three places there, not to touch a kerb traced a little off.
+    gutter = np.array([
+        np.nanmin([patch(HEIGHT, s, x - sign * u * q, d, 0.06) for u in ((0.12, 0.18, 0.24) if f else (0.12,))])
+        for s, x, q, d, f in zip(stations, edge, askew, reach, flare)
+    ]) - centre_y
     gutter = fill(stations, gutter)
+    bed = np.array([side == "right" and any(within((s, x - 0.65), q) for q in verges) for s, x in zip(stations, edge)])
     nodes, seen_side = [], []
-    for name, w in (("top", edge + sign * 0.16), ("inner", edge + sign * 0.65), ("back", back + sign * (0.3 if side == "right" else 0)),
+    for name, w in (("top", edge + sign * np.where(flare, 0.09 * askew, 0.16)), ("inner", edge + sign * np.where(flare, 0.45 * askew, 0.65)), ("back", back + sign * (0.3 if side == "right" else 0)),
                     ("outer", outer - sign * 0.2), ("far", np.full(len(edge), sign * FAR))):
         v = np.full(len(stations), np.nan)
         for j, (s, x) in enumerate(zip(stations, w)):
@@ -227,14 +237,23 @@ for side, sign in (("left", 1), ("right", -1)):
                 hit = [m for m in mouths if m["side"] == side and m["far"][0] <= s <= m["far"][1]]
                 if not hit:
                     continue
-            v[j] = patch(HEIGHT, s, x, 0.45, 0.08) - centre_y[j]
+            near = flare[j] and name in ("top", "inner")
+            v[j] = patch(HEIGHT, s, x, reach[j] if near else 0.45, 0.05 if near else 0.08) - centre_y[j]
         v[(v < gutter - 0.35) | (v > gutter + 0.45)] = np.nan
+        if name == "top":
+            v[(v > gutter + SHRUB) & bed] = np.nan
         for _ in range(2):  # people, posts and shrubs stand above their neighbours
             m = np.array([np.nanmedian(v[max(0, j - 3) : j + 4]) for j in range(len(v))])
             v[abs(v - m) > 0.12] = np.nan
         seen_side.append(~np.isnan(v))
         # Between the mouths the far edge is level with the walk, from 3 m off.
         far_from_mouths = np.array([np.isnan(v[max(0, j - 3) : j + 4]).all() for j in range(len(v))])
+        if name == "top":  # where hidden, the step stays that of its neighbours
+            v = gutter + fill(stations, v - gutter)
+            v[1:-1] = np.where(flare[1:-1], np.median([v[:-2], v[1:-1], v[2:]], 0), v[1:-1])
+            v[stations > kerb_end] = gutter[stations > kerb_end]
+        if name == "inner":  # soil behind the kerb, taken as level with it
+            v[bed] = nodes[0][bed]
         nodes.append(smooth(fill(stations, v), 0.5, SIDE) if name != "far"
                      else fill(stations, np.where(far_from_mouths, nodes[-1], v)))
     sides[side] = {
@@ -242,6 +261,7 @@ for side, sign in (("left", 1), ("right", -1)):
         "rows": np.column_stack([edge.round(2), gutter.round(3), np.maximum(nodes[0], gutter).round(3),
                                  nodes[1].round(3), back.round(2), nodes[2].round(3), outer.round(2),
                                  nodes[3].round(3), nodes[4].round(3), np.sum([m * 2**k for k, m in enumerate(seen_side)], 0)]).tolist(),
+        "kerbEnd": round(kerb_end, 2),
         "walks": [rounded(ours([[a, 0], [b, 0]])[:, 0]) for a, b in walk["spans"]],
         "decks": [rounded(ours([[a, sign * 5], [b, sign * 5]])[:, 0]) for a, b in trace["decks"][side]],
         "grey": [rounded(ours([[a, sign * 5], [b, sign * 5]])[:, 0]) for a, b in trace.get("grey", {}).get(side, [])],
@@ -305,7 +325,7 @@ data = {
          "note": "outlines read off the images by eye; `seen` marks which heights were measured (1 top, 2 inner, 4 back, 8 outer, 16 far), the rest are filled in between neighbours"},
         {"field": "verges", "source": "mms", "reference": trace["meshes"], "accuracyM": 0.3,
          "note": "outlines read by eye, the side away from the road partly hidden by shrubs"},
-        {"field": "verge soil height, corners of the mouths, line under the parked cars", "source": "estimated",
+        {"field": "verge soil height, kerb and ground beside the verges where `seen` lacks them, corners of the mouths, line under the parked cars", "source": "estimated",
          "reference": "not visible in the scan"},
     ],
     "seen": {k: round(v, 2) for k, v in seen_share.items()},

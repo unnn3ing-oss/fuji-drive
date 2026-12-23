@@ -18,6 +18,7 @@ import { LAKE, WATER_Y, roadEdge, type Path } from "./network";
 export type SideName = "left" | "right";
 export type Side = {
   rows: number[][]; // every metre, in the order of `columns`
+  kerbEnd: number; // the kerb stops there, at the mouth of a side road
   walks: number[][];
   decks: number[][]; // paved in grey, on the small bridges
   grey: number[][];

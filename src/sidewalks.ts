@@ -154,15 +154,22 @@ export function sidewalkGeometry(path: Path) {
         const walk = within(side.walks, s);
         // Where the kerb swings away into another road there is no gutter.
         const wide = Math.abs(a.nodes.foot[0] - a.nodes.edge[0]) > 0.3;
-        strip(wide ? parts.asphalt : parts.gutter, "edge", "foot");
-        lay(parts.gutter, left, a.lip, b.lip, b.rim, a.rim);
+        // Past the kerb's end the side road's own asphalt runs through.
+        const open = s > side.kerbEnd;
+        strip(wide || open ? parts.asphalt : parts.gutter, "edge", "foot");
+        if (!open) lay(parts.gutter, left, a.lip, b.lip, b.rim, a.rim);
         strip(parts.kerb, "foot", "top");
-        const floor = !walk
-          ? parts.asphalt
-          : within(side.decks, s) || within(side.grey, s)
-            ? parts.grey
-            : parts.pavers;
-        strip(walk || wide ? parts.kerb : parts.asphalt, "top", "kerb");
+        const floor =
+          !walk || open
+            ? parts.asphalt
+            : within(side.decks, s) || within(side.grey, s)
+              ? parts.grey
+              : parts.pavers;
+        strip(
+          (walk || wide) && !open ? parts.kerb : parts.asphalt,
+          "top",
+          "kerb",
+        );
         strip(floor, "kerb", "inner");
         strip(floor, "inner", "back");
         strip(floor, "back", "outer");

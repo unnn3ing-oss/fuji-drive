@@ -52,3 +52,14 @@ Decisions:
 
 ### 4. Verify
 - `npm ci`, build, preview, `npm test`; comparison images. `CLAUDE.md` guide rows for the new files are left for the owner's session to add.
+
+### 6. After the independent review
+
+- [x] `tools/survey_sections.py` reads 27 cross sections straight from the point cloud into `tools/survey-traces/old-r21-sections.json`, apart from the tracing. `check-survey.mjs` compares the drawn road with them: place and height of the kerb faces, the bare surface, no kerb across the side roads, no groove beside the beds.
+- [x] The kerb round both east corners is traced at its foot. It ends at the side roads (left s 332.0, right s 335.0).
+- [x] Behind the kerb in a planted bed the soil is level with the kerb. Kerb tops over 0.21 m beside a bed are leaves: the step of the neighbours is used. Both are estimates, marked by the missing bits of `seen`.
+- [x] The colliders meet at both ends of the stretch, and `check-collision.mjs` drives both lanes through it.
+
+## For the next stage
+
+- Size: `ring-survey.json` is 60 kB for 340 m and is part of the main bundle. The whole ring at this density would be roughly 3 MB. Load it as a separate file (like `world.json`), or thin the rows, before adding more stretches.

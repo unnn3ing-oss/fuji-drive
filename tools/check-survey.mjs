@@ -360,4 +360,168 @@ for (const stretch of book.stretches) {
     ),
   });
 }
+// Cross sections read from the scan on their own (tools/survey_sections.py),
+// so that a wrong trace is caught too. Heights are above the road's centre.
+const scan = read("tools/survey-traces/old-r21-sections.json");
+const kerbSoup = overhead(soup(walks.kerb));
+const faults = [];
+const against = { profile: 0, face: 0, lift: 0, groove: 0 };
+const say = (key, value, most, text) => {
+  against[key] = Math.max(against[key], value);
+  if (!(value <= most)) faults.push(`${text}: ${value.toFixed(3)}`);
+};
+for (const { s, at, left, kerbs, shrubs, open, base, cm } of scan.sections) {
+  const game = (w) => drawn(at[0] + left[0] * w, at[1] + left[1] * w);
+  const real = (w) => cm[Math.round((w + 12) * 10 - 0.5)]; // at bin centres
+  const middle = game(0.001),
+    level = toY(base + real(0.05) / 100);
+  const height = (w) => game(w) - middle;
+  // Beyond exactM the road fades into the estimate, and takes the heights of
+  // its edges along; only the kerbs' places and faces count there.
+  const joined = s > book.stretches[0].exactM[1];
+  for (const [w, lift] of kerbs) {
+    // Heights 0.05 m apart: the face is the steepest 0.1 m near the reading.
+    if (Math.abs(w) > 10.2) continue; // the profile ends
+    let best = { rise: 0 };
+    const sign = Math.sign(w);
+    for (let d = -0.6; d <= 0.6; d += 0.02) {
+      const rise =
+        height(w + sign * (d + 0.06)) - height(w + sign * (d - 0.06));
+      if (rise > best.rise) best = { rise, d };
+    }
+    // Round a corner the kerb runs askew; what counts is the distance to it.
+    const next = scan.sections
+      .filter((o) => o.s !== s && Math.abs(o.s - s) <= 2)
+      .flatMap((o) =>
+        o.kerbs
+          .filter(([v]) => Math.sign(v) === sign)
+          .map(([v]) => (v - w) / (o.s - s)),
+      );
+    const askew = Math.hypot(1, Math.max(0, ...next.map(Math.abs)));
+    say(
+      "face",
+      Math.abs(best.d ?? 9) / askew,
+      0.25,
+      `kerb's place at ${s}, ${w}`,
+    );
+    if (lift === null) {
+      // Under shrubs: a kerb like the ones in the open.
+      if (best.rise < 0.1 || best.rise > 0.215)
+        faults.push(`kerb in the shrubs at ${s}: ${best.rise.toFixed(3)}`);
+    } else
+      say(
+        "lift",
+        Math.abs(best.rise - lift),
+        0.05,
+        `kerb's face at ${s}, ${w}`,
+      );
+  }
+  for (let w = -10.15; w < 10.2; w += 0.1) {
+    const side = w > 0 ? "left" : "right";
+    if (open === "both" || open === side) {
+      // The kerb read ends the open part, if there is one on this side.
+      const end = kerbs.find((k) => Math.sign(k[0]) === Math.sign(w));
+      if (!end || Math.abs(w) < Math.abs(end[0]) - 0.4) {
+        const step = Math.abs(height(w + 0.1) - height(w));
+        if (step > 0.03)
+          faults.push(`step on open road at ${s}, ${w.toFixed(2)}`);
+      }
+    }
+    // The bare carriageway, clear of the faces and of what stands on it.
+    if (joined || Math.abs(w) > 3.2) continue;
+    const seen = real(w);
+    if (seen === null) continue;
+    const y = toY(base + seen / 100) - level;
+    if (Math.abs(y) < 0.3)
+      say(
+        "profile",
+        Math.abs(height(w) - y),
+        0.05,
+        `road at ${s}, ${w.toFixed(2)}`,
+      );
+  }
+  // Nor is a kerb drawn across it, out to where the drawn sides end.
+  for (let w = 3.6; open && w < 12.6; w += 0.05)
+    for (const sign of open === "both" ? [-1, 1] : [1]) {
+      const [x, z] = [0, 1].map((k) => at[k] + left[k] * w * sign);
+      if (kerbSoup(x, z) > (drawn(x, z) ?? -9) - 1e-4)
+        faults.push(`kerb across open road at ${s}, ${(w * sign).toFixed(2)}`);
+    }
+  if (shrubs) continue;
+  // From the gutter to behind the kerb, where nothing hides the ground.
+  for (const [w] of kerbs) {
+    if (joined || Math.abs(w) > 9) continue;
+    const sign = Math.sign(w);
+    for (const d of [-0.35, -0.25, -0.15, 0.55, 0.65]) {
+      const v = w + sign * d,
+        seen = real(v);
+      if (seen === null) continue;
+      const y = toY(base + seen / 100) - level;
+      if (Math.abs(y) < 0.3)
+        say(
+          "profile",
+          Math.abs(height(v) - y),
+          0.06,
+          `kerb at ${s}, ${v.toFixed(2)}`,
+        );
+    }
+  }
+}
+for (const stretch of book.stretches) {
+  // No ditch between a kerb and its planted bed: the scan has none.
+  for (const outline of stretch.verges) {
+    const long = outline.map((p) => p[0]);
+    for (let s = Math.min(...long) + 1; s < Math.max(...long) - 1; s += 0.5) {
+      const place = placeAt(ring, stretch, s);
+      const heights = [];
+      for (let w = 3.3; w < 5.2; w += 0.03) {
+        const { x, z } = onSurvey(ring, place, -w);
+        heights.push(drawn(x, z));
+      }
+      heights.forEach((y, i) => {
+        const dip =
+          Math.min(
+            Math.max(...heights.slice(0, i + 1)),
+            Math.max(...heights.slice(i)),
+          ) - y;
+        say("groove", dip, 0.05, `groove at ${s.toFixed(1)}`);
+      });
+    }
+  }
+  for (const side of Object.values(stretch.sides))
+    side.rows.forEach(([, gutter, top], s) => {
+      if (top - gutter > 0.215)
+        faults.push(`kerb ${top - gutter} high at ${s}`);
+    });
+}
+
+// Where the level strips beside the road hand over to the surveyed sides, no
+// place that carried the car before is without ground.
+const plain = roadNetwork(map, profile, []);
+const old = overhead(
+  near(
+    ((c) =>
+      [...c.triangles].flatMap((i) => [...c.vertices.slice(i * 3, i * 3 + 3)]))(
+      roadColliders([plain.ring, ...plain.links], plain.centers),
+    ),
+  ),
+);
+let gaps = 0;
+for (const { from, to } of ring.survey.runs)
+  for (const [a, b] of [
+    [from - 2, from + 5],
+    [to - 5, to + 2],
+  ])
+    for (let i = a; i < b; i++)
+      for (let t = 0; t < 1; t += 0.1)
+        for (let w = -9.9; w <= 9.9; w += 0.15) {
+          const p = roadPoint(ring, i, w).lerp(roadPoint(ring, i + 1, w), t);
+          if (old(p.x, p.z) !== undefined && solid(p.x, p.z) === undefined)
+            gaps++;
+        }
+if (gaps) faults.push(`${gaps} places without ground at the ends`);
+assert.equal(faults.length, 0, "against the scan:\n" + faults.join("\n"));
+report.scan = Object.fromEntries(
+  Object.entries(against).map(([k, v]) => [k, +v.toFixed(3)]),
+);
 console.log("survey ok", JSON.stringify(report, null, 1));
