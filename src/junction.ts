@@ -335,7 +335,7 @@ export function junctions(
   SOUTH.hatches.forEach((h, k) =>
     paint.hatch(
       h.map((p) => fromSouth(south, p)),
-      Math.atan2(-0.565, 0.825) + (k === 2 ? -0.8 : 0.8),
+      Math.atan2(-0.565, 0.825) + (k >= 2 ? -0.8 : 0.8),
       1.5,
       0.45,
     ),
@@ -344,7 +344,7 @@ export function junctions(
   // Outer edges only: the two ends are the mouths of the road.
   solid.push(outline.slice(0, SOUTH.northWest));
   solid.push(outline.slice(SOUTH.northWest, -1));
-  paint.bar(at(SOUTH.stopLine, 0.15), at(SOUTH.stopLine, 3.4), 0.45);
+  paint.bar(at(SOUTH.stopLine, 0.15), at(SOUTH.stopLine, SOUTH.lanes[2]), 0.45);
   // The ring crosses here and gives way: a stop line on each of its arms.
   let node = 0;
   ring.pts.forEach((p, i) => {

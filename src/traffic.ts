@@ -1,5 +1,5 @@
 import * as T from "three/webgpu";
-import { NORTH_STOPS, northShift } from "./rules";
+import { NORTH_STOPS, northShift, southSwing } from "./rules";
 
 export type Lane = { pts: T.Vector3[]; side: T.Vector3[] };
 export function signalPhase(t: number, bridge = false) {
@@ -111,6 +111,7 @@ export type Branch = {
   at: number; // ring index of the junction
   bridge: Lane;
   stub: Lane;
+  south: { x: number; z: number }; // the node south of the bridge
   // Southbound, in ring order: where the left-turn slip leaves, where traffic
   // is back on the ring, and the curve from the junction to that point.
   fork: number;
@@ -261,7 +262,18 @@ export function trafficModel(
         );
       }),
       ...branch.stub.pts.slice(2).map((_, i) => offset(branch.stub, i + 2, 1)),
-    ];
+    ].map((p, i, all) => {
+      const [before, after] = [all[i - 1] ?? p, all[i + 1] ?? p];
+      // To the driver's left.
+      const out = after.clone().sub(before).setY(0).normalize();
+      return p
+        .clone()
+        .add(
+          new T.Vector3(out.z, 0, -out.x).multiplyScalar(
+            southSwing(branch.south, p),
+          ),
+        );
+    });
     const up = [
       ...branch.stub.pts.slice(2).map((_, i) => offset(branch.stub, i + 2, -1)),
     ]

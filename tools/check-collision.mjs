@@ -130,6 +130,7 @@ const flow = trafficModel(
     bridge,
     stub,
     fork: nearest(ring, bypass.pts[0]),
+    south: { x: map.nodes[1].x, z: map.nodes[1].z },
     join: nearest(ring, slip.pts.at(-1)),
     slip,
   },

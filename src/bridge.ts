@@ -95,7 +95,15 @@ export function installTraffic(scene, road, origin) {
     ringSignals,
     origin,
     { from: fork, to: join, direction: 1, pts: bypass.pts },
-    { at, bridge, stub: road.paths[3], fork, join, slip: ramp },
+    {
+      at,
+      bridge,
+      stub: road.paths[3],
+      south: road.junctions[1],
+      fork,
+      join,
+      slip: ramp,
+    },
   );
   const lamps = [];
   const signalGroup = new T.Group();

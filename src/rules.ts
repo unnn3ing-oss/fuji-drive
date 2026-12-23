@@ -379,7 +379,9 @@ export const SOUTH_AXES = { along: [-0.565, 0.825], across: [0.825, 0.565] };
 export const SOUTH = {
   // The long edge to the north-west first, then the one to the south-east.
   pad: [
-    [-72, -1.8],
+    // The bridge runs about 1.5 degrees off `along`; the far end starts on its
+    // own edge lines, which stop here.
+    [-72, -1.4],
     [-62, -3.5],
     [-55, -4.9],
     [-45, -7.6],
@@ -395,10 +397,12 @@ export const SOUTH = {
     [6, 9.5],
     [0, 11],
     [-20, 11.4],
-    [-28, 8],
-    [-40, 3.7],
-    // Across the far end; the bridge runs about 1.5 degrees off `along`.
-    [-72, 1.9],
+    [-28, 10.7],
+    [-36, 10.4],
+    [-46, 8.8],
+    [-56, 6.4],
+    [-64, 5.3],
+    [-72, 5.2],
   ] as Point[],
   northWest: 11, // points of the outline on the north-west edge
   hatches: [
@@ -421,16 +425,55 @@ export const SOUTH = {
       [19, -4.6],
       [8, -7],
     ],
+    // Left of the southbound lanes, from where the road starts to widen
+    // (street photos; trees hide it in the aerial photo).
     [
-      [-27, 7.4],
-      [-20, 10.8],
-      [4, 9.8],
+      [-64, 4.9],
+      [-54, 5.5],
+      [-47, 6.8],
+      [-40, 7.5],
+      [-34, 7.7],
+      [-16, 7.7],
+      [-9, 5.4],
+      [4, 8],
       [6, 8.3],
-      [-9, 4.2],
-      [-22, 4.2],
+      [4, 9.8],
+      [-20, 10.8],
+      [-28, 10.1],
+      [-36, 9.8],
+      [-46, 8.2],
+      [-56, 6],
+    ],
+    // The island between the centre line and the straight-on lane, parting
+    // it from the lane for turning right (street photos).
+    [
+      [-58, 1.55],
+      [-46, 2.2],
+      [-34, 2.6],
+      [-29, 2.65],
+      [-27, 2.3],
+      [-26, 1.7],
+      [-26.5, 0.75],
+      [-40, 1.15],
     ],
   ] as Point[][],
-  stopLine: -16, // across the southbound lane
+  posts: [
+    [
+      [-58, -3.4],
+      [-46, -6],
+      [-36, -7.6],
+      [-22, -8.2],
+    ],
+    [
+      [-46, 7.6],
+      [-36, 9.1],
+      [-20, 9.6],
+      [-6, 9],
+    ],
+  ] as Point[][],
+  stopLine: -16, // across the southbound lanes
+  // Southbound: turn right, straight on or right, turn left, from the centre.
+  lanes: [2.65, 5.2, 7.7],
   sideStop: [-18, 24], // along the ring from the node, south-east and north
   crossing: 22,
 };
@@ -458,6 +501,20 @@ export function fromSouth(
   const { along: a, across: c } = SOUTH_AXES;
   return [node.x + a[0] * t + c[0] * w, node.z + a[1] * t + c[1] * w];
 }
+
+/** Metres the southbound car path keeps left of its old line, into the middle
+ * of the straight-on lane past the hatched island. */
+export function southSwing(
+  node: { x: number; z: number },
+  p: { x: number; z: number },
+) {
+  const [dx, dz] = [p.x - node.x, p.z - node.z],
+    t = dx * SOUTH_AXES.along[0] + dz * SOUTH_AXES.along[1],
+    w = dx * SOUTH_AXES.across[0] + dz * SOUTH_AXES.across[1];
+  const k = T01(Math.min((t + 68) / 22, (22 - t) / 28));
+  return k * Math.max(0, (SOUTH.lanes[0] + SOUTH.lanes[1]) / 2 - w);
+}
+const T01 = (v: number) => Math.max(0, Math.min(1, v));
 
 /** Indices from a to b inclusive on a closed path of n points. */
 export function span(a: number, b: number, n: number) {
