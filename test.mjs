@@ -129,12 +129,22 @@ async function touchTest() {
   await tap("e");
   await mode("drive");
 
-  // The menu button shows the spots; choosing one closes the panel.
+  // The menu button shows the spots. A car under way waits while it is open.
+  await tap("d");
+  await down(1, '[data-hold="throttle"]');
+  await dash("[1-9]\\d+ km");
+  await lift();
   await page.locator("#t-menu").tap();
-  // The car stands still while the panel is open.
-  const parked = await page.locator("#dash").textContent();
+  // The speed only: the indicator arrows beside it blink.
+  const speed = async () => {
+    await page.waitForTimeout(500);
+    return (await page.locator("#dash").textContent()).match(/\d+ km/)[0];
+  };
+  const held = await speed();
   await page.waitForTimeout(1500);
-  assert.equal(await page.locator("#dash").textContent(), parked);
+  assert.equal(await speed(), held);
+  assert.notEqual(held, "0 km");
+  // Choosing a spot closes the panel.
   await page.getByRole("button", { name: "河口湖大橋" }).tap();
   await page.waitForFunction(
     () => document.querySelector("h1").textContent === "河口湖大橋",
