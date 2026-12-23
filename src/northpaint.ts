@@ -237,12 +237,16 @@ function bandBars(line: Point[], kerb: Point[], spacing = 1.5) {
   return bars;
 }
 
-export function northPaint(paths: Path[], node: T.Vector3) {
+export function northPaint(
+  paths: Path[],
+  node: T.Vector3,
+  open: Point[][] = [], // further paving the link lines stop at
+) {
   const [ring, bridge] = paths;
   const spans = ringSpans(ring);
   const mouth = bridge.pts.findIndex((p) => flat(node, p) > MOUTH);
   const bridgeEnd = (w: number) => offset(bridge, mouth, w);
-  const links = linkLines(paths, [NORTH.pad, NORTH.gore, NORTH.widen]);
+  const links = linkLines(paths, [NORTH.pad, NORTH.gore, NORTH.widen, ...open]);
 
   const corner = smooth([
     bridgeEnd(3.25 + northShift(flat(node, bridge.pts[mouth]))),

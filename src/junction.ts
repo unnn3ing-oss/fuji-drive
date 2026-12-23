@@ -86,16 +86,43 @@ export function area(outline: Point[], height: Height, lift = -0.006) {
       ? [p, r, q]
       : [p, q, r];
   });
-  // Quarter every triangle until the surface can follow the roads under it.
-  let longest = Math.max(
-    ...triangles.flatMap((t) => t.map((p, i) => p.distanceTo(t[(i + 1) % 3]))),
-  );
-  for (; longest > 5; longest /= 2)
-    triangles = triangles.flatMap(([a, b, c]) => {
-      const mid = (p: T.Vector2, q: T.Vector2) => p.clone().lerp(q, 0.5);
+  // Halve long edges until the surface can follow the roads under it. Both
+  // triangles on an edge split it alike, so no seam opens; a long thin outline
+  // does not get its short edges split along with its long ones.
+  const long = (p: T.Vector2, q: T.Vector2) => p.distanceTo(q) > 5;
+  const mid = (p: T.Vector2, q: T.Vector2) => p.clone().lerp(q, 0.5);
+  for (let split = true; split;) {
+    split = false;
+    triangles = triangles.flatMap((t) => {
+      const cut = t.map((p, i) => long(p, t[(i + 1) % 3]));
+      const cuts = cut.filter(Boolean).length;
+      if (!cuts) return [t];
+      split = true;
+      // Turned so that a cut edge comes first, and an uncut one last.
+      let k = 0;
+      while (!cut[k] || (cuts === 2 && cut[(k + 2) % 3])) k++;
+      const [a, b, c] = [0, 1, 2].map((i) => t[(k + i) % 3]);
       const ab = mid(a, b),
         bc = mid(b, c),
         ca = mid(c, a);
+      if (cuts === 1)
+        return [
+          [a, ab, c],
+          [ab, b, c],
+        ];
+      if (cuts === 2)
+        return [
+          [ab, b, bc],
+          ...(a.distanceTo(bc) < ab.distanceTo(c)
+            ? [
+                [a, ab, bc],
+                [a, bc, c],
+              ]
+            : [
+                [a, ab, c],
+                [ab, bc, c],
+              ]),
+        ];
       return [
         [a, ab, ca],
         [ab, b, bc],
@@ -103,6 +130,7 @@ export function area(outline: Point[], height: Height, lift = -0.006) {
         [ab, bc, ca],
       ];
     });
+  }
   const position: number[] = [],
     uv: number[] = [],
     color: number[] = [],
@@ -258,6 +286,7 @@ export function junctions(
   grass: T.Material,
   paths: Path[],
   centers: T.Vector3[],
+  open137: Point[][] = [], // paving elsewhere that no link's edge line crosses
 ) {
   const [ring, , , , bypass] = paths;
   const height = roadHeight(paths);
@@ -277,7 +306,7 @@ export function junctions(
 
   // Solid lines are gathered first, so that ends meeting each other or the
   // side of another line are joined.
-  const north = northPaint(paths, centers[0]);
+  const north = northPaint(paths, centers[0], open137);
   const solid: Point[][] = [...north.solid];
   const dashes = roadPaint(height);
   for (const guide of north.guides)
