@@ -20,7 +20,8 @@ const { lift, roadNetwork, roadColliders, deckCollider, cornerSlab } =
   await import("../src/elevation.ts");
 const { makePath, raiseDeck, half, flat, inPolygon } =
   await import("../src/network.ts");
-const { junctionSurfaces, roadHeight } = await import("../src/junction.ts");
+const { junctionSurfaces, southHeight, roadHeight } =
+  await import("../src/junction.ts");
 const { NORTH, northAt, northShift } = await import("../src/rules.ts");
 const { pavement } = await import("../src/roadside.ts");
 const { trafficModel } = await import("../src/traffic.ts");
@@ -44,7 +45,11 @@ const paths = [ring, bridge, ...links];
 const [slip, stub, bypass] = links;
 const { route137Layout } = await import("../src/route137.ts");
 const slabs = [
-  ...junctionSurfaces(centers[1], roadHeight(paths), roadHeight(paths, 6)),
+  ...junctionSurfaces(
+    centers[1],
+    roadHeight(paths),
+    southHeight(paths, centers[1]),
+  ),
   // The second lane of Route 137 past the north junction.
   route137Layout(ring, centers[0]).slab(),
 ];

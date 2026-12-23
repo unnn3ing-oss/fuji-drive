@@ -367,7 +367,11 @@ async function start() {
         const next = k === "q" ? -1 : 1;
         indicator = indicator === next ? 0 : next;
       }
-      if (k === "h") switched = !(switched ?? dark);
+      if (k === "h") {
+        // Back to automatic once the switch agrees with it again.
+        const on = !(switched ?? dark);
+        switched = on === dark ? undefined : on;
+      }
       if (k === "j") wiper = !wiper;
     }
     if (k === "f3") {

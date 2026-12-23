@@ -251,10 +251,24 @@ main.seated #dash {
   width: 4ch;
   text-align: right;
 }
-@media (max-width: 1150px) {
+/* Below this the bar would cover the brand, so it takes the next row. */
+@media (max-width: 1550px) {
   #settings {
     top: 70px;
     flex-wrap: wrap;
+  }
+}
+@media (max-width: 1150px) {
+  #settings button,
+  #settings select {
+    padding-inline: 9px;
+  }
+  #when {
+    padding-inline: 6px;
+  }
+  #when input[type="range"],
+  #level {
+    width: 70px;
   }
 }
 
