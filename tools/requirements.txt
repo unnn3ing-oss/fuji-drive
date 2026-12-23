@@ -5,3 +5,4 @@ shapely
 numpy
 pillow
 mapbox-vector-tile
+laspy
