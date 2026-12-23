@@ -117,61 +117,41 @@ export function southJunction(
     for (let k = 0; k < steps; k++)
       beam(at(part(k)), at(part(k + 1)), 0.022, 0.006, width, white);
   };
-  // Outlined diamonds on the centre line, striped inside.
-  for (const [from, to, w, half] of [
-    [-13, -3, 0.5, 1.3],
-    [4, 15, -0.3, 1.4],
-  ]) {
-    const mid = (from + to) / 2;
-    const corners: Point[] = [
-      [from, w],
-      [mid, w - half],
-      [to, w],
-      [mid, w + half],
-    ];
-    corners.forEach((c, i) => line(c, corners[(i + 1) % 4], 0.18));
-    for (const f of [-0.45, 0, 0.45]) {
-      const t = mid + (f * (to - from)) / 2,
-        reach = half * (1 - Math.abs(f)) - 0.1;
-      line([t - 0.5, w - reach], [t + 0.5, w + reach], 0.35);
-    }
-  }
-  // The southbound approach (street photos): the left edge bows out, a lane
-  // for turning left parts from the one going on, and past the hatched island
-  // a third opens for turning right.
-  // The orange centre line goes on from where the bridge's paint stops to the
-  // stop line, along the bridge's axis (about 1.5 degrees off `along`).
-  const amber = new T.MeshBasicMaterial({ color: 0xe89a2c });
-  for (let t = -42; t < SOUTH.stopLine; t += 3) {
-    const to = Math.min(t + 3, SOUTH.stopLine);
-    beam(
-      at([t, -0.0262 * t]),
-      at([to, -0.0262 * to]),
-      0.022,
-      0.006,
-      0.3,
-      amber,
-    );
-  }
+  // Paint traced from the road scan (SOUTH in rules.ts).
   const edge = (points: Point[], width = 0.15) =>
     points.slice(1).forEach((p, i) => line(points[i], p, width));
-  const [pocket, middle, kerb] = SOUTH.lanes;
-  edge([...SOUTH.hatches[0].slice(6), SOUTH.hatches[0][0]], 0.2);
-  edge(SOUTH.hatches[2].slice(0, 7), 0.2);
-  edge([...SOUTH.hatches[3], SOUTH.hatches[3][0]], 0.2);
-  for (let t = -46; t < -31; t += 4) line([t, middle], [t + 2, middle], 0.15);
-  line([-30, middle], [SOUTH.stopLine, middle], 0.15);
-  line([-26.5, pocket], [SOUTH.stopLine, pocket], 0.15);
+  const closed = (points: Point[]) => edge([...points, points[0]], 0.18);
+  // Curved chains are drawn as short straight pieces.
+  const [nw, corner, se, seCorner, ...islands] = SOUTH.hatches;
+  edge(nw.outline.slice(0, nw.inner), 0.18);
+  edge(se.outline.slice(0, se.inner), 0.18);
+  for (const h of [corner, seCorner, ...islands]) closed(h.outline);
+  // The lanes' own edges run into the zones from the bridge's lines.
+  edge([[-72, -0.25], nw.outline[0]]);
+  edge([[-72, 6.25], se.outline[0]]);
+  const amber = new T.MeshBasicMaterial({ color: 0xe89a2c });
+  const centre = SOUTH.curve(SOUTH.centre);
+  for (let i = 1; i < centre.length; i++) {
+    const [a, b] = [centre[i - 1], centre[i]];
+    beam(at(a), at(b), 0.022, 0.006, 0.3, amber);
+  }
+  // Left-turn lane: solid near the stop line, broken farther up. No line parts
+  // the straight-on and right-turn traffic.
+  line([-46, SOUTH.left], [SOUTH.stopLine, SOUTH.left], 0.15);
+  for (let t = -66; t < -48; t += 10) line([t, 6.3], [t + 6, 6.3], 0.15);
   const yaw = new T.Quaternion().setFromAxisAngle(
     new T.Vector3(0, 1, 0),
     Math.atan2(-along.x, -along.z),
   );
+  // Each arrow's tail.
   for (const [t, w, ways] of [
-    [-39, (middle + kerb) / 2, "L"],
-    [-23, (middle + kerb) / 2, "L"],
-    [-39, (pocket + middle) / 2, "SR"],
-    [-23, (pocket + middle) / 2, "SR"],
-    [-23, pocket / 2 + 0.1, "R"],
+    [-24, 7.6, "L"],
+    [-24, 4.3, "S"],
+    [-24, 2.4, "R"],
+    [-35, 4.3, "S"],
+    [-35, 2.5, "R"],
+    [-46.5, 7.8, "L"],
+    [-46.5, 4.5, "SR"],
   ] as [number, number, string][])
     add(
       laneArrow(at([t, w]), along, ways).geometry.applyMatrix4(
@@ -295,12 +275,12 @@ export function southJunction(
   ]);
   wall([
     [-108, 9.5],
-    [-72, 8],
-    [-55, 9],
-    [-46, 11],
-    [-36, 12.4],
-    [-28, 13.2],
-    [-20, 15],
+    [-80, 10],
+    [-64, 11],
+    [-55, 13],
+    [-46, 15],
+    [-36, 15.4],
+    [-20, 16],
   ]);
 
   // Brown signal poles with their mountain-shaped crest and the name plate.
@@ -378,7 +358,7 @@ export function southJunction(
   for (const [place, travel, faces] of [
     [[-58, -8.4], back, ["noUTurn", "noStopping"]],
     [[-95, -7.2], back, ["40", "noOvertaking"]],
-    [[-60, 9.6], along, ["noUTurn", "noStopping"]],
+    [[-60, 11], along, ["noUTurn", "noStopping"]],
   ] as [Point, T.Vector3, Face[]][])
     faces.forEach((face, i) => {
       const p = at([place[0] + i * 0.1, place[1]], i * 0.85);

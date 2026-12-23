@@ -255,7 +255,7 @@ console.log("paint ok", {
   const { inPolygon } = await import("../src/network.ts");
   for (const [t, w] of SOUTH.posts.flat())
     assert.ok(
-      SOUTH.hatches.some((h) => inPolygon(t, w, h)),
+      SOUTH.hatches.some((h) => inPolygon(t, w, h.outline)),
       `post at t ${t}, w ${w} stands outside the hatched zones`,
     );
 }

@@ -48,7 +48,7 @@ CHROMIUM="$(node -p "require('playwright').chromium.executablePath()")" URL=http
 | src/world.ts、src/roadside.ts、src/coast.ts | 封閉環線、道路與標線、植被與房屋分區、北岸設施。橫臂和線段共用接點。道路封口需要額外 UV 行。 |
 | src/scenery.ts、src/hills.ts | 沿線 6 座隧道（含碰撞）、大橋北端步道與欄杆；沿湖山體依 DEM 重建（15 m 網格，靠路切成草坡）。地形模組把湖周壓平，只有這裡補回高度。建置在主執行緒，改查詢方式前先量時間。隧道位置依 OSM，尺寸為估計。 |
 | src/elevation.ts、src/ground.ts、tools/elevation.py | 道路高低差。public/profile.json 是各路段沿弧長的實測標高，public/ground.bin 是道路周邊 15 m 地面格點（皆由 tools/elevation.py 從 GSI 圖磚產生，參數是圖磚快取目錄）。地面是一張無重疊的四分樹網格，近路加密；路塹一律是草坡，由地形推生成的擋土牆已移除（沿線實際擋土牆未查證）。改高度函式後跑 tools/check-profile.mjs（蓋住路面、破洞、裂縫、碎三角、坡度）。改道路、路口或碰撞後跑 tools/check-collision.mjs（碰撞面與路面高度一致、路口無破洞、路口轉向實車模擬）。 |
-| src/south.ts | 大橋南端路口：路口內標線、護欄、石牆、號誌桿（靜態）、標誌與轉角建物。建物輪廓依 OSM，其餘依 2024-10 街景與航照估計。 |
+| src/south.ts | 大橋南端路口：路口內標線、護欄、石牆、號誌桿（靜態）、標誌與轉角建物。建物輪廓依 OSM，其餘依 2024-10 街景與航照估計。路口座標（rules.ts 的 SOUTH）描自山梨縣車載掃描（MMS 08LE8519，座標系同遊戲），改標線先看該掃描的地面反射強度俯視圖，不要用街景目測。 |
 | src/north.ts、src/furniture.ts | 大橋北端路口設施、山側擋土牆（街景估計）；furniture.ts 是兩端路口共用的建模小工具。 |
 | src/northpaint.ts、tools/check-paint.mjs | 大橋北端路口的標線全部定義在這裡。改標線或車道後跑 check-paint（實線交叉重疊、白橘重疊、標線壓車道、引導線端點）。分隔島輪廓參考 GSI 向量圖磚道路緣；標線形狀依街景照片估計。分流島、大島西南側、湖側路緣與實測仍差數公尺。 |
 | tools/gsi.py | 把已下載的國土地理院向量圖磚（x-y.pbf）轉成遊戲座標，轉換方式同 world.py；本身不下載。不要用經緯度近似式換算。 |

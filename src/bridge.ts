@@ -256,11 +256,16 @@ export function installTraffic(scene, road, origin) {
   // Crossing signs at the zebra south of the bridge.
   const [, south] = road.junctions;
   for (const way of [1, -1]) {
-    // Each stands on the left of the traffic it faces, clear of the paving.
-    let w = 4.5,
-      [x, z] = fromSouth(south, [SOUTH.crossing - way * 3, way * w]);
-    while (paved(x, z, 0.6) && w < 16)
-      [x, z] = fromSouth(south, [SOUTH.crossing - way * 3, way * (w += 0.2)]);
+    // Each stands on the left of the traffic it faces, at the nearest place
+    // before the zebra that is clear of the paving.
+    const spots = [3, 5, 7, 9, 12, 15, 18].flatMap((back) =>
+      Array.from({ length: 80 }, (_, k) =>
+        fromSouth(south, [SOUTH.crossing - way * back, way * (4.5 + k * 0.2)]),
+      ),
+    );
+    const spot = spots.find(([x, z]) => !paved(x, z, 0.6));
+    if (!spot) continue;
+    const [x, z] = spot;
     const [u, v] = SOUTH_AXES.along;
     signs.add(
       roadSign(

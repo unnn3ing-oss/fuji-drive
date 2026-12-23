@@ -267,7 +267,7 @@ export function furnish(
     }
     // Solid orange centre line, stopping at the north junction's mouth. Each
     // end takes its height from its own point of the deck.
-    if (flat(junctions[0], pts[i]) > MOUTH)
+    if (flat(junctions[0], pts[i]) > MOUTH && flat(junctions[1], pts[i]) >= 72)
       beam(
         offset(i, shift(i)),
         offset(i + 1, shift(i + 1)),
@@ -279,7 +279,7 @@ export function furnish(
     // Flexible posts stand on it, outside the hatched ends.
     const north = flat(junctions[0], a);
     const widened = north < HATCH[1] - 1;
-    if (!widened && flat(junctions[1], a) > 70) {
+    if (!widened && flat(junctions[1], a) >= 72) {
       if (i % 3 === 0) {
         block(lists.post, a.clone().setY(a.y + 0.38), i, 0.1, 0.75, 0.1);
         for (const y of [0.6, 0.7])
