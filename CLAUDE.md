@@ -62,6 +62,17 @@ CHROMIUM="$(node -p "require('playwright').chromium.executablePath()")" URL=http
 | src/photo.ts | PNG 下載和 IndexedDB。本機照片依網頁來源隔離，localhost 與 GitHub Pages 不共用。 |
 | src/bench.ts、src/comparison.ts | 獨立合成效能測試。Babylon.js 是比較用途，實際遊戲走 Three.js。 |
 
+## 日本道路規範、橫斷面與標線（開發分支，Phase 1–5）
+
+- `src/road-data/` 儲存日本道路構造、標線、交通管制的規範資料與來源，以及現有河口湖道路的相容尺寸。規範值適用於各自的條件，不可直接認定為既有道路的法定種級或量測結果。中央虛線、車線境界線、外側線已比對國土交通省的區畫線標準，其餘估計尺寸於資料中個別標記。
+- `src/crosssection.ts` 定義沿中心線平面累計距離（公尺）的區段、車道、路側設施和來源。`standardCrossSection()` 產生選定種級的參考橫斷面； `makePath()` 預設仍使用遊戲現有尺寸，區段可依現地資料分段覆寫。
+- `src/network.ts` 的 `sectionAtPoint()`、`roadEdge()`、`pavementOffsets()`、`laneAtPoint()` 供道路鋪面、碰撞、AI 車流及玩家重置共用。正橫向偏移朝中心線前進方向的左側。橋面步道寬度也從橫斷面取得。車道連接、北端加寬、路口導流及實景配置仍使用專門模組。
+- `src/roadpaint.ts` 由規範資料取得共用標線樣式，`pathLine()` 沿橫斷面定位並以實際平面長度切分虛線，遮蔽的路口區段也會累計虛線相位。環湖主線、大橋和國道 137 號北段共用標線引擎，斑馬線、箭頭和菱形尺寸共用資料。實景路口的特殊導流形狀仍依專門模組，AI 號誌停車位置仍採原路口資料。
+- Phase 4 已整合國道 137 號北段。從大橋北路口往東北量距，112–262 m 為全寬段，262–292 m 漸縮。鋪面、碰撞與外側線共用 `route137Section()`，尺寸沿用遊戲資料，未經現地量測。環線依平面里程判定車道，漸變區不算完整車道。AI 往富士吉田會在 292–262 m 間逐步移入左側附加車道，再接入支道；往大橋留在內側，對向維持原車道。
+
+- Phase 5 的 `src/crossfall.ts` 依環線平面曲率估算超高，採約 30 m 的弦段及前後各約 30 m 的加權平滑。直線採雙向 2% 橫坡，彎道逐步轉為向彎內傾斜，超高上限 4%。這是遊戲推估，沒有逐段實測。大橋採雙向橫坡，橋頭、路口與短連接道保持橫向水平。正偏移朝左，正超高抬升左緣。玩家重置後由 Rapier 四輪懸吊決定姿態，AI 車體與碰撞箱共用插值側傾角。
+- 變更道路或標線時執行 `tools/check-standards.mjs`、`tools/check-network.mjs`、`tools/check-paint.mjs`、`tools/check-collision.mjs` 及完整 `npm test`。
+
 ## 驗收與部署
 
 1. 確認版本號同步更新 package.json、package-lock.json、index.html 和 test.mjs 的版本檢查。維持 Vite 相對基底，避免部署到 /fuji-drive/ 後找不到資料。

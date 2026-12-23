@@ -1,5 +1,19 @@
+import {
+  crossfalls,
+  interpolateSlope,
+  rise,
+  type Crossfall,
+} from "./crossfall";
 // Road geometry that does not depend on rendering, so Node can test it.
 import * as T from "three/webgpu";
+import {
+  legacyCrossSection,
+  northApproach,
+  legacySections,
+  sectionAt,
+  type RoadSection,
+  type CrossSection,
+} from "./crosssection";
 
 // Heights in metres above sea level, from the GSI elevation tiles.
 export const LAKE = 830.5;
@@ -12,6 +26,11 @@ export type Path = {
   pts: T.Vector3[];
   side: T.Vector3[];
   closed: boolean;
+  stations: number[]; // cumulative plan metres at each point
+  lengthM: number; // includes closing segment if closed
+  sections: RoadSection[];
+  slopes?: Crossfall[];
+  northStation?: number; // Route 137, north bridge junction
 };
 
 export const flat = (a: T.Vector3, b: T.Vector3) =>
@@ -29,7 +48,23 @@ export function makePath(id: string, pts: T.Vector3[], closed = false): Path {
       .normalize()
       .applyAxisAngle(new T.Vector3(0, 1, 0), Math.PI / 2);
   });
-  return { id, pts, side, closed };
+  const stations = pts.map(() => 0);
+  for (let i = 1; i < n; i++) {
+    stations[i] = stations[i - 1] + flat(pts[i - 1], pts[i]);
+  }
+  const lengthM =
+    (stations.at(-1) ?? 0) + (closed && n > 1 ? flat(pts[n - 1], pts[0]) : 0);
+  const path: Path = {
+    id,
+    pts,
+    side,
+    closed,
+    stations,
+    lengthM,
+    sections: legacySections(id, lengthM),
+  };
+  if (id === "bridge") path.slopes = crossfalls(path);
+  return path;
 }
 
 /** Raise the bridge path to the measured deck heights. */
@@ -80,10 +115,18 @@ export function nearestRoad(p: T.Vector3, paths: Path[]) {
     index = 0,
     distance = Infinity,
     score = Infinity;
+  let approach: Path | undefined,
+    row = 0,
+    best = Infinity;
   for (const candidate of paths)
     candidate.pts.forEach((v, i) => {
       const d = flat(v, p),
         value = d + Math.abs(v.y + 0.65 - p.y) * 0.5;
+      if (candidate.northStation !== undefined && value < best) {
+        approach = candidate;
+        row = i;
+        best = value;
+      }
       if (value < score) {
         score = value;
         distance = d;
@@ -91,7 +134,24 @@ export function nearestRoad(p: T.Vector3, paths: Path[]) {
         index = i;
       }
     });
-  return { path, index, distance };
+  // The mapped bypass starts inside the divided approach. Keep the ring's
+  // lane identity until the car actually leaves the marked lanes.
+  if (path.id === "bypass" && approach && best < 8) {
+    const section = sectionAtPoint(approach, row);
+    const w = p.clone().sub(approach.pts[row]).dot(approach.side[row]);
+    if (section.lanes.length === 3 && laneAtOffset(section, w)) {
+      path = approach;
+      index = row;
+      distance = flat(path.pts[row], p);
+    }
+  }
+  const across = p.clone().sub(path.pts[index]).dot(path.side[index]);
+  return {
+    path,
+    index,
+    distance,
+    lane: laneAtOffset(sectionAtPoint(path, index), across),
+  };
 }
 
 export function tolerance(p: T.Vector3, junctions: T.Vector3[]) {
@@ -107,7 +167,10 @@ export function deckAt(p: T.Vector3, bridge: Path) {
   const q = bridge.pts[i];
   const across =
     (p.x - q.x) * bridge.side[i].x + (p.z - q.z) * bridge.side[i].z;
-  return flat(p, q) < 7 && Math.abs(across) < 5.8 ? q.y : undefined;
+  const edge = Math.abs(roadEdge(bridge, i, across < 0 ? -1 : 1, true));
+  return flat(p, q) < Math.max(7, edge + 1.3) && Math.abs(across) < edge + 0.1
+    ? q.y + rise(bridge.slopes?.[i], across)
+    : undefined;
 }
 
 /** Whether a roadside post at p stands clear of every carriageway. */
@@ -118,14 +181,14 @@ export function clearOfRoads(p: T.Vector3, paths: Path[], margin = 4.2) {
 /** Guard rail pieces at a lateral offset, left open where roads meet. */
 export function railSegments(
   bridge: Path,
-  offset: number,
+  offset: number | ((i: number) => number),
   others: Path[],
   junctions: T.Vector3[],
   radii: number[] = [],
 ) {
   const out: [T.Vector3, T.Vector3][] = [];
   const at = (i: number) =>
-    bridge.pts[i].clone().addScaledVector(bridge.side[i], offset);
+    roadPoint(bridge, i, typeof offset === "number" ? offset : offset(i));
   for (let i = 0; i < bridge.pts.length - 1; i++) {
     const a = at(i),
       b = at(i + 1);
@@ -143,12 +206,182 @@ export function railSegments(
 
 export const STOP_LINE = 12; // metres before the junction node
 
-/** Half width of each road's carriageway. */
+/** Cross section at a plan-distance station, including the closed-ring seam. */
+export function crossSectionAt(path: Path, s: number) {
+  const base = sectionAt(path.sections, s, path.closed)?.crossSection;
+  if (!base) return undefined;
+  const section =
+    path.northStation === undefined
+      ? base
+      : northApproach(base, northDistance(path, s));
+  if (!path.slopes) return section;
+  if (path.closed && (s < 0 || s >= path.lengthM))
+    s = ((s % path.lengthM) + path.lengthM) % path.lengthM;
+  let lo = 0,
+    hi = path.stations.length;
+  while (hi - lo > 1) {
+    const mid = (hi + lo) >> 1;
+    if (path.stations[mid] <= s) lo = mid;
+    else hi = mid;
+  }
+  const start = path.stations[lo],
+    end = path.stations[hi] ?? path.lengthM;
+  const slope =
+    s === start
+      ? path.slopes[lo]
+      : interpolateSlope(
+          path.slopes[lo],
+          path.slopes[hi] ?? path.slopes[0],
+          (s - start) / (end - start || 1),
+        );
+  return { ...section, ...slope };
+}
+
+export function northDistance(
+  path: Pick<Path, "northStation" | "lengthM">,
+  s: number,
+) {
+  const n = path.lengthM;
+  return (((path.northStation! - s) % n) + n) % n;
+}
+
+export function laneAtOffset(section: CrossSection, w: number) {
+  let left = laneLeftEdge(section);
+  for (const lane of section.lanes) {
+    const right = left - lane.widthM;
+    if (w <= left && w > right) return lane;
+    left = right;
+  }
+}
+
+/** Cross section supplying a sampled road row. */
+export function sectionAtPoint(path: Path, i: number): CrossSection {
+  const section = crossSectionAt(path, path.stations[i]);
+  if (!section)
+    throw new Error("Missing cross section: " + path.id + " at " + i);
+  return section;
+}
+
+/** Signed extent of the base pavement or bridge deck with sidewalks. */
+export function roadEdge(
+  path: Path,
+  i: number,
+  side: number,
+  includeWalk = false,
+) {
+  const section = sectionAtPoint(path, i);
+  const left = side > 0;
+  let width = left ? section.pavedLeftM : section.pavedRightM;
+  if (includeWalk)
+    for (const element of left ? section.leftSide : section.rightSide)
+      if (element.type === "sidewalk") width += element.widthM;
+  return side * width;
+}
+
+/** Leftmost driving lane in the requested direction, in path coordinates. */
+export function laneCenter(
+  section: CrossSection,
+  direction: number,
+  laneId?: string,
+): number | undefined {
+  let edge = laneLeftEdge(section);
+  let center: number | undefined;
+  for (const lane of section.lanes) {
+    if (
+      (!laneId || lane.id === laneId) &&
+      (lane.type === "driving" || lane.type === "shared") &&
+      (lane.direction === "both" ||
+        lane.direction === (direction > 0 ? "forward" : "backward"))
+    ) {
+      center = edge - lane.widthM / 2;
+      if (direction > 0) break;
+    }
+    edge -= lane.widthM;
+  }
+  return center;
+}
+
+function laneLeftEdge(section: CrossSection) {
+  return (
+    section.pavedLeftM -
+    section.leftSide
+      .filter((e) => e.type === "shoulder" || e.type === "paved-margin")
+      .reduce((sum, e) => sum + e.widthM, 0)
+  );
+}
+
+/** Boundary of opposing driving lanes, or the first same-direction divider. */
+export function laneDividerAt(path: Path, i: number): number | undefined {
+  const section = sectionAtPoint(path, i);
+  let edge = laneLeftEdge(section),
+    first: number | undefined;
+  for (let j = 0; j < section.lanes.length - 1; j++) {
+    const a = section.lanes[j],
+      b = section.lanes[j + 1];
+    edge -= a.widthM;
+    if (a.type !== "driving" || b.type !== "driving") continue;
+    if (a.direction !== b.direction) return edge;
+    first ??= edge;
+  }
+  return first;
+}
+
+export function laneAtPoint(
+  path: Pick<Path, "pts" | "side"> & Partial<Path>,
+  i: number,
+  direction: number,
+  laneId?: string,
+) {
+  const section =
+    path.sections && path.stations
+      ? crossSectionAt(path as Path, path.stations[i])
+      : undefined;
+  return section ? laneCenter(section, direction, laneId) : undefined;
+}
+
+/** Position on the transverse row shared by paint, asphalt and physics. */
+export function roadPoint(
+  path: Pick<Path, "pts" | "side"> & Partial<Path>,
+  i: number,
+  offset: number,
+) {
+  const p = path.pts[i].clone().addScaledVector(path.side[i], offset);
+  const slope =
+    path.slopes?.[i] ??
+    (path.sections && path.stations
+      ? sectionAt(path.sections, path.stations[i], path.closed)?.crossSection
+      : undefined);
+  p.y += rise(slope, offset);
+  return p;
+}
+
+// Keep the original nine transverse pavement samples (including the centre)
+// so rendering and physics use identical triangles across every road row.
+const PAVEMENT_OFFSETS = [-3.7, -2.55, -1.7, -0.85, 0, 0.85, 1.7, 2.55, 3.7];
+
+export function pavementOffsets(path: Path, i: number) {
+  // Route 137 has its own overlapping strip for both mesh and collider.
+  const section = sectionAt(
+    path.sections,
+    path.stations[i],
+    path.closed,
+  )!.crossSection;
+  return PAVEMENT_OFFSETS.map(
+    (w) => (w * (w < 0 ? section.pavedRightM : section.pavedLeftM)) / 3.7,
+  );
+}
+
+/** Legacy scalar widths for consumers of the symmetric base paving. */
 export const HALF: Record<string, number> = {
-  "slip-south": 2.75, // one lane
-  lakeside: 2.5,
+  "slip-south": legacyCrossSection("slip-south").pavedLeftM,
+  lakeside: legacyCrossSection("lakeside").pavedLeftM,
 };
-export const half = (path: Path) => HALF[path.id] ?? 3.7;
+export const half = (
+  path: Pick<Path, "id"> & Partial<Pick<Path, "sections">>,
+) =>
+  path.sections?.[0]?.crossSection.pavedLeftM ??
+  HALF[path.id] ??
+  legacyCrossSection(path.id).pavedLeftM;
 
 /** Distance in plan from p to the centreline, between points included. */
 export function offLine(p: T.Vector3, path: Path) {
@@ -182,9 +415,15 @@ export function inPolygon(x: number, z: number, polygon: number[][]) {
 
 /** Whether p lies on the carriageway of a road other than its own. */
 export function onOtherRoad(p: T.Vector3, own: Path, paths: Path[]) {
-  return paths.some(
-    (path) => path !== own && offLine(p, path) < half(path) - 0.05,
-  );
+  return paths.some((path) => {
+    if (path === own) return false;
+    // Most paths have a single symmetric base section. Only sectioned or
+    // asymmetric paths need the more detailed lateral-width query.
+    const base = path.sections[0]?.crossSection;
+    if (path.sections.length === 1 && base.pavedLeftM === base.pavedRightM)
+      return offLine(p, path) < base.pavedLeftM - 0.05;
+    return roadway([path])(p.x, p.z, -0.05);
+  });
 }
 
 /** Direction of travel at point i of a path, in plan. */
@@ -205,20 +444,38 @@ export function headingAt(path: Path, i: number, direction: number) {
  * `margin` of one. Built once, then quick to ask.
  */
 export function roadway(paths: Path[], areas: number[][][] = [], size = 16) {
-  const cells = new Map<string, [T.Vector3, T.Vector3, number][]>();
-  const put = (a: T.Vector3, b: T.Vector3, width: number) => {
+  type Piece = {
+    a: T.Vector3;
+    b: T.Vector3;
+    aLeft: number;
+    bLeft: number;
+    aRight: number;
+    bRight: number;
+  };
+  const cells = new Map<string, Piece[]>();
+  const put = (piece: Piece) => {
+    const { a, b } = piece;
     const i = Math.floor((a.x + b.x) / 2 / size),
       j = Math.floor((a.z + b.z) / 2 / size);
     for (let u = i - 1; u <= i + 1; u++)
       for (let v = j - 1; v <= j + 1; v++) {
         if (!cells.has(u + "," + v)) cells.set(u + "," + v, []);
-        cells.get(u + "," + v)!.push([a, b, width]);
+        cells.get(u + "," + v)!.push(piece);
       }
   };
   for (const path of paths) {
     const n = path.pts.length;
-    for (let i = 0; i < n - (path.closed ? 0 : 1); i++)
-      put(path.pts[i], path.pts[(i + 1) % n], half(path));
+    for (let i = 0; i < n - (path.closed ? 0 : 1); i++) {
+      const next = (i + 1) % n;
+      put({
+        a: path.pts[i],
+        b: path.pts[next],
+        aLeft: roadEdge(path, i, 1),
+        bLeft: roadEdge(path, next, 1),
+        aRight: -roadEdge(path, i, -1),
+        bRight: -roadEdge(path, next, -1),
+      });
+    }
   }
   // The outline of a junction surface, as lines without width.
   const edges = areas.map((o) =>
@@ -236,9 +493,24 @@ export function roadway(paths: Path[], areas: number[][][] = [], size = 16) {
     );
     return Math.hypot(x - a.x - u * t, z - a.z - v * t);
   };
+  const onPiece = (x: number, z: number, piece: Piece, margin: number) => {
+    const { a, b, aLeft, bLeft, aRight, bRight } = piece;
+    const u = b.x - a.x,
+      v = b.z - a.z;
+    const t = T.MathUtils.clamp(
+      ((x - a.x) * u + (z - a.z) * v) / (u * u + v * v || 1),
+      0,
+      1,
+    );
+    const left = (x - a.x) * v - (z - a.z) * u >= 0;
+    const width = left
+      ? T.MathUtils.lerp(aLeft, bLeft, t)
+      : T.MathUtils.lerp(aRight, bRight, t);
+    return Math.hypot(x - a.x - u * t, z - a.z - v * t) < width + margin;
+  };
   return (x: number, z: number, margin = 0) =>
     (cells.get(Math.floor(x / size) + "," + Math.floor(z / size)) ?? []).some(
-      ([a, b, width]) => from(x, z, a, b) < width + margin,
+      (piece) => onPiece(x, z, piece, margin),
     ) ||
     areas.some(
       (o, k) =>

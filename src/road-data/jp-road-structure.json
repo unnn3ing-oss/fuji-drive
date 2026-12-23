@@ -1,0 +1,115 @@
+{
+  "schemaVersion": 1,
+  "id": "jp-road-structure",
+  "country": "JP",
+  "referenceEdition": "MLIT Road Statistics 2025",
+  "sources": {
+    "ordinance": "https://laws.e-gov.go.jp/law/345CO0000000320",
+    "dimensions": "https://www.mlit.go.jp/road/toukei_chousa/road_db/pdf/2025/13-3.pdf",
+    "crossSlope": "https://www.mlit.go.jp/road/sign/pdf/kouzourei_full.pdf#page=92"
+  },
+  "units": { "length": "m", "speed": "km/h", "grade": "percent" },
+  "vehicleCategory": "ordinary",
+  "widths": {
+    "type3-class1": {
+      "laneWidthM": 3.5,
+      "leftShoulderWidthM": 1.25,
+      "exceptionLeftShoulderWidthM": 0.75
+    },
+    "type3-class2": {
+      "laneWidthM": 3.25,
+      "exceptionLaneWidthM": [3.5],
+      "leftShoulderWidthM": 0.75,
+      "exceptionLeftShoulderWidthM": 0.5
+    },
+    "type3-class3": {
+      "laneWidthM": 3,
+      "leftShoulderWidthM": 0.75,
+      "exceptionLeftShoulderWidthM": 0.5
+    },
+    "type3-class4": {
+      "laneWidthM": 2.75,
+      "leftShoulderWidthM": 0.75,
+      "exceptionLeftShoulderWidthM": 0.5
+    },
+    "type3-class5": {
+      "carriagewayWidthM": 4,
+      "exceptionCarriagewayWidthM": 3,
+      "leftShoulderWidthM": 0.5
+    },
+    "type4-class1": {
+      "laneWidthM": 3.25,
+      "exceptionLaneWidthM": [3.5],
+      "leftShoulderWidthM": 0.5
+    },
+    "type4-class2": { "laneWidthM": 3, "leftShoulderWidthM": 0.5 },
+    "type4-class3": { "laneWidthM": 3, "leftShoulderWidthM": 0.5 },
+    "type4-class4": {
+      "carriagewayWidthM": 4,
+      "exceptionCarriagewayWidthM": 3,
+      "leftShoulderWidthM": 0.5
+    }
+  },
+  "widthSources": {
+    "lane": "Article 5",
+    "shoulder": "Article 8",
+    "sidewalk": "Article 11"
+  },
+  "alignment": {
+    "20": {
+      "minCurveRadiusM": 15,
+      "minTransitionLengthM": 20,
+      "maxGradePercent": 9,
+      "minSightDistanceM": 20,
+      "minCrestRadiusM": 100,
+      "minSagRadiusM": 100,
+      "maxCombinedGradePercent": 11.5
+    },
+    "30": {
+      "minCurveRadiusM": 30,
+      "minTransitionLengthM": 25,
+      "maxGradePercent": 8,
+      "minSightDistanceM": 30,
+      "minCrestRadiusM": 250,
+      "minSagRadiusM": 250,
+      "maxCombinedGradePercent": 11.5
+    },
+    "40": {
+      "minCurveRadiusM": 60,
+      "exceptionCurveRadiusM": 50,
+      "minTransitionLengthM": 35,
+      "maxGradePercent": 7,
+      "minSightDistanceM": 40,
+      "minCrestRadiusM": 450,
+      "minSagRadiusM": 450,
+      "maxCombinedGradePercent": 11.5
+    },
+    "50": {
+      "minCurveRadiusM": 100,
+      "exceptionCurveRadiusM": 80,
+      "minTransitionLengthM": 40,
+      "maxGradePercent": 6,
+      "minSightDistanceM": 55,
+      "minCrestRadiusM": 800,
+      "minSagRadiusM": 700,
+      "maxCombinedGradePercent": 11.5
+    },
+    "60": {
+      "minCurveRadiusM": 150,
+      "exceptionCurveRadiusM": 120,
+      "minTransitionLengthM": 50,
+      "maxGradePercent": 5,
+      "minSightDistanceM": 75,
+      "minCrestRadiusM": 1400,
+      "minSagRadiusM": 1000,
+      "maxCombinedGradePercent": 10.5
+    }
+  },
+  "conditionalGradeAllowancePercent": { "type3": 3, "type4": 2 },
+  "crossSlopePercent": {
+    "standardPavement": { "min": 1.5, "max": 2 },
+    "otherSurface": { "min": 3, "max": 5 }
+  },
+  "sidewalk": { "minWidthM": 2, "highPedestrianVolumeMinWidthM": 3.5 },
+  "applicability": "Selected ordinary-road rules for new construction and reconstruction. Local ordinances, road type, traffic, topography and exceptions must be checked for each road. Parenthesized exceptions are conditional. No road classification is inferred from these values."
+}

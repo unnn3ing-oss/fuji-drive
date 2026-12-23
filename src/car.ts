@@ -1,4 +1,11 @@
-import { inPolygon, nearestRoad, tolerance } from "./network";
+import { roadRoll } from "./crossfall";
+import {
+  inPolygon,
+  nearestRoad,
+  tolerance,
+  laneAtPoint,
+  roadPoint,
+} from "./network";
 import { fromSouth, SOUTH } from "./rules";
 import type { TouchInput } from "./touch";
 import {
@@ -124,20 +131,23 @@ export async function vehicle(scene, road, id: ModelId) {
   function resetTo(path, i) {
     const n = path.pts.length;
     if (!path.closed) i = Math.min(i, n - 3);
-    const pos = (j) => path.pts[path.closed ? j % n : j];
     // Slip and stub roads are single lane or short: rejoin on the centreline.
-    const lane = path.id === "ring" || path.id === "bridge" ? 1.62 : 0;
-    const p = pos(i).clone().addScaledVector(path.side[i], lane);
+    const lane =
+      path.id === "ring" || path.id === "bridge"
+        ? (laneAtPoint(path, i, 1) ?? 0)
+        : 0;
+    const pos = (j) => roadPoint(path, path.closed ? j % n : j, lane);
+    const p = pos(i);
     p.y += 0.65;
     const d = pos(i + 2)
       .clone()
       .sub(pos(i));
-    // Nose up or down with the grade, so the springs start level on it.
+    // Align at spawn only. Suspension and tyre forces own roll thereafter.
     const q = new T.Quaternion().setFromEuler(
       new T.Euler(
         Math.atan2(d.y, Math.hypot(d.x, d.z)),
         Math.atan2(-d.x, -d.z),
-        0,
+        roadRoll(path.slopes?.[i], lane, 1),
         "YXZ",
       ),
     );
@@ -209,14 +219,14 @@ export async function vehicle(scene, road, id: ModelId) {
     // A steering ratio of about 15 : 1.
     wheel.rotation.z = drive.steer * 15;
     movers.forEach(({ actor }, i) => {
-      const { pos, forward } = road.flow.cars[i];
+      const { pos, forward, roll } = road.flow.cars[i];
       actor.setNextKinematicTranslation(vec(pos.x, pos.y + 0.6, pos.z));
       actor.setNextKinematicRotation(
         new T.Quaternion().setFromEuler(
           new T.Euler(
             Math.atan2(forward.y, Math.hypot(forward.x, forward.z)),
             Math.atan2(-forward.x, -forward.z),
-            0,
+            roll,
             "YXZ",
           ),
         ),

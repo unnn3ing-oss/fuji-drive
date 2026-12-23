@@ -1,11 +1,17 @@
+import { rise, type Crossfall } from "./crossfall";
 // Surfaces and paint where the bridge meets the lakeshore roads. Outlines are
 // in rules.ts.
 import * as T from "three/webgpu";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { flat, half, inPolygon, type Path } from "./network";
-import { LINES, roadPaint, snapLines } from "./roadpaint";
+import { flat, inPolygon, type Path } from "./network";
+import {
+  LINES,
+  roadPaint,
+  snapLines,
+  paintedIntervals,
+} from "./roadpaint";
 import { northPaint } from "./northpaint";
-import { pavement } from "./roadside";
+import { roadPavement } from "./roadside";
 import { fromSouth, NORTH, northAt, SOUTH, type Point } from "./rules";
 
 type Height = (x: number, z: number) => number;
@@ -15,13 +21,17 @@ export function roadHeight(paths: Path[], reach = 0): Height {
   // With a reach, the highest road within it wins over the nearest one, so
   // nothing laid on an area is covered by the ribbon of another road.
   // Segments by 40 m cell, so a search looks only at its neighbours.
-  const cells = new Map<number, [T.Vector3, T.Vector3][]>();
-  for (const { pts, closed } of paths)
+  const cells = new Map<
+    number,
+    [T.Vector3, T.Vector3, Crossfall?, Crossfall?][]
+  >();
+  for (const { pts, closed, slopes } of paths)
     for (let i = 0; i < pts.length - (closed ? 0 : 1); i++) {
       const a = pts[i],
         key = Math.floor(a.x / 40) * 100000 + Math.floor(a.z / 40);
       if (!cells.has(key)) cells.set(key, []);
-      cells.get(key)!.push([a, pts[(i + 1) % pts.length]]);
+      const next = (i + 1) % pts.length;
+      cells.get(key)!.push([a, pts[next], slopes?.[i], slopes?.[next]]);
     }
   return (x, z) => {
     let best = Infinity,
@@ -31,7 +41,7 @@ export function roadHeight(paths: Path[], reach = 0): Height {
       j = Math.floor(z / 40);
     for (let u = i - 1; u <= i + 1; u++)
       for (let v = j - 1; v <= j + 1; v++)
-        for (const [a, b] of cells.get(u * 100000 + v) ?? []) {
+        for (const [a, b, from, to] of cells.get(u * 100000 + v) ?? []) {
           const p = b.x - a.x,
             q = b.z - a.z;
           const t = Math.min(
@@ -39,7 +49,8 @@ export function roadHeight(paths: Path[], reach = 0): Height {
             Math.max(0, ((x - a.x) * p + (z - a.z) * q) / (p * p + q * q || 1)),
           );
           const d = Math.hypot(x - a.x - p * t, z - a.z - q * t);
-          const h = a.y + (b.y - a.y) * t;
+          const w = ((x - a.x) * q - (z - a.z) * p) / (Math.hypot(p, q) || 1);
+          const h = T.MathUtils.lerp(a.y + rise(from, w), b.y + rise(to, w), t);
           if (d < reach) top = Math.max(top, h);
           if (d < best) {
             best = d;
@@ -210,16 +221,22 @@ export function painter(height: Height, lift = 0.025) {
     let along = 0;
     points.slice(1).forEach((b, i) => {
       const a = points[i],
-        length = Math.hypot(b[0] - a[0], b[1] - a[1]),
-        steps = Math.max(1, Math.ceil(length / (dash ? dash / 2 : 3)));
-      const at = (k: number): Point => [
-        a[0] + ((b[0] - a[0]) * k) / steps,
-        a[1] + ((b[1] - a[1]) * k) / steps,
+        length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const at = (s: number): Point => [
+        a[0] + ((b[0] - a[0]) * s) / length,
+        a[1] + ((b[1] - a[1]) * s) / length,
       ];
-      for (let k = 0; k < steps; k++) {
-        const middle = along + (length * (k + 0.5)) / steps;
-        if (!dash || Math.floor(middle / dash) % 2 === 0)
-          bar(at(k), at(k + 1), width);
+      for (const [from, to] of paintedIntervals(along, length, {
+        width,
+        dash,
+      })) {
+        const steps = Math.ceil((to - from) / 3);
+        for (let k = 0; k < steps; k++)
+          bar(
+            at(from + ((to - from) * k) / steps),
+            at(from + ((to - from) * (k + 1)) / steps),
+            width,
+          );
       }
       along += length;
     });
@@ -326,10 +343,7 @@ export function junctions(
   const slabs = junctionSurfaces(south, height, over);
   scene.add(new T.Mesh(mergeGeometries(slabs), material));
   for (const path of paths.slice(2)) {
-    const mesh = new T.Mesh(
-      pavement(path.pts, path.side, false, half(path)),
-      material,
-    );
+    const mesh = new T.Mesh(roadPavement(path), material);
     mesh.position.y = -0.003;
     scene.add(mesh);
   }
@@ -340,8 +354,7 @@ export function junctions(
   const north = northPaint(paths, centers[0], open137);
   const solid: Point[][] = [...north.solid];
   const dashes = roadPaint(height);
-  for (const guide of north.guides)
-    dashes.line(guide, { width: 0.15, dash: 1.5, gap: 1.5 });
+  for (const guide of north.guides) dashes.line(guide, LINES.northGuide);
   for (const bar of north.bars) dashes.line(bar, { width: 0.45 });
   // The road edge lines on both sides frame the gore; only its base is drawn.
   paint.chevrons(NORTH.gore, NORTH.gore[0], [-0.55, 0.835]);
@@ -394,7 +407,7 @@ export function junctions(
     paint.bar(
       [p.x + s.x * 0.15 * left, p.z + s.z * 0.15 * left],
       [p.x + s.x * 3.3 * left, p.z + s.z * 3.3 * left],
-      0.45,
+      LINES.stopLine.width,
     );
   }
   // Zebra, from kerb to kerb; the bars shorten at the south-east corner.

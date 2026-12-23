@@ -2,7 +2,14 @@
 // bridgework.ts draw it, and tools/check-paint.mjs checks it. Places are in
 // rules.ts.
 import * as T from "three/webgpu";
-import { flat, half, inPolygon, onOtherRoad, type Path } from "./network";
+import {
+  flat,
+  roadEdge,
+  laneDividerAt,
+  inPolygon,
+  onOtherRoad,
+  type Path,
+} from "./network";
 import { NORTH, northAt, northShift, type Point } from "./rules";
 
 /**
@@ -13,7 +20,8 @@ export const HATCH = [66, 95];
 /** Metres from the node within which the bridge's own lines stop. */
 export const MOUTH = 22;
 // Where the ring's edge line runs, from its centreline.
-const EDGE = 3.295;
+const edge = (path: Path, i: number, sign: number) =>
+  roadEdge(path, i, sign) - sign * 0.4;
 
 type Span = [number, number];
 
@@ -67,7 +75,11 @@ function grow(outline: Point[], by: number): Point[] {
 export function centreLine(bridge: Path, node: T.Vector3): Point[][] {
   const out: Point[][] = [];
   const shifted = (i: number) =>
-    offset(bridge, i, northShift(flat(node, bridge.pts[i])));
+    offset(
+      bridge,
+      i,
+      (laneDividerAt(bridge, i) ?? 0) + northShift(flat(node, bridge.pts[i])),
+    );
   for (let i = 0; i < bridge.pts.length - 1; i++)
     if (flat(node, bridge.pts[i]) > MOUTH)
       out.push([shifted(i), shifted(i + 1)]);
@@ -124,7 +136,7 @@ export function median(bridge: Path, node: T.Vector3) {
 export function ringSpans(ring: Path) {
   const index = (side: number, p: Point) => {
     const d = (i: number) => {
-      const [x, z] = offset(ring, i, side * EDGE);
+      const [x, z] = offset(ring, i, edge(ring, i, side));
       return Math.hypot(x - p[0], z - p[1]);
     };
     return ring.pts.reduce((best, _, i) => (d(i) < d(best) ? i : best), 0);
@@ -160,7 +172,7 @@ function linkLines(paths: Path[], areas: Point[][]) {
       const edge = (i: number) =>
         path.pts[i]
           .clone()
-          .addScaledVector(path.side[i], sign * (half(path) - 0.4));
+          .addScaledVector(path.side[i], roadEdge(path, i, sign) - sign * 0.4);
       const open = path.pts.map((_, i) => {
         if (!i) return false;
         const m = edge(i - 1).lerp(edge(i), 0.5);
@@ -251,17 +263,17 @@ export function northPaint(
   const corner = smooth([
     bridgeEnd(3.25 + northShift(flat(node, bridge.pts[mouth]))),
     ...NORTH.corner.map(at),
-    offset(ring, spans.corner, -EDGE),
+    offset(ring, spans.corner, edge(ring, spans.corner, -1)),
   ]);
   // Hatching only round the nose, not down the leg.
   const round = corner.slice();
   for (let i = spans.corner + 1; i <= spans.west[1]; i++)
-    corner.push(offset(ring, i, -EDGE));
+    corner.push(offset(ring, i, edge(ring, i, -1)));
 
   const lake = smooth([
     bridgeEnd(-3.25),
     ...NORTH.lake.map(at),
-    offset(ring, spans.west[0], -EDGE),
+    offset(ring, spans.west[0], edge(ring, spans.west[0], -1)),
   ]);
 
   // One line round the large island, from the arm's edge to the bypass's.
@@ -281,7 +293,7 @@ export function northPaint(
       return d(p) < d(best) ? p : best;
     });
   const island = smooth([
-    offset(ring, spans.arm, EDGE),
+    offset(ring, spans.arm, edge(ring, spans.arm, 1)),
     ...NORTH.nose.map(at),
     ...side,
     bypassEnd,

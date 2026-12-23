@@ -1,7 +1,7 @@
 import { nameplate } from "./furniture";
 import * as T from "three/webgpu";
 import { lift, deckCollider } from "./elevation";
-import { pavement } from "./roadside";
+import { roadPavement } from "./roadside";
 import { furnish } from "./bridgework";
 import { junctionAreas } from "./junction";
 import {
@@ -11,11 +11,14 @@ import {
   makePath,
   raiseDeck,
   flat,
+  laneAtPoint,
+  roadPoint,
   type Path,
 } from "./network";
 import { trafficModel } from "./traffic";
 import { buildExterior } from "./vehicles";
 import { roadSign, laneArrow } from "./markings";
+import { LINES } from "./roadpaint";
 import {
   setback,
   fromSouth,
@@ -58,7 +61,7 @@ export function bridgeRoad(
   const { s, at } = raiseDeck(pts, abutments, true);
   const group = new T.Group();
   scene.add(group);
-  group.add(new T.Mesh(pavement(pts, side, false), material));
+  group.add(new T.Mesh(roadPavement(path), material));
   const barriers = furnish(group, path, {
     s,
     at,
@@ -91,13 +94,13 @@ export function installTraffic(scene, road, origin) {
     ...NORTH.fill,
   ]);
   const flow = trafficModel(
-    road,
+    road.paths[0],
     ringSignals,
     origin,
     { from: fork, to: join, direction: 1, pts: bypass.pts },
     {
       at,
-      bridge,
+      bridge: bridge.path,
       stub: road.paths[3],
       south: road.junctions[1],
       fork,
@@ -180,7 +183,7 @@ export function installTraffic(scene, road, origin) {
       });
     }
     const line = new T.Mesh(
-      new T.BoxGeometry(width, 0.012, 0.45),
+      new T.BoxGeometry(width, 0.012, LINES.stopLine.width),
       new T.MeshBasicMaterial({ color: 0xf4f4ee }),
     );
     // across is measured towards the driver's left from the centreline.
@@ -214,7 +217,8 @@ export function installTraffic(scene, road, origin) {
     [at - 10, 1, "S", 1.62],
     [at + 9, -1, "L", 1.62],
     [at + 9, -1, "R", -1.62],
-    [fork - 7, 1, "LS", 1.62],
+    [fork - 7, 1, "S", 1.62],
+    [fork - 7, 1, "L", 1.62],
   ] as const) {
     const p = road.at(index),
       way = road
@@ -222,8 +226,20 @@ export function installTraffic(scene, road, origin) {
         .clone()
         .sub(p)
         .normalize();
-    const lane = new T.Vector3(way.z, 0, -way.x);
-    scene.add(laneArrow(p.clone().addScaledVector(lane, across), way, ways));
+    const row = ((index % n) + n) % n;
+    const sectionOffset = laneAtPoint(
+      road.paths[0],
+      row,
+      direction * Math.sign(across),
+      index === fork - 7 && ways === "S" ? "forward" : undefined,
+    );
+    scene.add(
+      laneArrow(
+        roadPoint(road.paths[0], row, sectionOffset ?? across * direction),
+        way,
+        ways,
+      ),
+    );
   }
   // Bridge approach heading north-east: one lane, straight on or right, until
   // it parts into a lane for each.
@@ -237,7 +253,10 @@ export function installTraffic(scene, road, origin) {
     const p = bridge.pts[index],
       way = bridge.pts[index - 1].clone().sub(p).normalize();
     const to = new T.Vector3(way.z, 0, -way.x).setY(0).normalize();
-    scene.add(laneArrow(p.clone().addScaledVector(to, -w), way, ways));
+    // Keep the photo-based right-turn pocket inset from the opposing lane.
+    const center = laneAtPoint(bridge.path, index, w < 0 ? -1 : 1);
+    const across = center === undefined ? w : center - (w > 0 ? 0.12 : 0);
+    scene.add(laneArrow(p.clone().addScaledVector(to, -across), way, ways));
   }
   // Signs stand near the junctions and are hidden far from them.
   const signs = new T.Group();
@@ -305,6 +324,7 @@ export function installTraffic(scene, road, origin) {
       mesh.rotation.order = "YXZ";
       mesh.rotation.y = Math.atan2(-f.x, -f.z);
       mesh.rotation.x = Math.atan2(f.y, Math.hypot(f.x, f.z));
+      mesh.rotation.z = car.roll;
       rearLamps.emissive.set(car.speed < 4 ? 0xff1a10 : 0x330000);
     }
   }

@@ -1,3 +1,4 @@
+import { rise, roadRoll } from "./crossfall";
 import { northShift } from "./rules";
 // Everything on and under the deck, modelled after street photos of the real
 // bridge. Dimensions not visible in a source are estimates.
@@ -5,10 +6,15 @@ import * as T from "three/webgpu";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { junctionAreas } from "./junction";
 import { HATCH, MOUTH } from "./northpaint";
+import { LINES, roadPaint } from "./roadpaint";
 import {
   flat,
   girderDepth,
   railSegments,
+  roadEdge,
+  roadPoint,
+  laneDividerAt,
+  laneAtPoint,
   inPolygon,
   WATER_Y,
   type Path,
@@ -17,8 +23,12 @@ import { numeral } from "./markings";
 
 const forward = new T.Vector3(0, 0, 1),
   up = new T.Vector3(0, 1, 0);
-const KERB = 3.75,
-  RAIL = 5.6;
+// Keep the photographed kerb lip and rail setback relative to the pavement
+// and deck boundaries provided by the road section.
+const kerbAt = (path: Path, i: number, sign: number) =>
+  roadEdge(path, i, sign) + sign * 0.05;
+const railAt = (path: Path, i: number, sign: number) =>
+  roadEdge(path, i, sign, true) - sign * 0.1;
 
 function pixels(
   w: number,
@@ -66,7 +76,7 @@ function ribbon(
     for (const [across, y] of [a, b]) {
       const w = typeof across === "number" ? across : across(i);
       const q = p.clone().addScaledVector(path.side[i], w);
-      position.push(q.x, y(i), q.z);
+      position.push(q.x, y(i) + rise(path.slopes?.[i], w), q.z);
       uv.push(along / metresPerTile, w / metresPerTile);
     }
     if (i && keep(i - 1) && keep(i)) {
@@ -150,7 +160,8 @@ export function furnish(
     surfaces = [areas[2], areas[3]];
   const moved = [-1, 1].map((sign) =>
     pts.map((p, i) => {
-      let w = KERB;
+      const kerb = Math.abs(kerbAt(path, i, sign));
+      let w = kerb;
       if (flat(p, junctions[1]) < 90 || flat(p, junctions[0]) < 100)
         while (
           w < 16 &&
@@ -163,7 +174,7 @@ export function furnish(
           )
         )
           w += 0.1;
-      return w - KERB;
+      return w - kerb;
     }),
   );
   const out = (i: number, sign: number) => moved[sign < 0 ? 0 : 1][i];
@@ -172,37 +183,36 @@ export function furnish(
   const bare = (i: number, sign: number) =>
     sign > 0 && flat(pts[i], junctions[0]) < 135;
   for (const sign of [-1, 1]) {
-    const w = (v: number) => (i: number) => (v + out(i, sign)) * sign;
+    const kerb = (i: number) => kerbAt(path, i, sign) + sign * out(i, sign);
+    const deck = (i: number) =>
+      roadEdge(path, i, sign, true) + sign * out(i, sign);
+    const web = (i: number) => deck(i) - sign * 0.6;
     add(
       ribbon(
         path,
         (i) => clear(i) && !bare(i, sign),
-        [w(KERB), top(0.16)],
-        [w(5.7), top(0.16)],
+        [kerb, top(0.16)],
+        [deck, top(0.16)],
       ),
       paving,
     );
-    add(ribbon(path, clear, [w(KERB), top(0)], [w(KERB), top(0.16)]), stone);
-    add(ribbon(path, raised, [w(5.7), top(0.16)], [w(5.7), top(-0.45)]), stone);
+    add(ribbon(path, clear, [kerb, top(0)], [kerb, top(0.16)]), stone);
+    add(ribbon(path, raised, [deck, top(0.16)], [deck, top(-0.45)]), stone);
     // Girder web, set back under the slab: abutment walls where on land.
-    add(ribbon(path, raised, [w(5.1), top(-0.45)], [w(5.1), soffit]), steel);
-    add(
-      ribbon(path, raised, [w(5.7), top(-0.45)], [w(5.1), top(-0.45)]),
-      stone,
-    );
+    add(ribbon(path, raised, [web, top(-0.45)], [web, soffit]), steel);
+    add(ribbon(path, raised, [deck, top(-0.45)], [web, top(-0.45)]), stone);
   }
   add(
     ribbon(
       path,
       (i) => raised(i) && (wet(i) || open(i)),
-      [-5.1, soffit],
-      [5.1, soffit],
+      [(i) => roadEdge(path, i, -1, true) + 0.6, soffit],
+      [(i) => roadEdge(path, i, 1, true) - 0.6, soffit],
     ),
     steel,
   );
 
   const lists = {
-    paint: [] as T.Matrix4[],
     orange: [] as T.Matrix4[],
     rail: [] as T.Matrix4[],
     fence: [] as T.Matrix4[],
@@ -247,9 +257,33 @@ export function furnish(
         new T.Vector3(w, h, d),
       ),
     );
-  const offset = (i: number, w: number) =>
-    pts[i].clone().addScaledVector(side[i], w);
+  const offset = (i: number, w: number) => roadPoint(path, i, w);
   const barriers = [];
+
+  // Approach widening is a site-specific offset; dimensions and road surface
+  // come from the same shared marking engine as the ring.
+  const marking = roadPaint(() => 0, 0.025);
+  const shift = (i: number) => northShift(flat(junctions[0], pts[i]));
+  const lineOpen = (i: number) =>
+    clear(i) &&
+    clear(i + 1) &&
+    flat(junctions[0], pts[i]) > MOUTH &&
+    flat(junctions[1], pts[i]) >= 72;
+  // Share of the segment from i that lies at least 72 m from the south node.
+  const southPart = (i: number) => {
+    const far = flat(junctions[1], pts[i]),
+      next = flat(junctions[1], pts[i + 1]);
+    return next < 72 && far >= 72 ? (far - 72) / (far - next) : 1;
+  };
+  for (const sign of [-1, 1])
+    marking.pathLine(
+      path,
+      (i) => roadEdge(path, i, sign) - sign * 0.45 + (sign > 0 ? shift(i) : 0),
+      LINES.edge,
+      lineOpen,
+      southPart,
+    );
+  add(marking.geometry(), new T.MeshBasicMaterial({ vertexColors: true }));
 
   for (let i = 0; i < pts.length - 1; i++) {
     if (!clear(i) || !clear(i + 1)) continue;
@@ -257,26 +291,17 @@ export function furnish(
       b = pts[i + 1];
     // Towards the south junction the paint stops exactly 72 m out, where the
     // traced lines take over (rules.ts).
-    const far = flat(junctions[1], a),
-      next = flat(junctions[1], b),
-      part = next < 72 && far >= 72 ? (far - 72) / (far - next) : 1;
-    const end = (p: T.Vector3, q: T.Vector3) => p.clone().lerp(q, part);
-    // Towards the north junction the hill side and centre line move out.
-    const shift = (k: number) => northShift(flat(junctions[0], pts[k]));
-    for (const w of [-3.25, 3.25]) {
-      const at = (k: number) => offset(k, w + (w > 0 ? shift(k) : 0));
-      // Inside the north junction its own lines take over (northpaint.ts).
-      if (flat(junctions[0], pts[i]) <= MOUTH) continue;
-      // The south junction's outline takes over from them (junction.ts).
-      if (flat(junctions[1], pts[i]) < 72) continue;
-      beam(at(i), end(at(i), at(i + 1)), 0.022, 0.15, 0.01, lists.paint);
-    }
+    const end = (p: T.Vector3, q: T.Vector3) =>
+      p.clone().lerp(q, southPart(i));
     // Solid orange centre line, stopping at the north junction's mouth. Each
     // end takes its height from its own point of the deck.
     if (flat(junctions[0], pts[i]) > MOUTH && flat(junctions[1], pts[i]) >= 72)
       beam(
-        offset(i, shift(i)),
-        end(offset(i, shift(i)), offset(i + 1, shift(i + 1))),
+        offset(i, (laneDividerAt(path, i) ?? 0) + shift(i)),
+        end(
+          offset(i, (laneDividerAt(path, i) ?? 0) + shift(i)),
+          offset(i + 1, (laneDividerAt(path, i + 1) ?? 0) + shift(i + 1)),
+        ),
         0.024,
         0.3,
         0.01,
@@ -293,21 +318,25 @@ export function furnish(
       }
     }
     // Kerb collision: taller than the visible kerb so the car cannot mount it.
-    for (const w of [-KERB, KERB]) {
-      const sign = Math.sign(w),
-        // A little outside the kerb face, clear of the widened paving.
-        spare = bare(i, sign) ? 0.25 : 0,
-        p = offset(i, w + sign * (out(i, sign) + spare)),
-        q = offset(i + 1, w + sign * (out(i + 1, sign) + spare));
+    for (const sign of [-1, 1]) {
+      // A little outside the kerb face, clear of the widened paving.
+      const spare = bare(i, sign) ? 0.25 : 0,
+        p = offset(i, kerbAt(path, i, sign) + sign * (out(i, sign) + spare)),
+        q = offset(
+          i + 1,
+          kerbAt(path, i + 1, sign) + sign * (out(i + 1, sign) + spare),
+        );
       if (p.y - land[i] > 1) barriers.push(beam(p, q, 0.45, 0.001, 0.001, []));
     }
     // Girder stiffeners every third segment.
     if (i % 3 === 0 && raised(i) && wet(i))
-      for (const w of [-5.13, 5.13]) {
+      for (const sign of [-1, 1]) {
         const low = soffit(i);
         block(
           lists.web,
-          offset(i, w).setY((a.y - 0.45 + low) / 2),
+          offset(i, roadEdge(path, i, sign, true) - sign * 0.57).setY(
+            (a.y - 0.45 + low) / 2,
+          ),
           i,
           0.05,
           a.y - 0.45 - low,
@@ -319,7 +348,10 @@ export function furnish(
   function nearest(sign: number, a: T.Vector3) {
     let best = 0;
     pts.forEach((_, i) => {
-      if (flat(offset(i, sign * RAIL), a) < flat(offset(best, sign * RAIL), a))
+      if (
+        flat(offset(i, railAt(path, i, sign)), a) <
+        flat(offset(best, railAt(path, best, sign)), a)
+      )
         best = i;
     });
     return best;
@@ -334,7 +366,7 @@ export function furnish(
     const kept = new Set<number>();
     for (const [a, b] of railSegments(
       path,
-      sign * RAIL,
+      (i) => railAt(path, i, sign),
       others,
       junctions,
       radii,
@@ -371,8 +403,8 @@ export function furnish(
       ribbon(
         path,
         (i) => kept.has(i),
-        [sign * RAIL, top(0.3)],
-        [sign * RAIL, top(0.86)],
+        [(i) => railAt(path, i, sign), top(0.3)],
+        [(i) => railAt(path, i, sign), top(0.86)],
         0.22,
       ),
       balusters,
@@ -397,7 +429,6 @@ export function furnish(
   }
 
   const colors = {
-    paint: 0xf4f4ee,
     orange: 0xe89a2c,
     rail: 0xf1f3f4,
     fence: 0x3a302b,
@@ -429,7 +460,7 @@ export function furnish(
     const inward = side[i].clone().multiplyScalar(-sign);
     lamps.push(
       new T.Matrix4().compose(
-        offset(i, sign * (RAIL - 0.35)),
+        offset(i, railAt(path, i, sign) - sign * 0.35),
         new T.Quaternion().setFromAxisAngle(
           up,
           Math.atan2(-inward.z, inward.x),
@@ -456,11 +487,16 @@ export function furnish(
         new T.PlaneGeometry(2.1, 5).rotateX(-Math.PI / 2),
         forty,
       );
-      mark.position.copy(offset(i, 1.62 * dir));
+      mark.position.copy(offset(i, laneAtPoint(path, i, dir) ?? 0));
       mark.position.y += 0.035;
       mark.rotation.order = "YXZ";
       mark.rotation.y = Math.atan2(-travel.x, -travel.z);
       mark.rotation.x = Math.atan2(travel.y, Math.hypot(travel.x, travel.z));
+      mark.rotation.z = roadRoll(
+        path.slopes?.[i],
+        laneAtPoint(path, i, dir) ?? 0,
+        dir,
+      );
       group.add(mark);
     }
   return barriers;
@@ -506,7 +542,7 @@ function southEnd(
   const concrete: T.BufferGeometry[] = [],
     dark: T.BufferGeometry[] = [];
   for (const sign of [-1, 1])
-    solid(concrete, end, sign * RAIL, 0.6, [0.7, 1.5, 1.3]);
+    solid(concrete, end, railAt(path, end, sign), 0.6, [0.7, 1.5, 1.3]);
   // The abutment the last span rests on.
   const foot = Math.min(land[end], pts[end].y - 4);
   const height = pts[end].y - 0.45 - foot;
@@ -623,7 +659,10 @@ function darkFence(
       const spot = (k: number) =>
         pts[k]
           .clone()
-          .addScaledVector(side[k], sign * (KERB + 0.2 + out(k, sign)));
+          .addScaledVector(
+            side[k],
+            kerbAt(path, k, sign) + sign * (0.2 + out(k, sign)),
+          );
       const a = spot(i),
         b = spot(i + 1);
       const way = b.clone().sub(a),

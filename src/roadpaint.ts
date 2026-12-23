@@ -4,6 +4,8 @@
 // standard (交通規制基準).
 import * as T from "three/webgpu";
 import type { Point } from "./rules";
+import { JP_ROAD_MARKINGS } from "./roadstandards";
+import { roadPoint, type Path } from "./network";
 
 type Height = (x: number, z: number) => number;
 
@@ -20,24 +22,99 @@ export type Style = {
   color?: number;
 };
 
-export const LINES = {
-  /** 車道中央線, broken: 5 m dashes and gaps. */
-  centre: { width: 0.15, dash: 5, gap: 5 },
-  /** 車道中央線, solid white (carriageway halves of 6 m or more). */
-  centreSolid: { width: 0.15 },
-  /** 追越しのための右側部分はみ出し通行禁止 */
-  noPassing: { width: 0.15, color: YELLOW },
-  /** 車道境界線: 3-10 m dashes, gaps 1-2 dashes long. */
-  lane: { width: 0.15, dash: 5, gap: 5 },
-  /** 進路変更禁止 */
-  noLaneChange: { width: 0.15, color: YELLOW },
-  /** 車道外側線 */
-  edge: { width: 0.15 },
-  /** ドットライン: an edge line carried across a junction. */
-  dots: { width: 0.15, dash: 1, gap: 1 },
-  /** 交差点内の導流線; dash and gap unverified. */
-  guide: { width: 0.15, dash: 1, gap: 1 },
-} satisfies Record<string, Style>;
+type LineStyleId = keyof typeof JP_ROAD_MARKINGS.lineStyles;
+export const LINES = Object.fromEntries(
+  Object.entries(JP_ROAD_MARKINGS.lineStyles).map(([id, value]) => {
+    const style: Style = {
+      width: value.widthM,
+      color: value.color === "yellow" ? YELLOW : WHITE,
+    };
+    if ("dashM" in value) {
+      style.dash = value.dashM;
+      style.gap = value.gapM;
+    }
+    return [id, style];
+  }),
+) as Record<LineStyleId, Style>;
+
+/** Local painted intervals inside a segment of a longer line, in metres. */
+export function paintedIntervals(
+  start: number,
+  span: number,
+  style: Style,
+): [number, number][] {
+  if (span <= 1e-6) return [];
+  const { dash, gap = dash, phase = 0 } = style;
+  if (!dash) return [[0, span]];
+  const period = dash + gap!;
+  if (dash < 0 || !Number.isFinite(period) || period <= 0 || gap! < 0)
+    throw new Error("Invalid dash pattern");
+  const out: [number, number][] = [];
+  for (
+    let d = Math.floor((start + phase) / period) * period - phase - start;
+    d < span - 1e-6;
+    d += period
+  ) {
+    const from = Math.max(0, d),
+      to = Math.min(span, d + dash);
+    if (to - from > 1e-6) out.push([from, to]);
+  }
+  return out;
+}
+
+/** Symmetrically fitted zebra bars, measured between available edges. */
+export function crossingBarCenters(
+  from: number,
+  to: number,
+  bar: number,
+  gap: number,
+) {
+  const span = to - from;
+  const count = Math.max(0, Math.floor((span + gap) / (bar + gap)));
+  const first = from + (span - count * (bar + gap) + gap + bar) / 2;
+  return Array.from({ length: count }, (_, i) => first + i * (bar + gap));
+}
+
+/** Local road arrow polygons: x across, y forward from the tail. */
+export function arrowPolygons(ways: string): Point[][] {
+  const straight = ways.includes("S"),
+    top = straight ? 3.4 : 2.2;
+  const half = JP_ROAD_MARKINGS.arrowDimensions.stemWidthM / 2;
+  const shapes: Point[][] = [
+    [
+      [-half, 0],
+      [half, 0],
+      [half, top],
+      [-half, top],
+    ],
+  ];
+  if (straight)
+    shapes.push([
+      [-0.4, 3.4],
+      [0.4, 3.4],
+      [0, JP_ROAD_MARKINGS.arrowDimensions.lengthM],
+    ]);
+  for (const [letter, s] of [
+    ["L", -1],
+    ["R", 1],
+  ] as const) {
+    if (!ways.includes(letter)) continue;
+    shapes.push(
+      [
+        [0, 1.9],
+        [0.45 * s, 2.3],
+        [0.45 * s, 2.55],
+        [0, 2.2],
+      ],
+      [
+        [0.45 * s, 1.95],
+        [0.95 * s, 2.55],
+        [0.45 * s, 3.05],
+      ],
+    );
+  }
+  return shapes;
+}
 
 /** A polyline, with the direction each end is cut along (square if none). */
 export type Stroke = { points: Point[]; ends?: [Point?, Point?] };
@@ -214,6 +291,61 @@ export function roadPaint(height: Height, lift = 0.025) {
     }
   }
 
+  function triangleOnRoad(
+    a: T.Vector3,
+    b: T.Vector3,
+    c: T.Vector3,
+    hex: number,
+  ) {
+    const turn = (b.z - a.z) * (c.x - a.x) - (b.x - a.x) * (c.z - a.z);
+    if (Math.abs(turn) < 1e-8) return;
+    const tint = new T.Color(hex);
+    for (const p of turn > 0 ? [a, b, c] : [a, c, b]) {
+      position.push(p.x, p.y + lift, p.z);
+      color.push(tint.r, tint.g, tint.b);
+    }
+  }
+
+  /** A longitudinal line on sampled road rows. Dash phase advances across
+   * omitted segments, including junctions and the closing ring segment. */
+  function pathLine(
+    path: Path,
+    offset: (i: number) => number,
+    style: Style,
+    keep: (i: number) => boolean = () => true,
+    part: (i: number) => number = () => 1,
+  ) {
+    const rows = path.pts.map((_, i) => {
+      const w = offset(i),
+        half = style.width / 2;
+      return {
+        center: roadPoint(path, i, w),
+        right: roadPoint(path, i, w - half),
+        left: roadPoint(path, i, w + half),
+      };
+    });
+    let start = 0;
+    for (let i = 0; i < rows.length - (path.closed ? 0 : 1); i++) {
+      const a = rows[i],
+        b = rows[(i + 1) % rows.length];
+      const span = Math.hypot(b.center.x - a.center.x, b.center.z - a.center.z);
+      if (keep(i))
+        for (const [from, to] of paintedIntervals(
+          start,
+          span * part(i),
+          style,
+        )) {
+          const p = a.right.clone().lerp(b.right, from / span),
+            q = a.left.clone().lerp(b.left, from / span);
+          const r = a.right.clone().lerp(b.right, to / span),
+            s = a.left.clone().lerp(b.left, to / span);
+          triangleOnRoad(p, q, s, style.color ?? WHITE);
+          triangleOnRoad(p, s, r, style.color ?? WHITE);
+        }
+      start += span;
+    }
+  }
+
   /** A filled polygon, for small shapes. */
   function polygon(points: Point[], hex = WHITE) {
     if (points.length < 3) return;
@@ -234,7 +366,7 @@ export function roadPaint(height: Height, lift = 0.025) {
       : stroke;
     const points = tidy(raw);
     if (points.length < 2) return;
-    const { width, dash, gap = dash, phase = 0, color: hex = WHITE } = style;
+    const { width, color: hex = WHITE } = style;
     const half = width / 2,
       last = points.length - 1,
       closed = last > 1 && same(points[0], points[last]);
@@ -275,19 +407,8 @@ export function roadPaint(height: Height, lift = 0.025) {
           triangle(p, s, r, hex);
         }
       };
-      if (!dash) paint(0, span);
-      else {
-        const period = dash + gap!;
-        for (
-          let d = Math.floor((start + phase) / period) * period - phase - start;
-          d < span - 1e-6;
-          d += period
-        ) {
-          const from = Math.max(0, d),
-            to = Math.min(span, d + dash);
-          if (to - from > 1e-6) paint(from, to);
-        }
-      }
+      for (const [from, to] of paintedIntervals(start, span, style))
+        paint(from, to);
       start += span;
     });
   }
@@ -352,7 +473,12 @@ export function roadPaint(height: Height, lift = 0.025) {
   }
 
   /** 停止線 from a to b; give the road direction to end it flush with lines. */
-  function stopLine(a: Point, b: Point, road?: Point, width = 0.45) {
+  function stopLine(
+    a: Point,
+    b: Point,
+    road?: Point,
+    width = LINES.stopLine.width,
+  ) {
     line({ points: [a, b], ends: [road, road] }, { width });
   }
 
@@ -363,15 +489,18 @@ export function roadPaint(height: Height, lift = 0.025) {
   function crossing(
     a: Point,
     b: Point,
-    { road = right(way(a, b)), depth = 4, bar = 0.45, gap = 0.45 } = {},
+    {
+      road = right(way(a, b)),
+      depth = JP_ROAD_MARKINGS.crossingDimensions.depthM,
+      bar = JP_ROAD_MARKINGS.crossingDimensions.barWidthM,
+      gap = JP_ROAD_MARKINGS.crossingDimensions.gapM,
+    } = {},
   ) {
     const u = way(a, b),
       span = length(add(b, a, -1)),
-      f = unit(road),
-      count = Math.floor((span + gap) / (bar + gap));
-    const first = (span - count * (bar + gap) + gap + bar) / 2;
-    for (let i = 0; i < count; i++) {
-      const p = add(a, u, first + i * (bar + gap));
+      f = unit(road);
+    for (const center of crossingBarCenters(0, span, bar, gap)) {
+      const p = add(a, u, center);
       line([add(p, f, -depth / 2), add(p, f, depth / 2)], { width: bar });
     }
   }
@@ -380,13 +509,14 @@ export function roadPaint(height: Height, lift = 0.025) {
   function diamond(at: Point, heading: Point) {
     const f = unit(heading),
       r = right(f);
+    const dimensions = JP_ROAD_MARKINGS.diamondDimensions;
     const corners = [
-      add(at, f, 2.5),
-      add(at, r, 0.75),
-      add(at, f, -2.5),
-      add(at, r, -0.75),
+      add(at, f, dimensions.lengthM / 2),
+      add(at, r, dimensions.widthM / 2),
+      add(at, f, -dimensions.lengthM / 2),
+      add(at, r, -dimensions.widthM / 2),
     ];
-    line([...corners, corners[0]], { width: 0.2 });
+    line([...corners, corners[0]], { width: dimensions.strokeM });
   }
 
   /**
@@ -397,37 +527,7 @@ export function roadPaint(height: Height, lift = 0.025) {
     const f = unit(heading),
       r = right(f);
     const to = ([x, y]: number[]) => add(add(at, r, x), f, y);
-    const straight = ways.includes("S");
-    line([at, to([0, straight ? 3.4 : 2.2])], { width: 0.18 });
-    if (straight)
-      polygon(
-        [
-          [-0.4, 3.4],
-          [0.4, 3.4],
-          [0, 5],
-        ].map(to),
-      );
-    for (const [letter, s] of [
-      ["L", -1],
-      ["R", 1],
-    ] as const) {
-      if (!ways.includes(letter)) continue;
-      polygon(
-        [
-          [0, 1.9],
-          [0.45 * s, 2.3],
-          [0.45 * s, 2.55],
-          [0, 2.2],
-        ].map(to),
-      );
-      polygon(
-        [
-          [0.45 * s, 1.95],
-          [0.95 * s, 2.55],
-          [0.45 * s, 3.05],
-        ].map(to),
-      );
-    }
+    for (const shape of arrowPolygons(ways)) polygon(shape.map(to));
   }
 
   function geometry() {
@@ -446,6 +546,7 @@ export function roadPaint(height: Height, lift = 0.025) {
 
   return {
     line,
+    pathLine,
     hatch,
     stopLine,
     crossing,
