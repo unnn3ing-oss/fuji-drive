@@ -1,6 +1,6 @@
 # Fuji Drive 開發交接
 
-先讀 [README](README.md) 和 [開發計畫](docs/ROADMAP.md)。本檔記錄 v0.3.13 的設計與限制，不需取得舊對話或原開發機即可接手。
+先讀 [README](README.md) 和 [開發計畫](docs/ROADMAP.md)。本檔記錄 v0.3.14 的設計與限制，不需取得舊對話或原開發機即可接手。
 
 ## 協作方式
 
@@ -41,6 +41,7 @@ CHROMIUM="$(node -p "require('playwright').chromium.executablePath()")" URL=http
 | 程式 | 接手時要注意 |
 |---|---|
 | src/main.ts | 遊戲迴圈、輸入、音量、狀態、鏡面相機、光照與攝影。固定 60 Hz 模擬，畫面可降解析度，切到背景或開對話框暫停。 |
+| src/menu.ts、src/touch.ts | 開始畫面與手機觸控。觸控走既有的鍵盤與轉向輸入。截圖或工具腳本要跳過開始畫面，網址加 `?autostart`。iOS Safari 與實機效能未驗證。 |
 | src/car.ts、src/cockpit.ts | Rapier 射線懸吊、車體、共用車艙、儀表與鏡座。車頭朝局部 −Z，右側為 +X。避免重複的前柱或寬度超過車門的內裝。兩側鏡需留在 A 柱底部，不能用長外伸桿補視角。 |
 | src/vehicles.ts | 四款車外型（玩家高模、AI 低模）。不放任何廠徽、車名。換車會重新載入頁面。車艙共用，尚未依車款分開。 |
 | src/rules.ts、src/markings.ts | 號誌、斑馬線、速限、超車禁止路段的座標，以及日本制式標線與標誌的畫法。只放有資料依據的項目；黃實線範圍為航照推定。 |

@@ -151,6 +151,12 @@ for (const orange of [...paint.orange, ...ringCentre])
   for (const line of white)
     for (const p of walk(line))
       if (dist(p, ...orange) < 0.15 + 0.075 + 0.02) fault("white on orange", p);
+// The lake walk stays off the ring's carriageway, edge line included.
+for (const p of walk(NORTH.walk.inner, 0.5))
+  if (
+    Math.min(...ring.pts.map((q) => Math.hypot(q.x - p[0], q.z - p[1]))) < 3.45
+  )
+    fault("walk on the ring road", p);
 // Hatch blocks stop short of the orange line.
 for (const bar of paint.bars)
   for (const orange of paint.orange)
