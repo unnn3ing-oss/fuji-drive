@@ -1,7 +1,8 @@
-import { northAt, northShift } from "./rules";
+import { fromSouth, northAt, northShift, SOUTH } from "./rules";
 // Road heights and the ground around them, from tools/elevation.py. No
 // rendering here, so Node can test it.
 import * as T from "three/webgpu";
+import { inPolygon } from "./network";
 import {
   LAKE,
   WATER_Y,
@@ -297,6 +298,23 @@ export function groundModel(
    * Height of the visible ground: level beside roads, then the real land. It
    * has no steps, so meshes that sample it cannot tear.
    */
+  // The south junction's paving is wider than the level verge of a road, so
+  // the land stays under it and its walks.
+  const south = nodes[1] && SOUTH.pad.map((p) => fromSouth(nodes[1], p));
+  const bySouth = (x: number, z: number) =>
+    south &&
+    Math.hypot(x - nodes[1].x, z - nodes[1].z) < 100 &&
+    (inPolygon(x, z, south) ||
+      south.some(([ax, az], i) => {
+        const [bx, bz] = south[(i + 1) % south.length],
+          u = bx - ax,
+          v = bz - az;
+        const t = Math.min(
+          1,
+          Math.max(0, ((x - ax) * u + (z - az) * v) / (u * u + v * v || 1)),
+        );
+        return Math.hypot(x - ax - u * t, z - az - v * t) < 3.5;
+      }));
   function height(x: number, z: number) {
     const near = nearest(x, z);
     let y: number;
@@ -326,6 +344,7 @@ export function groundModel(
     if (d < 14) y = Math.min(y, natural(x, z) + Math.max(0, d - 6) * 0.8);
     const over = deck(x, z);
     if (over.point) y = Math.min(y, over.point.path.pts[over.point.i].y - 0.6);
+    if (near && bySouth(x, z)) y = Math.min(y, near.y - 0.1);
     return y;
   }
 

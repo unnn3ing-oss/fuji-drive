@@ -255,6 +255,12 @@ export function furnish(
     if (!clear(i) || !clear(i + 1)) continue;
     const a = pts[i],
       b = pts[i + 1];
+    // Towards the south junction the paint stops exactly 72 m out, where the
+    // traced lines take over (rules.ts).
+    const far = flat(junctions[1], a),
+      next = flat(junctions[1], b),
+      part = next < 72 && far >= 72 ? (far - 72) / (far - next) : 1;
+    const end = (p: T.Vector3, q: T.Vector3) => p.clone().lerp(q, part);
     // Towards the north junction the hill side and centre line move out.
     const shift = (k: number) => northShift(flat(junctions[0], pts[k]));
     for (const w of [-3.25, 3.25]) {
@@ -263,14 +269,14 @@ export function furnish(
       if (flat(junctions[0], pts[i]) <= MOUTH) continue;
       // The south junction's outline takes over from them (junction.ts).
       if (flat(junctions[1], pts[i]) < 72) continue;
-      beam(at(i), at(i + 1), 0.022, 0.15, 0.01, lists.paint);
+      beam(at(i), end(at(i), at(i + 1)), 0.022, 0.15, 0.01, lists.paint);
     }
     // Solid orange centre line, stopping at the north junction's mouth. Each
     // end takes its height from its own point of the deck.
     if (flat(junctions[0], pts[i]) > MOUTH && flat(junctions[1], pts[i]) >= 72)
       beam(
         offset(i, shift(i)),
-        offset(i + 1, shift(i + 1)),
+        end(offset(i, shift(i)), offset(i + 1, shift(i + 1))),
         0.024,
         0.3,
         0.01,

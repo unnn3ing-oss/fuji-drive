@@ -555,7 +555,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
       deckAt(p, bridge.path) !== undefined ||
       (!inLake(p.x, p.z) && flat(p, pts[closest(p)]) < 250),
     // The bridge has its own collider, as narrow as its deck.
-    slabs,
+    slabs: slabs.filter((s) => !s.userData.unseen),
     islands: [...NORTH.islands, NORTH.gravel], // raised: signs stand on them
     surface: roadColliders(
       [ring, ...links],

@@ -122,10 +122,10 @@ export function southJunction(
     points.slice(1).forEach((p, i) => line(points[i], p, width));
   const closed = (points: Point[]) => edge([...points, points[0]], 0.18);
   // Curved chains are drawn as short straight pieces.
-  const [nw, corner, se, seCorner, ...islands] = SOUTH.hatches;
+  const [nw, corner, se, ...islands] = SOUTH.hatches;
   edge(nw.outline.slice(0, nw.inner), 0.18);
   edge(se.outline.slice(0, se.inner), 0.18);
-  for (const h of [corner, seCorner, ...islands]) closed(h.outline);
+  for (const h of [corner, ...islands]) closed(h.outline);
   // The lanes' own edges run into the zones from the bridge's lines.
   edge([[-72, -0.25], nw.outline[0]]);
   edge([[-72, 6.25], se.outline[0]]);
@@ -184,23 +184,17 @@ export function southJunction(
     mesh.name = "flex-posts";
     scene.add(mesh);
   }
-  // Zebra over the road towards the herb hall: bars along the road, side by
-  // side across it.
-  const [dx, dz] = [0.54, 0.84];
-  for (let k = 0; k < 7; k++) {
-    const w = k * 0.95 - 2.85,
-      x = 1058.6 + dz * w,
-      z = 1311 - dx * w;
+  // Zebra over the side road at the south-east corner (road scan): bars
+  // slant across it from the junction's edge to the far kerb.
+  for (let t = 10; t <= 18.5; t += 1.15)
     beam(
-      spot(x - dx * 2, z - dz * 2),
-      spot(x + dx * 2, z + dz * 2),
+      at([t, 15.3], 0.02),
+      at([t - 1.7, 12.1], 0.02),
       0.024,
       0.006,
-      0.48,
+      0.5,
       white,
     );
-  }
-
   // Dark guard fences along both kerbs.
   const dark = flat(0x3a2f2b);
   const fence = (path: Point[]) => {

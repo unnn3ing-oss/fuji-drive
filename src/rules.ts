@@ -485,31 +485,21 @@ const TRACED = {
         [-64, 8],
       ],
     },
-    {
-      lean: 0.8,
-      outline: [
-        [8.5, 12],
-        [18, 11.8],
-        [18.1, 14.2],
-        [17, 15.4],
-        [10, 15.4],
-      ],
-    },
     // The island beside the centre line, pointed at both ends.
     {
       edge: 7,
       lean: 0.8,
       outline: [
-        [-66, 2.95],
+        [-66, 3.2],
+        [-59, 3.3],
+        [-54, 3.4],
+        [-50, 3.5],
+        [-46, 3.4],
+        [-41, 2.75],
+        [-35, 1.9],
+        [-41, 2.15],
+        [-50, 2.5],
         [-59, 3],
-        [-54, 3.1],
-        [-50, 3.2],
-        [-46, 3.1],
-        [-41, 2.4],
-        [-35, 1.65],
-        [-41, 1.75],
-        [-50, 2.1],
-        [-59, 2.6],
       ],
     },
     // Two lozenges inside the junction.
@@ -534,7 +524,7 @@ const TRACED = {
   ] as { lean: number; outline: Point[]; edge?: number }[],
   // The orange centre line, continuing the bridge's from its far end.
   centre: [
-    [-72, 3],
+    [-72, 2.95],
     [-60, 2.6],
     [-45, 1.8],
     [-30, 1.35],
@@ -555,7 +545,7 @@ const TRACED = {
     ],
   ] as Point[][],
   stopLine: -16, // across the southbound lanes
-  northStop: 27.4,
+  northStop: 26.7,
   left: 6.1, // the line parting the left-turn lane from the other
   through: 4.4, // where southbound cars run past the island
   sideStop: [-18, 24], // along the ring from the node, south-east and north

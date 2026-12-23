@@ -1,4 +1,5 @@
-import { nearestRoad, tolerance } from "./network";
+import { inPolygon, nearestRoad, tolerance } from "./network";
+import { fromSouth, SOUTH } from "./rules";
 import type { TouchInput } from "./touch";
 import {
   frame,
@@ -107,6 +108,7 @@ export async function vehicle(scene, road, id: ModelId) {
     );
     return { actor, shape };
   });
+  const southPad = SOUTH.pad.map((p) => fromSouth(road.junctions[1], p));
   // Where the car was lately while standing squarely on the ground, oldest
   // first: it is put back a couple of metres when it leaves that ground.
   type Pose = { p: T.Vector3; q: T.Quaternion };
@@ -251,7 +253,10 @@ export async function vehicle(scene, road, id: ModelId) {
     let wheels = 0;
     for (let i = 0; i < 4; i++) if (v.wheelIsInContact(i)) wheels++;
     const up = vec(0, 1, 0).applyQuaternion(car.quaternion).y,
-      reach = tolerance(car.position, road.junctions);
+      // The south junction's paving reaches farther from a centreline.
+      reach = inPolygon(car.position.x, car.position.z, southPad)
+        ? 18
+        : tolerance(car.position, road.junctions);
     // Three wheels off and it is falling: that is not waited out.
     lost =
       up < 0.5 || (wheels < 3 && speed() < 0.5)

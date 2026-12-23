@@ -360,7 +360,10 @@ export function junctions(
   const outline = SOUTH.pad.map((p) => fromSouth(south, p));
   // Outer edges only: the two ends are the mouths of the road.
   solid.push(outline.slice(0, SOUTH.northWest));
-  solid.push(outline.slice(SOUTH.northWest));
+  // The south-east edge breaks where the side road's zebra meets it.
+  const se = SOUTH.pad.slice(SOUTH.northWest);
+  for (const part of [se.filter(([t]) => t > 19), se.filter(([t]) => t < 7)])
+    solid.push(part.map((p) => fromSouth(south, p)));
   southPaint.bar(at(SOUTH.stopLine, 1.2), at(SOUTH.stopLine, 8.9), 0.45);
   southPaint.bar(at(SOUTH.northStop, -3.4), at(SOUTH.northStop, 1.3), 0.45);
   // The ring crosses here and gives way: a stop line on each of its arms.
@@ -418,6 +421,18 @@ export function junctions(
   });
   scene.add(new T.Mesh(area(bed, height, 0.165), grass));
   kerbRing(scene, NORTH.gravel, height);
+  // Unseen ground just past the south junction's kerbs, so a wheel that
+  // strays over one still has something under it before the fence.
+  const shoulder = area(
+    SOUTH.pad.map(([t, w], i) =>
+      fromSouth(south, [t, w + (i < SOUTH.northWest ? -1.5 : 1.5)]),
+    ),
+    over,
+    -0.03,
+  );
+  // For the colliders only: nothing counts it as paving.
+  shoulder.userData.unseen = true;
+  slabs.push(shoulder);
   return slabs;
 }
 
