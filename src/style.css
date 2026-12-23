@@ -45,6 +45,30 @@ dialog,
   padding: 10px 15px;
   backdrop-filter: blur(12px);
 }
+#when {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  vertical-align: middle;
+  pointer-events: auto;
+  background: #102435dc;
+  border: 1px solid #ffffff30;
+  border-radius: 12px;
+  padding: 6px 12px;
+  text-shadow: none;
+}
+#when input[type="date"] {
+  background: transparent;
+  color: white;
+  border: 0;
+  color-scheme: dark;
+}
+#when input[type="range"] {
+  width: 120px;
+}
+#clock {
+  min-width: 3.2em;
+}
 button:hover,
 button.active {
   background: #f6a672;
@@ -227,10 +251,24 @@ main.seated #dash {
   width: 4ch;
   text-align: right;
 }
-@media (max-width: 1150px) {
+/* Below this the bar would cover the brand, so it takes the next row. */
+@media (max-width: 1550px) {
   #settings {
     top: 70px;
     flex-wrap: wrap;
+  }
+}
+@media (max-width: 1150px) {
+  #settings button,
+  #settings select {
+    padding-inline: 9px;
+  }
+  #when {
+    padding-inline: 6px;
+  }
+  #when input[type="range"],
+  #level {
+    width: 70px;
   }
 }
 

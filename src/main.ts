@@ -1,5 +1,8 @@
 import { installTraffic } from "./bridge";
 import { cloudLayer } from "./coast";
+import { daylight, nightfall } from "./night";
+import { sunAt } from "./sun";
+import { starLayer } from "./stars";
 import {
   pass,
   reflector,
@@ -21,11 +24,19 @@ import { db, download, album } from "./photo";
 import { recall, remember, stage, startMenu } from "./menu";
 import { isTouch, portrait, touchControls, type TouchInput } from "./touch";
 const $ = (s: string): any => document.querySelector(s);
+const clockText = (minutes: number) =>
+  `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 const param = new URLSearchParams(location.search);
 async function start() {
   // Phones start lighter unless the player has chosen otherwise.
+  // The date is always today in Japan until the player picks another.
+  $("#date").value = new Date(Date.now() + 9 * 3600000)
+    .toISOString()
+    .slice(0, 10);
+  const slider = $("#time") as HTMLInputElement;
+  slider.value = recall("fuji-time") ?? "720";
+  slider.addEventListener("input", () => remember("fuji-time", slider.value));
   for (const [id, key, phone] of [
-    ["#light", "fuji-light"],
     ["#quality", "fuji-quality", "Economy"],
     ["#fps", "fuji-fps", "30 FPS"],
   ]) {
@@ -109,6 +120,7 @@ async function start() {
     [...stops.map(([name]) => String(name)), "河口湖大橋"],
     resume,
   );
+  nightfall(scene);
   const v = await vehicle(scene, road, picker.value as ModelId);
   const normalWater = road.water.material,
     shiny = new T.MeshBasicNodeMaterial();
@@ -117,7 +129,8 @@ async function start() {
   road.water.add(reflection.target);
   const wave = sin(positionWorld.z.mul(2).add(time)).mul(0.0018);
   reflection.uvNode = reflection.uvNode.add(vec2(0, wave));
-  shiny.colorNode = mix(color(0x29718c), reflection.rgb, 0.62);
+  // The tint of the water fades with the day; what it reflects is already dim.
+  shiny.colorNode = mix(color(0x29718c).mul(daylight), reflection.rgb, 0.62);
   const focus = uniform(12),
     pipeline = new T.RenderPipeline(renderer),
     view = pass(scene, camera);
@@ -147,29 +160,67 @@ async function start() {
   );
   scene.add(sky);
   const clouds = cloudLayer();
-  scene.add(clouds);
+  clouds.userData.far = true;
+  nightfall(clouds);
+  const stars = starLayer();
+  scene.add(clouds, stars);
+  // Colours of the day, by the height of the sun in degrees: horizon, zenith,
+  // sunlight, its strength, ambient strength and water.
+  const HOURS = [
+    [-12, 0x141b2b, 0x03060d, 0xff8541, 0, 0.22, 0x0d1c26],
+    [-5, 0x4d4a70, 0x1b2448, 0xff8541, 0, 0.45, 0x2b3a50],
+    [1, 0xffaa81, 0x585785, 0xff8541, 1.2, 0.91, 0xb18279],
+    [9, 0xffd5b5, 0x7594c8, 0xffc3a0, 2, 1.3, 0x899ea9],
+    [25, 0xe4f1fa, 0x337ec4, 0xffedd1, 2, 1.65, 0x498fa7],
+  ];
+  let dark = false;
   function lighting() {
-    const i = $("#light").selectedIndex,
-      base = [0xe4f1fa, 0xffd5b5, 0xffaa81][i],
-      top = [0x337ec4, 0x7594c8, 0x585785][i];
+    const minutes = Number($("#time").value);
+    $("#clock").textContent = clockText(minutes);
+    const { elevation, azimuth } = sunAt($("#date").value, minutes);
+    dark = elevation < 0;
+    let i = 0;
+    while (i < HOURS.length - 2 && elevation > HOURS[i + 1]![0]!) i++;
+    const from = HOURS[i]!,
+      to = HOURS[i + 1]!,
+      k = T.MathUtils.clamp((elevation - from[0]!) / (to[0]! - from[0]!), 0, 1);
+    const blend = (n: number) =>
+      new T.Color(from[n]!).lerp(new T.Color(to[n]!), k);
+    const value = (n: number) => T.MathUtils.lerp(from[n]!, to[n]!, k);
+    const base = blend(1),
+      top = blend(2);
     const a = sky.geometry.attributes.position,
       c = [];
     for (let j = 0; j < a.count; j++) {
-      const color = new T.Color(base).lerp(
-        new T.Color(top),
-        Math.min(1, Math.pow(Math.max(0, a.getY(j) / 41000) * 2, 0.55)),
-      );
-      c.push(...color.toArray());
+      const shade = base
+        .clone()
+        .lerp(
+          top,
+          Math.min(1, Math.pow(Math.max(0, a.getY(j) / 41000) * 2, 0.55)),
+        );
+      c.push(...shade.toArray());
     }
     sky.geometry.setAttribute("color", new T.Float32BufferAttribute(c, 3));
     scene.fog = new T.FogExp2(base, 0.000032);
-    sun.color.set([0xffedd1, 0xffc3a0, 0xff8541][i]);
-    sun.position.x = [-1, 3, -3][i];
-    ambient.intensity = [1.65, 1.3, 0.91][i];
-    normalWater.color.set([0x498fa7, 0x899ea9, 0xb18279][i]);
+    sun.color.copy(blend(3));
+    sun.intensity = value(4);
+    ambient.intensity = value(5);
+    normalWater.color.copy(blend(6));
+    daylight.value = T.MathUtils.smoothstep(elevation, -6, 2);
+    stars.visible = elevation < -4;
+    // Azimuth runs clockwise from north; north is -Z. The light stays a
+    // little above the horizon so that faces do not flip as the sun sets.
+    const rise = T.MathUtils.degToRad(Math.max(elevation, 6)),
+      turn = T.MathUtils.degToRad(azimuth);
+    sun.position.set(
+      Math.sin(turn) * Math.cos(rise),
+      Math.sin(rise),
+      -Math.cos(turn) * Math.cos(rise),
+    );
   }
   lighting();
-  $("#light").onchange = lighting;
+  $("#time").oninput = lighting;
+  $("#date").onchange = lighting;
   let audio: AudioContext, engine: OscillatorNode, volume: GainNode;
   const level = $("#level") as HTMLInputElement;
   try {
@@ -219,7 +270,7 @@ async function start() {
     refresh();
   };
   let indicator = 0,
-    lights = false,
+    switched: boolean | undefined, // the driver's own choice of headlights
     wiper = false;
   let gear = "D",
     mode = "drive",
@@ -316,7 +367,11 @@ async function start() {
         const next = k === "q" ? -1 : 1;
         indicator = indicator === next ? 0 : next;
       }
-      if (k === "h") lights = !lights;
+      if (k === "h") {
+        // Back to automatic once the switch agrees with it again.
+        const on = !(switched ?? dark);
+        switched = on === dark ? undefined : on;
+      }
       if (k === "j") wiper = !wiper;
     }
     if (k === "f3") {
@@ -496,9 +551,9 @@ async function start() {
             (p) => p?.mapping === "standard",
           )
         : undefined;
-    // Dash clock: the time of day of the chosen light, running on from there.
-    const minutes =
-      [720, 410, 980][$("#light").selectedIndex] + Math.floor(t / 60000);
+    // Dash clock: the chosen time of day, running on from there.
+    const minutes = Number($("#time").value) + Math.floor(t / 60000);
+    const lights = switched ?? dark;
     v.accessories(t, indicator, lights, wiper, dt, gear, rpm(), minutes);
     while (acc >= 1 / 60) {
       traffic.flow.advance(
@@ -581,6 +636,7 @@ async function start() {
     renderer.toneMapping = T.ACESFilmicToneMapping;
     renderer.toneMappingExposure = photo ? Math.pow(2, ev) : 1;
     sky.position.copy(camera.position);
+    stars.position.copy(camera.position);
     clouds.position.copy(camera.position);
     clouds.rotation.y = t * 0.000002;
     if (frame % 12 === 0) tiles = road.update(camera.position, range);
@@ -650,7 +706,7 @@ async function start() {
             : "河口湖畔";
       $("main").className = photo ? "photo" : seated ? "seated" : "";
       $("#dash").innerHTML = drive
-        ? (lights ? "☀ " : "") +
+        ? ((switched ?? dark) ? "☀ " : "") +
           (indicator && t % 900 < 450 ? (indicator < 0 ? "◀ " : "▶ ") : "") +
           "<b>" +
           gear +
@@ -678,7 +734,7 @@ async function start() {
       stopped: v.speed() < 0.4,
       canEnter: walk.distanceTo(v.car.position) < 4,
       indicator,
-      lights,
+      lights: switched ?? dark,
       wiper,
       chase,
       depth,

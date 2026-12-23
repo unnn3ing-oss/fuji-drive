@@ -61,6 +61,20 @@ export function junctionAreas(south: { x: number; z: number }) {
 }
 
 /** The paved surfaces of both junctions, with what lies under the islands. */
+/**
+ * Height for the south junction's paving and paint, which lie over any higher
+ * road beside them. At the north-west corner the higher road is farther off.
+ */
+export function southHeight(
+  paths: Path[],
+  south: { x: number; z: number },
+): Height {
+  const near = roadHeight(paths, 4.2),
+    wide = roadHeight(paths, 6),
+    [cx, cz] = fromSouth(south, [-20, -5]);
+  return (x, z) => (Math.hypot(x - cx, z - cz) < 9 ? wide(x, z) : near(x, z));
+}
+
 export function junctionSurfaces(
   south: { x: number; z: number },
   height: Height,
@@ -308,7 +322,7 @@ export function junctions(
   const height = roadHeight(paths);
   const south = { x: centers[1].x, z: centers[1].z };
   const areas = junctionAreas(south);
-  const over = roadHeight(paths, 4.2);
+  const over = southHeight(paths, south);
   const slabs = junctionSurfaces(south, height, over);
   scene.add(new T.Mesh(mergeGeometries(slabs), material));
   for (const path of paths.slice(2)) {

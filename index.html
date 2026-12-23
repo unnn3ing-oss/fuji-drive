@@ -7,7 +7,7 @@
       content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"
     />
     <link rel="icon" href="data:," />
-    <title>Fuji Drive v0.3.17 · 河口湖</title>
+    <title>Fuji Drive v0.5.0 · 河口湖</title>
     <link rel="stylesheet" href="./src/style.css" />
   </head>
   <body>
@@ -19,7 +19,7 @@
             fill="white"
             d="M0 34L22 7H34L61 34H53L34 17L29 21L23 17L8 34Z"
           /></svg
-        >FUJI DRIVE <small>河口湖 · v0.3.17</small>
+        >FUJI DRIVE <small>河口湖 · v0.5.0</small>
       </header>
       <div id="settings">
         <select id="car" aria-label="車款">
@@ -27,10 +27,14 @@
           <option value="tallwagon">高頂輕旅</option>
           <option value="offroad">方盒越野</option>
           <option value="crossover">跨界輕旅</option></select
-        ><select id="light">
-          <option>日中</option>
-          <option>清晨</option>
-          <option>夕暮</option></select
+        ><span id="when"
+          ><input id="date" type="date" aria-label="日期" /><input
+            id="time"
+            type="range"
+            min="0"
+            max="1435"
+            step="5"
+            aria-label="時間" /><output id="clock" for="time"></output></span
         ><select id="quality">
           <option>Auto</option>
           <option>Economy</option>
@@ -78,7 +82,10 @@
         <h2>FUJI DRIVE　·　河口湖</h2>
         <div id="choices">
           <label>車款<select id="m-car"></select></label>
-          <label>時段<select id="m-light"></select></label>
+          <label
+            >時間 <output id="m-clock"></output
+            ><input id="m-time" type="range" min="0" max="1435" step="5"
+          /></label>
           <label>畫質<select id="m-quality"></select></label>
           <label>出發景點<select id="m-spot"></select></label>
         </div>

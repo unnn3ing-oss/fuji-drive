@@ -66,6 +66,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     new T.MeshBasicMaterial({ map: grass }),
   );
   land.position.y = -0.5;
+  land.userData.far = true;
   scene.add(land);
   const { curve, ring, links, centers } = roadNetwork(map, profile);
   const { pts, side } = ring,

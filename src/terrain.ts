@@ -75,6 +75,7 @@ export function terrain(h: Uint16Array) {
       }
       g.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
       const m = new T.Mesh(g, new T.MeshBasicMaterial({ vertexColors: true }));
+      m.userData.far = true;
       m.position.set(col * 7500 - 26250, 0, row * 7500 - 20250);
       group.add(m);
     }

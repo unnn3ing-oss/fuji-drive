@@ -89,9 +89,9 @@ export async function vehicle(scene, road, id: ModelId) {
   wheel.position.set(0, 0, 0);
   cabin.add(column);
   column.add(wheel);
-  const headlight = new T.SpotLight(0xfff2d6, 0, 48, 0.5, 0.55, 1.3);
+  const headlight = new T.SpotLight(0xfff2d6, 0, 90, 0.55, 0.6, 1.3);
   headlight.position.set(0, 0.2, front - 0.1);
-  headlight.target.position.set(0, -0.65, -12);
+  headlight.target.position.set(0, -0.55, -20);
   car.add(headlight, headlight.target);
   const movers = road.flow.cars.map((ai) => {
     const actor = world.createRigidBody(
@@ -172,7 +172,7 @@ export async function vehicle(scene, road, id: ModelId) {
       lights,
       minutes,
     );
-    headlight.intensity = lights ? 95 : 0;
+    headlight.intensity = lights ? 650 : 0;
     const blink = t % 900 < 450;
     exterior.indicatorLeft.emissive.set(indicator < 0 && blink ? 0xff8000 : 0);
     exterior.indicatorRight.emissive.set(indicator > 0 && blink ? 0xff8000 : 0);
