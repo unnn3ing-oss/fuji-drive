@@ -202,6 +202,23 @@ for (let d = 24; d <= 94; d += 2)
     if (!hit) gaps.push([d, +w.toFixed(1), Math.round(x), Math.round(z)]);
   }
 assert.deepEqual(gaps, [], "no ground beside the north approach");
+// And no lip where the corner's ramp stops.
+const under = (d, w) => {
+  const [x, z] = northAt(d, w);
+  const hit = world.castRay(
+    new R.Ray({ x, y: 30, z }, { x: 0, y: -1, z: 0 }),
+    60,
+    true,
+  );
+  return hit ? 30 - hit.timeOfImpact : undefined;
+};
+for (let w = 4; w <= 8; w += 0.25) {
+  const lip = Math.abs(under(95.8, w) - under(96.2, w));
+  assert(
+    lip < 0.06,
+    `a lip of ${lip.toFixed(2)} m at w ${w} where the ramp ends`,
+  );
+}
 // And the whole of each junction surface.
 for (const [k, slab] of slabs.entries()) {
   const p = slab.attributes.position,

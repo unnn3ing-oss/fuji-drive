@@ -473,7 +473,10 @@ export function cornerSlab(bridge: T.Vector3[], ring: T.Vector3[]) {
       const [x, z] = northAt(d, w);
       const low = nearest(bridge, x, z).y,
         high = Math.max(low, nearest(near, x, z).y);
-      const s = T.MathUtils.clamp((w - edge) / (top - edge), 0, 1);
+      // Fading out at the far end, where the strips alone make a gentle rise.
+      const s =
+        T.MathUtils.clamp((w - edge) / (top - edge), 0, 1) *
+        T.MathUtils.clamp((94 - d) / 24, 0, 1);
       position.push(x, low + (high - low) * s, z);
       if (!i || !k) continue;
       const a = i * (ACROSS + 1) + k,
