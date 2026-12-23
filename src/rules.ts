@@ -447,14 +447,14 @@ export const SOUTH = {
     // The island between the centre line and the straight-on lane, parting
     // it from the lane for turning right (street photos).
     [
-      [-58, 1.55],
+      [-58, 1.85],
       [-46, 2.2],
       [-34, 2.6],
       [-29, 2.65],
       [-27, 2.3],
       [-26, 1.7],
-      [-26.5, 0.75],
-      [-40, 1.15],
+      [-26.5, 1.05],
+      [-40, 1.4],
     ],
   ] as Point[][],
   posts: [

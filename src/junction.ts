@@ -343,7 +343,7 @@ export function junctions(
   const outline = SOUTH.pad.map((p) => fromSouth(south, p));
   // Outer edges only: the two ends are the mouths of the road.
   solid.push(outline.slice(0, SOUTH.northWest));
-  solid.push(outline.slice(SOUTH.northWest, -1));
+  solid.push(outline.slice(SOUTH.northWest));
   paint.bar(at(SOUTH.stopLine, 0.15), at(SOUTH.stopLine, SOUTH.lanes[2]), 0.45);
   // The ring crosses here and gives way: a stop line on each of its arms.
   let node = 0;
