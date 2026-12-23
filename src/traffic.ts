@@ -530,7 +530,10 @@ export function trafficModel(
         // The road beyond the stub is not modelled: cars leave and return.
         if (car.lane.id === "south") {
           const start = car.plan.pts[0];
-          if (cars.some((c) => c !== car && c.pos.distanceTo(start) < 8)) {
+          if (
+            cars.some((c) => c !== car && c.pos.distanceTo(start) < 8) ||
+            obstacles.some((p) => p.distanceTo(start) < 12)
+          ) {
             s = length(car.lane);
             car.speed = 0;
             break;
