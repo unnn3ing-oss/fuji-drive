@@ -24,6 +24,7 @@ import { markings } from "./markings";
 import { scenery } from "./scenery";
 import { southJunction, southCovered } from "./south";
 import { hillFoot, northJunction } from "./north";
+import { route137, route137Layout } from "./route137";
 import { NO_PASSING, NORTH_STOPS, NORTH, LAKESIDE, span } from "./rules";
 import * as T from "three/webgpu";
 import { terrain, farHeight } from "./terrain";
@@ -97,8 +98,12 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
   });
   const paths = [ring, bridge.path, ...links];
   const meadow = new T.MeshBasicMaterial({ map: grassTexture() });
-  const slabs = junctions(scene, asphalt, meadow, paths, centers);
-  const areas = junctionAreas(centers[1]);
+  // Route 137 beyond the north junction: its paving first, for what follows.
+  const r137 = route137Layout(ring, centers[0]);
+  const slabs = junctions(scene, asphalt, meadow, paths, centers, [
+    r137.outline,
+  ]);
+  const areas = [...junctionAreas(centers[1]), r137.outline];
   const model = groundModel(
     profile.grid,
     heights,
@@ -190,6 +195,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     !junction(pts[i]) &&
     !areas.some((o) => inPolygon(pts[i].x, pts[i].z, o)) &&
     !nearNode(i) &&
+    !r137.owns(pts[i]) &&
     paint.crossings.every(
       (c) => Math.min((c - i + n) % n, (i - c + n) % n) > 1,
     );
@@ -247,6 +253,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     if ([...NORTH.islands, NORTH.gravel, walk].some((o) => inPolygon(x, z, o)))
       return;
     const s = 4 + random() * 7;
+    if (r137.keepClear(x, z, s * 0.4)) return;
     if (model.height(x, z) < -0.3) return; // under water
     if (paved(x, z, s * 0.36 + 0.3)) return; // the crown clears the road
     const y = top(x, z);
@@ -296,6 +303,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
       const x = f.x + f.out.x * far + random() * 4 - 2,
         z = f.z + f.out.z * far + random() * 4 - 2;
       if (inLake(x, z) || paved(x, z, s * 0.5 + 1)) continue;
+      if (r137.keepClear(x, z, s * 0.5)) continue;
       const y = top(x, z);
       if (random() < 0.7)
         add(6, x, y + s * 0.45, z, s * 0.55, s * 0.62, s * 0.55);
@@ -310,6 +318,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     // The junction pads are wider than the roads that meet on them.
     const blocked =
       paved(frame.center.x, frame.center.z, 0.6) ||
+      r137.keepClear(frame.center.x, frame.center.z) ||
       centers.some((c) => flat(c, frame.center) < 17) ||
       [...areas, ...NORTH.islands, NORTH.gravel].some((o) =>
         inPolygon(frame.center.x, frame.center.z, o),
@@ -370,7 +379,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     }
     if (i % 2 === 0) {
       const r = p.clone().addScaledVector(side[i], -4);
-      if (!nearBridge(r) && !paved(r.x, r.z, 0.1))
+      if (!nearBridge(r) && !paved(r.x, r.z, 0.1) && !r137.keepClear(r.x, r.z))
         add(4, r.x, r.y + 0.28, r.z, 0.14, 0.8, 0.14);
     }
   }
@@ -508,10 +517,19 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     scene,
     (p) => model.surface(p),
     paved,
-    foot,
+    foot.filter((f) => !r137.walled(f.x, f.z)),
     top,
     ring.pts,
   );
+  const lakeRoad = route137(
+    scene,
+    (p) => model.surface(p),
+    paved,
+    r137,
+    asphalt,
+    ring,
+  );
+  slabs.push(...lakeRoad.slabs);
   const corner = southJunction(
     scene,
     centers[1],
@@ -525,6 +543,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
       ...bridge.barriers,
       ...corner.barriers,
       ...north.barriers,
+      ...lakeRoad.barriers,
     ],
     bridge,
     paint,

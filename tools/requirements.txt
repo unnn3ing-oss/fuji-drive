@@ -4,3 +4,4 @@ networkx
 shapely
 numpy
 pillow
+mapbox-vector-tile

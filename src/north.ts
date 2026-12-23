@@ -101,17 +101,17 @@ export function northJunction(
       ),
     );
   // Yellow boards on the islands, and keep-left at the splitter's nose.
-  sign("boardRight", 1634.5, 537, [-0.3, -1], -0.6);
-  sign("boardLeft", 1626.3, 562, [-0.6, 0.8], -0.6);
-  sign("keepLeft", 1624.8, 573, [-0.2, -1]);
+  sign("boardRight", 1637.5, 532.7, [-0.3, -1], -0.6);
+  sign("boardLeft", 1629.3, 557.7, [-0.6, 0.8], -0.6);
+  sign("keepLeft", 1627.8, 568.7, [-0.2, -1]);
   // The sign cluster where the eastern arm forks.
   for (const [face, x, y] of [
-    ["noUTurn", 1644.2, 0],
-    ["40", 1645, 0],
-    ["noStopping", 1644.2, -0.85],
-    ["noOvertaking", 1645, -0.85],
+    ["noUTurn", 1647.2, 0],
+    ["40", 1648, 0],
+    ["noStopping", 1647.2, -0.85],
+    ["noOvertaking", 1648, -0.85],
   ] as [Face, number, number][])
-    sign(face, x, 523.5, [-0.7, 0.7], y);
+    sign(face, x, 519.2, [-0.7, 0.7], y);
 
   // The warning that the road parts, by the lake rail short of the lanes.
   {
@@ -240,15 +240,15 @@ export function northJunction(
 
   // Equipment cabinets on the large island.
   for (const [x, z, h] of [
-    [1636.5, 534, 1.5],
-    [1635.2, 536, 1.1],
+    [1639.5, 529.7, 1.5],
+    [1638.2, 531.7, 1.1],
   ])
     box(spot(x, z, h / 2), 0.8, h, 0.55, 0.7, black);
 
   // Twin-armed curved lamps.
   for (const [x, z] of [
-    [1640.5, 530],
-    [1626.2, 566],
+    [1643.5, 525.7],
+    [1629.2, 561.7],
   ]) {
     const base = spot(x, z);
     const up = (y: number, far = 0) =>
@@ -270,7 +270,7 @@ export function northJunction(
     const travel = new T.Vector3(-0.7, 0, 0.7).normalize(),
       yaw = Math.atan2(-travel.x, -travel.z);
     const reach = new T.Vector3(-0.71, 0, -0.71);
-    const base = spot(1642.8, 523.8);
+    const base = spot(1645.8, 519.5);
     const up = (y: number, far = 0) =>
       base
         .clone()

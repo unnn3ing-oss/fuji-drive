@@ -23,11 +23,16 @@ const WIDE_FROM = 112,
 /** The stretch this file furnishes and paints. */
 const FROM = 140,
   TO = 312;
-/** Stone retaining walls under the hill: from, to, height. */
-const WALLS: [number, number, number][] = [
-  [146, 205, 4.5],
-  [266, 300, 3],
+/**
+ * Stone retaining walls under the hill: from, to, height and foot. The feet
+ * stand about on the hill-side road edge of the GSI vector map.
+ */
+const WALLS: [number, number, number, number][] = [
+  [146, 205, 4.5, OUTER + 1.5],
+  [266, 300, 3, 9.5],
 ];
+/** Where the walk along the lake from the junction ends (north.ts). */
+const WALK_FROM = 91;
 /** The produce stall's gravel lot. */
 const LOT = { from: 208, to: 244, far: 17 };
 /** Overhead truss sign. */
@@ -143,7 +148,7 @@ export function route137Layout(ring: Path, junction: T.Vector3) {
     /** Ring points whose centre line this file paints. */
     owns(p: T.Vector3) {
       const at = locate(p.x, p.z);
-      return !!at && Math.abs(at.w) < 2 && at.d > 120 && at.d < TO + 6;
+      return !!at && Math.abs(at.w) < 2 && at.d > 116 && at.d < TO + 6;
     },
     /** The hill foot this file walls itself, in place of north.ts's wall. */
     walled(x: number, z: number) {
@@ -153,7 +158,10 @@ export function route137Layout(ring: Path, junction: T.Vector3) {
     /** Ground kept free of the random trees, houses, posts and poles. */
     keepClear(x: number, z: number, margin = 0) {
       const at = locate(x, z);
-      if (!at || at.d < FROM - margin || at.d > TO + margin) return false;
+      if (!at || at.d > TO + margin) return false;
+      // Short of the stretch only the walk's strip along the lake.
+      if (at.d < FROM - margin)
+        return at.d > WALK_FROM && at.w < -3 && at.w > -7 - margin;
       const lot = at.d > LOT.from - margin && at.d < LOT.to + margin;
       const hill = lot ? LOT.far + 2 : 11.5;
       return at.w > -13 - margin && at.w < hill + margin;
@@ -227,23 +235,25 @@ export function route137(
     add(g, m);
   };
 
-  // Lake side: kerbed footway and a dark railing.
-  for (let d = FROM; d < TO; d += 2) {
+  // Lake side: kerbed footway and a dark railing, on from the junction's walk.
+  const rail = (d: number) =>
+    -5.6 - 0.6 * ease((d - WALK_FROM) / (FROM - WALK_FROM));
+  for (let d = WALK_FROM; d < TO; d += 2) {
     const e = Math.min(TO, d + 2);
     const [a, b] = [at(d, -3.9), at(e, -3.9)];
     if (free(a, 0.1) && free(b, 0.1)) {
       beam(a, b, -0.05, 0.22, 0.2, concrete);
       quad(
         [
-          at(d, -4, 0.12),
-          at(e, -4, 0.12),
-          at(e, -6.1, 0.12),
-          at(d, -6.1, 0.12),
+          at(d, -4, 0.16),
+          at(e, -4, 0.16),
+          at(e, rail(e) + 0.1, 0.16),
+          at(d, rail(d) + 0.1, 0.16),
         ],
         walk,
       );
     }
-    const [p, q] = [at(d, -6.2), at(e, -6.2)];
+    const [p, q] = [at(d, rail(d)), at(e, rail(e))];
     if (!free(p) || !free(q)) continue;
     beam(p, q, -0.1, 0.35, 0.3, concrete);
     for (const y of [0.55, 1.15]) beam(p, q, y, 0.08, 0.07, railing);
@@ -256,13 +266,12 @@ export function route137(
   }
 
   // Mossy stone retaining walls with the hill filled in behind them.
-  for (const [from, to, tall] of WALLS) {
+  for (const [from, to, tall, w] of WALLS) {
     let along = 0;
     for (let d = from; d < to; d += 3) {
       const e = Math.min(to, d + 3);
       const rise = (s: number) => tall * (0.25 + 0.75 * ease((s - from) / 9));
       const fall = (s: number) => rise(s) * (0.25 + 0.75 * ease((to - s) / 9));
-      const w = OUTER + 1.5;
       const low = (s: number) => at(s, Math.max(w, outer(s) + 1.5), -0.3);
       const top = (s: number) => {
         const p = at(s, Math.max(w, outer(s) + 1.5), fall(s));
@@ -286,8 +295,7 @@ export function route137(
     }
     // Close both ends.
     for (const d of [from, to]) {
-      const w = OUTER + 1.5,
-        foot = at(d, w, -0.3);
+      const foot = at(d, w, -0.3);
       const lip = at(d, w, tall * 0.25).addScaledVector(
         frame(d).s,
         tall * 0.07,
@@ -602,8 +610,9 @@ export function route137(
     out.push(point(to, w(to)));
     return out;
   };
+  // From where the ring's own yellow line stops.
   orange.line(
-    along(122, TO + 6, () => 0),
+    along(112, TO + 6, () => 0),
     0.16,
   );
   // Between the two south-west bound lanes, and the hill-side edge line.
@@ -612,8 +621,13 @@ export function route137(
       along(d, d + 5, () => 3.28),
       0.15,
     );
+  // The hill-side edge line picks up where the bypass's runs into the new lane.
   lines.line(
-    along(124, WIDE_TO + TAPER, (d) => Math.max(3.3, outer(d) - 0.4)),
+    along(
+      118,
+      WIDE_TO + TAPER,
+      (d) => Math.max(3.3, outer(d) - 0.4) + 0.42 * (1 - ease((d - 118) / 8)),
+    ),
     0.14,
   );
   for (const [painted, color] of [

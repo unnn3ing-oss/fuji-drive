@@ -1,6 +1,6 @@
 # Fuji Drive 開發交接
 
-先讀 [README](README.md) 和 [開發計畫](docs/ROADMAP.md)。本檔記錄 v0.3.14 的設計與限制，不需取得舊對話或原開發機即可接手。
+先讀 [README](README.md) 和 [開發計畫](docs/ROADMAP.md)。本檔記錄 v0.3.15 的設計與限制，不需取得舊對話或原開發機即可接手。
 
 ## 協作方式
 
@@ -51,6 +51,8 @@ CHROMIUM="$(node -p "require('playwright').chromium.executablePath()")" URL=http
 | src/south.ts | 大橋南端路口：路口內標線、護欄、石牆、號誌桿（靜態）、標誌與轉角建物。建物輪廓依 OSM，其餘依 2024-10 街景與航照估計。 |
 | src/north.ts、src/furniture.ts | 大橋北端路口設施、山側擋土牆（街景估計）；furniture.ts 是兩端路口共用的建模小工具。 |
 | src/northpaint.ts、tools/check-paint.mjs | 大橋北端路口的標線全部定義在這裡。改標線或車道後跑 check-paint（實線交叉重疊、白橘重疊、標線壓車道、引導線端點）。分隔島輪廓參考 GSI 向量圖磚道路緣；標線形狀依街景照片估計。分流島、大島西南側、湖側路緣與實測仍差數公尺。 |
+| tools/gsi.py | 把已下載的國土地理院向量圖磚（x-y.pbf）轉成遊戲座標，轉換方式同 world.py；本身不下載。不要用經緯度近似式換算。 |
+| src/route137.ts | 北端路口東北方的國道 137 號：第二車道、路面字、擋土牆、攤販、標誌架。位置依街景照片與航照估計。 |
 | src/roadpaint.ts | 日本道路標線幾何（虛實線、接合、導流帶、停止線、斑馬線、箭頭）。尺寸依二手資料，未對照標識令原圖；目前只有路口實線與引導線使用。 |
 | src/tunnels.ts | 隧道洞口座標。tools/elevation.py 有同一份清單，需同步修改。 |
 | src/network.ts、src/junction.ts、tools/network.py | 橋面標高、道路查詢與重置容許值、路口鋪面與導流線。network.py 只改寫 world.json 兩端路口，需傳入 OSM 區塊目錄。 |

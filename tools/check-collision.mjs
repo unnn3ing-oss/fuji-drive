@@ -42,7 +42,12 @@ lift(bridge.pts, profile.paths.bridge);
 raiseDeck(bridge.pts, map.abutments, true);
 const paths = [ring, bridge, ...links];
 const [slip, stub, bypass] = links;
-const slabs = junctionSurfaces(centers[1], roadHeight(paths));
+const { route137Layout } = await import("../src/route137.ts");
+const slabs = [
+  ...junctionSurfaces(centers[1], roadHeight(paths)),
+  // The second lane of Route 137 past the north junction.
+  route137Layout(ring, centers[0]).slab(),
+];
 
 // The drawn road: triangles in 8 m cells.
 const cells = new Map();

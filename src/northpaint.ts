@@ -131,10 +131,10 @@ export function ringSpans(ring: Path) {
   };
   return {
     // Lake side of the node and on down the leg past the gravel island.
-    west: [index(-1, northAt(-23, -5.1)), index(-1, northAt(42, 22.3))] as Span,
-    corner: index(-1, northAt(25, 26.3)),
+    west: [index(-1, northAt(-23, -5.1)), index(-1, northAt(37, 21.5))] as Span,
+    corner: index(-1, northAt(17, 24.8)),
     // Beside the splitter.
-    east: [index(1, [1623.5, 554]), index(1, [1623.2, 576])] as Span,
+    east: [index(1, [1626.5, 549.7]), index(1, [1626.2, 571.7])] as Span,
     // Where the north-east arm's edge line leaves off.
     arm: index(1, northAt(-22, 1.5)),
   };
@@ -237,12 +237,16 @@ function bandBars(line: Point[], kerb: Point[], spacing = 1.5) {
   return bars;
 }
 
-export function northPaint(paths: Path[], node: T.Vector3) {
+export function northPaint(
+  paths: Path[],
+  node: T.Vector3,
+  open: Point[][] = [], // further paving the link lines stop at
+) {
   const [ring, bridge] = paths;
   const spans = ringSpans(ring);
   const mouth = bridge.pts.findIndex((p) => flat(node, p) > MOUTH);
   const bridgeEnd = (w: number) => offset(bridge, mouth, w);
-  const links = linkLines(paths, [NORTH.pad, NORTH.gore, NORTH.widen]);
+  const links = linkLines(paths, [NORTH.pad, NORTH.gore, NORTH.widen, ...open]);
 
   const corner = smooth([
     bridgeEnd(3.25 + northShift(flat(node, bridge.pts[mouth]))),
@@ -266,14 +270,14 @@ export function northPaint(paths: Path[], node: T.Vector3) {
   // The south-west side of the island, from its nose to its foot.
   const side = grown
     .slice(
-      large.findIndex(([x, z]) => x === 1634.4 && z === 559.2),
-      large.findIndex(([x, z]) => x === 1625 && z === 540.4) + 1,
+      large.findIndex(([x, z]) => x === 1638 && z === 555.3),
+      large.findIndex(([x, z]) => x === 1628 && z === 538.9) + 1,
     )
     .reverse();
   const bypassEnd = links
     .flatMap((l) => [l[0], l[l.length - 1]])
     .reduce((best, p) => {
-      const d = ([x, z]: Point) => Math.hypot(x - 1636, z - 560);
+      const d = ([x, z]: Point) => Math.hypot(x - 1639, z - 556);
       return d(p) < d(best) ? p : best;
     });
   const island = smooth([
@@ -294,7 +298,7 @@ export function northPaint(paths: Path[], node: T.Vector3) {
     )
       .getSpacedPoints(24)
       .map((p): Point => [p.x, p.y]);
-  const noseEnd = grown[large.findIndex(([x, z]) => x === 1625 && z === 540.4)];
+  const noseEnd = grown[large.findIndex(([x, z]) => x === 1628 && z === 538.9)];
   const splitterTip = around.reduce((a, b) => (b[1] < a[1] ? b : a));
   const waiting = bridgeEnd(northShift(flat(node, bridge.pts[mouth])));
   return {
@@ -320,8 +324,8 @@ export function northPaint(paths: Path[], node: T.Vector3) {
         at([12, 3.1]),
         at([5, 3.2]),
         at([0, 4.4]),
-        [1619.6, 546.6],
-        [1622.3, 550],
+        [1622.6, 542.3],
+        [1625.3, 545.7],
         splitterTip,
       ]),
     ],
