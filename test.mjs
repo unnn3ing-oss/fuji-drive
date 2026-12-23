@@ -306,7 +306,8 @@ try {
       for (let i = 0; i < 300; i++) v.step(new Set(["w"]), "R");
       return { jump, crept, backed: stopped.distanceTo(at) };
     });
-    assert.ok(off.jump < 1, `the car jumped ${off.jump} m`);
+    // Back a metre or two from the edge, never away to the road.
+    assert.ok(off.jump < 2.5, `the car jumped ${off.jump} m`);
     assert.ok(off.crept < 1, `the car went on ${off.crept} m`);
     assert.ok(off.backed > 3, "the car could not back out");
     await page.selectOption("#car", "offroad");

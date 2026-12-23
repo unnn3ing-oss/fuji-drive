@@ -269,6 +269,8 @@ export async function vehicle(scene, road, id: ModelId) {
       near.distance > reach ||
       car.position.y < near.path.pts[near.index].y - 6 ||
       lost > 60 ||
+      // Falling: no grade here drops a car faster than about 1.5 m/s.
+      body.linvel().y < -3 ||
       stuck
     ) {
       let k = trail.length - 1;
