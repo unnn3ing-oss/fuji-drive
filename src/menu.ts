@@ -57,7 +57,19 @@ export async function startMenu(names: string[], skip: boolean) {
   const button = $("#start") as HTMLButtonElement;
   button.disabled = false;
   button.focus();
-  await new Promise((resolve) => (button.onclick = resolve));
+  await new Promise<void>((resolve) => {
+    button.onclick = () => resolve();
+    // A pad's A or Start button starts too.
+    const poll = () => {
+      if (!button.isConnected || button.disabled) return;
+      const pressed = [...(navigator.getGamepads?.() ?? [])].some(
+        (p) => p?.buttons[0]?.pressed || p?.buttons[9]?.pressed,
+      );
+      if (pressed) resolve();
+      else requestAnimationFrame(poll);
+    };
+    poll();
+  });
   button.disabled = true;
   await stage(1, "準備車輛…");
   return spot.selectedIndex;

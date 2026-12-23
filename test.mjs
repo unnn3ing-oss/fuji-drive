@@ -131,6 +131,10 @@ async function touchTest() {
 
   // The menu button shows the spots; choosing one closes the panel.
   await page.locator("#t-menu").tap();
+  // The car stands still while the panel is open.
+  const parked = await page.locator("#dash").textContent();
+  await page.waitForTimeout(1500);
+  assert.equal(await page.locator("#dash").textContent(), parked);
   await page.getByRole("button", { name: "河口湖大橋" }).tap();
   await page.waitForFunction(
     () => document.querySelector("h1").textContent === "河口湖大橋",

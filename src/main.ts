@@ -488,6 +488,8 @@ async function start() {
     const dt = Math.min(0.1, (t - last) / 1000);
     last = t;
     acc += dt;
+    // The phone's panel hides the pedals: the car waits, the picture goes on.
+    if (document.body.classList.contains("panel")) acc = 0;
     const pad =
       mode === "drive"
         ? Array.from(navigator.getGamepads?.() ?? []).find(

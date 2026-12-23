@@ -141,11 +141,7 @@ export function northJunction(
       const at = (line: typeof outer, k: number, lift: number) => {
         const [a, b] = [line[i - 1], line[i]],
           t = k / steps;
-        return spot(
-          a[0] + (b[0] - a[0]) * t,
-          a[1] + (b[1] - a[1]) * t,
-          lift,
-        );
+        return spot(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, lift);
       };
       for (let k = 0; k < steps; k++) {
         const quad = [
