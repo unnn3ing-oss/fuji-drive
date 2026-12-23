@@ -133,7 +133,7 @@ export function southJunction(
   const centre = SOUTH.curve(SOUTH.centre);
   for (let i = 1; i < centre.length; i++) {
     const [a, b] = [centre[i - 1], centre[i]];
-    beam(at(a), at(b), 0.022, 0.006, 0.3, amber);
+    beam(at(a), at(b), 0.045, 0.006, 0.3, amber);
   }
   // Left-turn lane: solid near the stop line, broken farther up. No line parts
   // the straight-on and right-turn traffic.
@@ -283,6 +283,7 @@ export function southJunction(
     snow = flat(0xf4f4f0);
   const green = new T.MeshBasicMaterial({ color: 0x35e0a8 }),
     red = new T.MeshBasicMaterial({ color: 0xff3b30 });
+  green.userData.glow = red.userData.glow = true;
   const plate = nameplate("河口湖大橋南", "Kawaguchikoohashi Bridge S");
   const signal = (
     corner: Point,

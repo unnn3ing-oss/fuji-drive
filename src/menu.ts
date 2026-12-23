@@ -32,7 +32,7 @@ export async function startMenu(names: string[], skip: boolean) {
   spot.value = recall("fuji-spot") ?? "0";
   if (!spot.value) spot.selectedIndex = 0;
   if (skip) return spot.selectedIndex;
-  for (const id of ["car", "light", "quality"]) {
+  for (const id of ["car", "quality"]) {
     const game = $("#" + id) as HTMLSelectElement,
       menu = $("#m-" + id) as HTMLSelectElement;
     menu.innerHTML = game.innerHTML;
@@ -52,6 +52,18 @@ export async function startMenu(names: string[], skip: boolean) {
     };
   }
   spot.onchange = () => remember("fuji-spot", spot.value);
+  const time = $("#time") as HTMLInputElement,
+    slider = $("#m-time") as HTMLInputElement,
+    clock = () =>
+      ($("#m-clock").textContent =
+        `${String(Math.floor(+slider.value / 60)).padStart(2, "0")}:${String(+slider.value % 60).padStart(2, "0")}`);
+  slider.value = time.value;
+  clock();
+  slider.oninput = () => {
+    time.value = slider.value;
+    time.dispatchEvent(new Event("input"));
+    clock();
+  };
   await stage(1, "載入完成");
   $("#loading").classList.add("ready");
   const button = $("#start") as HTMLButtonElement;

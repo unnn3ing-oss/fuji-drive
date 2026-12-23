@@ -193,6 +193,7 @@ export function scenery(
       side: T.DoubleSide,
     }),
     lamp = new T.MeshBasicMaterial({ color: 0xffd9a0 });
+  lamp.userData.glow = true;
   for (const portals of TUNNELS) {
     const ends = portals.map(index).sort((a, b) => a - b);
     const range = Array.from(

@@ -44,7 +44,7 @@ const paths = [ring, bridge, ...links];
 const [slip, stub, bypass] = links;
 const { route137Layout } = await import("../src/route137.ts");
 const slabs = [
-  ...junctionSurfaces(centers[1], roadHeight(paths), roadHeight(paths, 4.2)),
+  ...junctionSurfaces(centers[1], roadHeight(paths), roadHeight(paths, 6)),
   // The second lane of Route 137 past the north junction.
   route137Layout(ring, centers[0]).slab(),
 ];

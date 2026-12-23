@@ -308,7 +308,7 @@ export function junctions(
   const height = roadHeight(paths);
   const south = { x: centers[1].x, z: centers[1].z };
   const areas = junctionAreas(south);
-  const over = roadHeight(paths, 4.2);
+  const over = roadHeight(paths, 6);
   const slabs = junctionSurfaces(south, height, over);
   scene.add(new T.Mesh(mergeGeometries(slabs), material));
   for (const path of paths.slice(2)) {

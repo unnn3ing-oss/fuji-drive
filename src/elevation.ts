@@ -313,7 +313,7 @@ export function groundModel(
           1,
           Math.max(0, ((x - ax) * u + (z - az) * v) / (u * u + v * v || 1)),
         );
-        return Math.hypot(x - ax - u * t, z - az - v * t) < 3.5;
+        return Math.hypot(x - ax - u * t, z - az - v * t) < 5;
       }));
   function height(x: number, z: number) {
     const near = nearest(x, z);
