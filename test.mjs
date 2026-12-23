@@ -199,7 +199,7 @@ try {
       [],
       `${blocking.length} on the road`,
     );
-    assert.match(await page.locator("header").innerText(), /v0\.5\.0/);
+    assert.match(await page.locator("header").innerText(), /v0\.5\.1/);
     await page.screenshot({ path: "/tmp/drive.png" });
     assert.equal(await page.locator("#car option").count(), 4);
     await page.locator("#level").fill("24");
@@ -284,6 +284,70 @@ try {
       sunk.n,
       0,
       `centre line off the deck: ${JSON.stringify(sunk)}`,
+    );
+    // Stop lines and the lake rail follow the banked road surface.
+    const banked = await page.evaluate(() => {
+      const { scene, road, T } = window.__check;
+      const surface = (x, z) => {
+        let best = 1e9,
+          y = 0;
+        for (const { pts, closed, slopes } of road.paths)
+          for (let i = 0; i < pts.length - (closed ? 0 : 1); i++) {
+            const j = (i + 1) % pts.length,
+              a = pts[i],
+              b = pts[j],
+              u = b.x - a.x,
+              v = b.z - a.z;
+            const t = Math.max(
+              0,
+              Math.min(1, ((x - a.x) * u + (z - a.z) * v) / (u * u + v * v)),
+            );
+            const d = Math.hypot(x - a.x - u * t, z - a.z - v * t);
+            if (d >= best) continue;
+            const w = ((x - a.x) * v - (z - a.z) * u) / Math.hypot(u, v);
+            const rise = (s) =>
+              s
+                ? (s.superelevationPercent * w - s.crownPercent * Math.abs(w)) /
+                  100
+                : 0;
+            const from = a.y + rise(slopes?.[i]);
+            [best, y] = [d, from + (b.y + rise(slopes?.[j]) - from) * t];
+          }
+        return y;
+      };
+      const p = new T.Vector3(),
+        m = new T.Matrix4();
+      const lines = [],
+        rails = [];
+      scene.updateMatrixWorld(true);
+      scene.traverse((o) => {
+        if (o.name === "stop-line" && o.visible) {
+          const at = o.geometry.attributes.position;
+          let worst = 0;
+          for (let k = 0; k < at.count; k++) {
+            p.fromBufferAttribute(at, k).applyMatrix4(o.matrixWorld);
+            // The box's centre is 35 mm over the road, 6 mm either side.
+            worst = Math.max(worst, Math.abs(p.y - surface(p.x, p.z) - 0.035));
+          }
+          lines.push(+worst.toFixed(3));
+        }
+        if (o.name === "lake-rail")
+          for (let k = 0; k < o.count; k++) {
+            o.getMatrixAt(k, m);
+            p.setFromMatrixPosition(m);
+            rails.push(Math.abs(p.y - surface(p.x, p.z) - 0.56));
+          }
+      });
+      return {
+        lines,
+        rails: rails.length,
+        rail: +Math.max(...rails).toFixed(3),
+      };
+    });
+    assert.ok(banked.lines.length > 0 && banked.rails > 0);
+    assert.ok(
+      Math.max(...banked.lines) < 0.025 && banked.rail < 0.04,
+      `off the banked road: ${JSON.stringify(banked)}`,
     );
     // Driving off the road stops the car there: it is never carried back.
     const off = await page.evaluate(() => {

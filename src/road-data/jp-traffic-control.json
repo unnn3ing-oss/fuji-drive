@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "jp-traffic-control",
+  "source": "https://www.npa.go.jp/laws/notification/koutuu/kisei/kisei20260316-2.pdf#page=84",
+  "referenceEdition": "2026-03-16",
+  "stopLineBeforeCrossing": {
+    "minM": 1,
+    "maxM": 5,
+    "condition": "In principle, when a crossing is installed on a paved road; excludes crossings at the exit of an intersection or similar locations."
+  }
+}

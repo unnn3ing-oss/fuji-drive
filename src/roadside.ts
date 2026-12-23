@@ -1,3 +1,5 @@
+import { LEGACY_HALF_WIDTH } from "./crosssection";
+import { roadPoint, pavementOffsets, type Path } from "./network";
 import * as T from "three/webgpu";
 
 // The matrix's local X axis runs across the road. Each insulator and its
@@ -95,7 +97,8 @@ export function pavement(
   pts: T.Vector3[],
   side: T.Vector3[],
   closed = true,
-  half = 3.7,
+  half = LEGACY_HALF_WIDTH,
+  path?: Path,
 ) {
   const positions = [],
     uv = [],
@@ -117,8 +120,11 @@ export function pavement(
     // A duplicate closing row keeps the last triangles from interpolating
     // backwards through thousands of repeats.
     const t = length[i] / total;
-    for (const [j, w] of widths.entries()) {
-      const p = pts[k].clone().addScaledVector(side[k], w);
+    const offsets = path ? pavementOffsets(path, k) : widths;
+    for (const [j, w] of offsets.entries()) {
+      const p = path
+        ? roadPoint(path, k, w)
+        : pts[k].clone().addScaledVector(side[k], w);
       positions.push(p.x, p.y, p.z);
       uv.push(
         (w * Math.cos(angle)) / 3 + t * across,
@@ -145,4 +151,9 @@ export function pavement(
   g.setIndex(indices);
   g.computeVertexNormals();
   return g;
+}
+
+/** Render the pavement using the cross section of each sampled path row. */
+export function roadPavement(path: Path) {
+  return pavement(path.pts, path.side, path.closed, LEGACY_HALF_WIDTH, path);
 }

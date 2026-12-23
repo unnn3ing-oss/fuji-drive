@@ -8,13 +8,116 @@ registerHooks({
   resolve: (name, context, next) =>
     next(/^\.{1,2}\/[a-z0-9]+$/.test(name) ? name + ".ts" : name, context),
 });
-const { makePath, half, onOtherRoad, inPolygon, flat } =
-  await import("../src/network.ts");
+const {
+  makePath,
+  half,
+  onOtherRoad,
+  inPolygon,
+  flat,
+  laneDividerAt,
+  roadEdge,
+} = await import("../src/network.ts");
 const { trafficModel } = await import("../src/traffic.ts");
 const { northPaint, ringCovered, ringSpans, MOUTH } =
   await import("../src/northpaint.ts");
-const { snapLines } = await import("../src/roadpaint.ts");
+const {
+  snapLines,
+  paintedIntervals,
+  crossingBarCenters,
+  LINES,
+  roadPaint,
+  arrowPolygons,
+} = await import("../src/roadpaint.ts");
 const { NORTH, northShift } = await import("../src/rules.ts");
+
+// Check the actual road-marking mesh at uneven sample intervals. A missing
+// segment (junction) must clip paint without restarting the 5+5 m pattern.
+assert.equal(LINES.centre.width, 0.15);
+assert.equal(LINES.lane.dash, 6);
+assert.equal(LINES.lane.gap, 9);
+assert.deepEqual(paintedIntervals(3, 5, LINES.centre), [[0, 2]]);
+assert.deepEqual(paintedIntervals(8, 6, LINES.centre), [[2, 6]]);
+assert.deepEqual(paintedIntervals(0, 18, LINES.lane), [
+  [0, 6],
+  [15, 18],
+]);
+const straight = makePath(
+  "ring",
+  [0, 3, 8, 12, 17].map((x) => new Vector3(x, x / 10, 0)),
+);
+const collect = (keep) => {
+  const paint = roadPaint(() => {
+    throw new Error("path paint must use road rows");
+  }, 0.023);
+  paint.pathLine(
+    straight,
+    (i) => laneDividerAt(straight, i) ?? 0,
+    LINES.centre,
+    keep,
+  );
+  const geometry = paint.geometry(),
+    p = geometry.getAttribute("position");
+  const x = new Set();
+  for (let i = 0; i < p.count; i++) {
+    x.add(Math.round(p.getX(i) * 1e6) / 1e6 || 0);
+    assert(Math.abs(Math.abs(p.getZ(i)) - 0.075) < 1e-6);
+    assert(Math.abs(p.getY(i) - (p.getX(i) / 10 + 0.023)) < 1e-6);
+  }
+  geometry.dispose();
+  return [...x].sort((a, b) => a - b);
+};
+assert.deepEqual(
+  collect(() => true),
+  [0, 3, 5, 10, 12, 15],
+);
+assert.deepEqual(
+  collect((i) => i !== 1),
+  [0, 3, 10, 12, 15],
+);
+const loop = makePath(
+  "ring",
+  [
+    [0, 0],
+    [8, 0],
+    [8, 8],
+    [0, 8],
+  ].map(([x, z]) => new Vector3(x, 0, z)),
+  true,
+);
+const closing = roadPaint(() => 0);
+closing.pathLine(
+  loop,
+  () => 0,
+  LINES.centre,
+  (i) => i === 3,
+);
+const closure = closing.geometry().getAttribute("position");
+assert(closure.count > 0, "closed ring paints its final segment");
+assert(
+  Math.min(
+    ...Array.from({ length: closure.count }, (_, i) => closure.getZ(i)),
+  ) < 0.1,
+);
+const centres = crossingBarCenters(-3.3, 3.3, 0.45, 0.5);
+assert.equal(centres.length, 7);
+assert(Math.abs(centres[0] + centres.at(-1)) < 1e-6);
+assert.equal(arrowPolygons("LS").length, 4);
+
+// An asymmetric lane must put the separating line and outer line on its
+// corresponding cross-section coordinates, not on the old fixed centre.
+const section = straight.sections[0].crossSection;
+section.pavedLeftM = 4;
+section.pavedRightM = 3;
+section.leftSide = [{ type: "shoulder", widthM: 0.5 }];
+section.rightSide = [{ type: "shoulder", widthM: 0.5 }];
+section.lanes[0].widthM = 3;
+section.lanes[1].widthM = 3;
+assert.equal(laneDividerAt(straight, 0), 0.5);
+const variable = roadPaint(() => 0);
+variable.pathLine(straight, (i) => roadEdge(straight, i, 1) - 0.4, LINES.edge);
+const edgeVertices = variable.geometry().getAttribute("position");
+for (let i = 0; i < edgeVertices.count; i++)
+  assert(Math.abs(edgeVertices.getZ(i) + 3.6) <= 0.075001);
 
 const world = JSON.parse(readFileSync("public/world.json", "utf8"));
 const V = ([x, z]) => new Vector3(x, 0, z);
@@ -40,6 +143,7 @@ const centers = world.nodes.map((n) => V([n.x, n.z]));
 const node = centers[0];
 const closest = (p) =>
   ring.pts.reduce((b, q, i) => (flat(q, p) < flat(ring.pts[b], p) ? i : b), 0);
+ring.northStation = ring.stations[closest(node)];
 const flow = trafficModel(
   ring,
   [],

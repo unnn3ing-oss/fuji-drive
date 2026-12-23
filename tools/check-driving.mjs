@@ -10,7 +10,7 @@ const DT = 1 / 60,
   Y = new Vector3(0, 1, 0),
   X = new Vector3(1, 0, 0);
 // pitch tilts the ground up toward -Z (the car's forward), roll up toward +X.
-function make(id, { pitch = 0, roll = 0 } = {}) {
+function make(id, { pitch = 0, roll = 0, startLevel = false } = {}) {
   const spec = SPECS[id],
     { front, rear } = extent(id);
   const world = new R.World({ x: 0, y: -9.81, z: 0 });
@@ -28,7 +28,7 @@ function make(id, { pitch = 0, roll = 0 } = {}) {
     R.RigidBodyDesc.dynamic()
       .setCanSleep(false)
       .setTranslation(p.x, p.y, p.z)
-      .setRotation(tilt),
+      .setRotation(startLevel ? new Quaternion() : tilt),
   );
   const centre = (front + rear) / 2;
   world.createCollider(
@@ -289,6 +289,19 @@ for (const id of Object.keys(SPECS)) {
       inRange(slip, [0, 10], `${id} ${name} in a turn at ${kmh}`);
       inRange(car.kmh(), [-1, 10], `${id} ${name} in a turn slows`);
     }
+  // Let the suspension settle on both signs of bank without a visual tilt.
+  for (const grade of [-0.04, 0.02, 0.04]) {
+    const car = make(id, { roll: Math.atan(grade), startLevel: true });
+    car.run(3, { gear: "P" });
+    const right = new Vector3(1, 0, 0).applyQuaternion(
+      new Quaternion().copy(car.body.rotation()),
+    );
+    inRange(
+      right.y,
+      [grade - 0.009, grade + 0.009],
+      id + " body roll on " + grade,
+    );
+  }
   // Slopes: gravity acts, the brake and P hold, N rolls away.
   const grade = Math.atan(0.1);
   for (const [name, tilt] of [

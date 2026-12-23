@@ -23,7 +23,7 @@ const { makePath, raiseDeck, half, flat, inPolygon } =
 const { junctionSurfaces, southHeight, roadHeight } =
   await import("../src/junction.ts");
 const { NORTH, northAt, northShift } = await import("../src/rules.ts");
-const { pavement } = await import("../src/roadside.ts");
+const { roadPavement } = await import("../src/roadside.ts");
 const { trafficModel } = await import("../src/traffic.ts");
 const { chassis, dynamics } = await import("../src/dynamics.ts");
 const { SPECS, extent } = await import("../src/vehicles.ts");
@@ -78,10 +78,9 @@ function drawn(geometry, lower = 0) {
       }
   }
 }
-drawn(pavement(ring.pts, ring.side));
-drawn(pavement(bridge.pts, bridge.side, false));
-for (const link of links)
-  drawn(pavement(link.pts, link.side, false, half(link)), -0.003);
+drawn(roadPavement(ring));
+drawn(roadPavement(bridge));
+for (const link of links) drawn(roadPavement(link), -0.003);
 slabs.forEach((s) => drawn(s));
 /** Height of the highest drawn road over a place, near the height `y`. */
 function visible(x, z, y) {
@@ -146,6 +145,18 @@ function nearest(path, p) {
     0,
   );
 }
+
+// AI pose follows the same transverse slope as the physical wheel tracks.
+for (const id of ["ringF", "ringB", "throughF", "inF", "north", "south"]) {
+  const l = flow.lanes[id];
+  assert.equal(l.rolls.length, l.pts.length);
+  assert.ok(l.rolls.every((r) => Number.isFinite(r) && Math.abs(r) <= 0.041));
+  assert.ok(
+    l.rolls.some((r) => Math.abs(r) > 0.01),
+    id + " never leans",
+  );
+}
+for (const car of flow.cars) assert.ok(Number.isFinite(car.roll));
 
 // Rays along every lane.
 const bad = [];

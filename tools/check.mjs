@@ -26,7 +26,7 @@ console.log({ length, summit });
 
 // Exercise a curved pair of poles and the final closing road segment.
 import { Vector3 } from "three/webgpu";
-import { poleFrame, cableSpan, pavement } from "../src/roadside.ts";
+const { poleFrame, cableSpan, pavement } = await import("../src/roadside.ts");
 const points = Array.from(
   { length: 32 },
   (_, i) =>
