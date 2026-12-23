@@ -10,7 +10,11 @@ import {
   inPolygon,
   offLine,
   roadway,
+  roadEdge,
+  roadPoint,
+  laneDividerAt,
 } from "./network";
+import { LINES, roadPaint } from "./roadpaint";
 import {
   groundModel,
   roadColliders,
@@ -176,7 +180,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
   // Gravel shoulders, except round the north junction, where the only walk is
   // on the lake side.
   strip(-5.5, 5.5, -0.04, 0x99978c, (i) => flat(pts[i], centers[0]) > 75);
-  const paint = markings(scene, pts, side, closest);
+  const paint = markings(scene, ring, closest);
   // Centre line: white dashes, solid yellow where passing across is banned.
   const banned = new Set(
     NO_PASSING.flatMap(([from, to]) =>
@@ -202,32 +206,54 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     paint.crossings.every(
       (c) => Math.min((c - i + n) % n, (i - c + n) % n) > 1,
     );
-  strip(
-    -0.07,
-    0.07,
-    0.022,
-    0xfaf8ea,
-    (i) => i % 4 < 2 && !banned.has(i) && clear(i),
+  const markingsMesh = roadPaint(() => 0, 0.023);
+  const divider = (i: number) => laneDividerAt(ring, i);
+  const central = (i: number) => divider(i) ?? 0;
+  const visible = (i: number) =>
+    clear(i) && divider(i) !== undefined && divider((i + 1) % n) !== undefined;
+  const oneWay = new Set(leg);
+  markingsMesh.pathLine(
+    ring,
+    central,
+    LINES.centre,
+    (i) => visible(i) && !banned.has(i) && !oneWay.has(i),
   );
-  strip(-0.08, 0.08, 0.023, 0xe89a2c, (i) => banned.has(i) && clear(i));
+  markingsMesh.pathLine(
+    ring,
+    central,
+    LINES.laneShort,
+    (i) => visible(i) && oneWay.has(i),
+  );
+  markingsMesh.pathLine(
+    ring,
+    central,
+    LINES.noPassing,
+    (i) => visible(i) && banned.has(i),
+  );
   // Edge lines stop at junction outlines and where another road joins.
   const spans = ringSpans(ring);
   for (let s of [-1, 1]) {
+    const edge = (i: number) => roadEdge(ring, i, s) - s * 0.4;
     const open = pts.map((p, i) => {
-      const q = p.clone().addScaledVector(side[i], s * 3.3);
+      const q = roadPoint(ring, i, edge(i));
       return (
         !onOtherRoad(q, ring, paths) &&
         !areas.some((o) => inPolygon(q.x, q.z, o))
       );
     });
-    strip(
-      s * 3.23,
-      s * 3.36,
-      0.02,
-      0xfaf8ea,
+    markingsMesh.pathLine(
+      ring,
+      edge,
+      LINES.edge,
       (i) => open[i] && open[(i + 1) % n] && !ringCovered(spans, s, i),
     );
   }
+  scene.add(
+    new T.Mesh(
+      markingsMesh.geometry(),
+      new T.MeshBasicMaterial({ vertexColors: true }),
+    ),
+  );
   const start = closest(vec(-384, 0, -321)),
     end = closest(vec(500, 0, -293)); // the west mouth of the tunnel
   const coast = lakeside(scene, pts, side, start, end);

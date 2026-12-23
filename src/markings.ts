@@ -2,6 +2,9 @@
 // positions come from rules.ts.
 import * as T from "three/webgpu";
 import { CROSSINGS, LIMITS, SIGNALS, span } from "./rules";
+import { JP_ROAD_MARKINGS } from "./roadstandards";
+import { roadEdge, roadPoint, laneAtPoint, type Path } from "./network";
+import { arrowPolygons, crossingBarCenters } from "./roadpaint";
 
 const Y = 0.028;
 
@@ -285,40 +288,9 @@ export function roadSign(face: Face, p: T.Vector3, travel: T.Vector3) {
 
 /** A lane arrow; `ways` holds any of L (left), S (straight), R (right). */
 export function laneArrow(p: T.Vector3, way: T.Vector3, ways: string) {
-  const shapes: T.Shape[] = [];
-  const poly = (points: number[][]) =>
-    shapes.push(new T.Shape(points.map(([x, y]) => new T.Vector2(x, y))));
-  const straight = ways.includes("S");
-  const top = straight ? 3.4 : 2.2;
-  poly([
-    [-0.09, 0],
-    [0.09, 0],
-    [0.09, top],
-    [-0.09, top],
-  ]);
-  if (straight)
-    poly([
-      [-0.4, 3.4],
-      [0.4, 3.4],
-      [0, 5],
-    ]);
-  for (const [letter, s] of [
-    ["L", -1],
-    ["R", 1],
-  ] as const) {
-    if (!ways.includes(letter)) continue;
-    poly([
-      [0, 1.9],
-      [0.45 * s, 2.3],
-      [0.45 * s, 2.55],
-      [0, 2.2],
-    ]);
-    poly([
-      [0.45 * s, 1.95],
-      [0.95 * s, 2.55],
-      [0.45 * s, 3.05],
-    ]);
-  }
+  const shapes = arrowPolygons(ways).map(
+    (points) => new T.Shape(points.map(([x, y]) => new T.Vector2(x, y))),
+  );
   const mesh = new T.Mesh(
     new T.ShapeGeometry(shapes).rotateX(-Math.PI / 2),
     new T.MeshBasicMaterial({ color: 0xf1f0e8, side: T.DoubleSide }),
@@ -336,10 +308,10 @@ export function laneArrow(p: T.Vector3, way: T.Vector3, ways: string) {
  */
 export function markings(
   scene: T.Scene,
-  pts: T.Vector3[],
-  side: T.Vector3[],
+  path: Path,
   closest: (p: T.Vector3) => number,
 ) {
+  const { pts, side } = path;
   const n = pts.length,
     wrap = (i: number) => ((i % n) + n) % n;
   const index = ([x, z]) => closest(new T.Vector3(x, 0, z));
@@ -356,6 +328,29 @@ export function markings(
   // Left-hand traffic: direction +1 drives on the +side half.
   const at = (i: number, direction: number, w: number) =>
     pts[wrap(i)].clone().addScaledVector(side[wrap(i)], w * direction);
+  const lanePoint = (i: number, direction: number) =>
+    roadPoint(path, wrap(i), laneAtPoint(path, wrap(i), direction) ?? 0);
+  // Warning marks are placed at a plan-distance station, not at a multiple
+  // of the centreline's approximate 3 m sampling interval.
+  const location = (s: number, direction: number) => {
+    const station = ((s % path.lengthM) + path.lengthM) % path.lengthM;
+    let lo = 0,
+      hi = n;
+    while (lo + 1 < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (path.stations[mid] <= station) lo = mid;
+      else hi = mid;
+    }
+    const next = wrap(lo + 1),
+      end = next === 0 ? path.lengthM : path.stations[next];
+    const f = (station - path.stations[lo]) / (end - path.stations[lo]);
+    return {
+      centre: lanePoint(lo, direction).lerp(lanePoint(next, direction), f),
+      way: forward(lo, 1).multiplyScalar(direction),
+    };
+  };
+  const crossingDimensions = JP_ROAD_MARKINGS.crossingDimensions;
+  const diamondDimensions = JP_ROAD_MARKINGS.diamondDimensions;
   /** A painted bar at p, lying along `way` on the grade. */
   function bar(p: T.Vector3, way: T.Vector3, w: number, l: number) {
     const tilt = new T.Euler(
@@ -380,7 +375,18 @@ export function markings(
 
   for (const c of crossings) {
     const d = forward(c, 1);
-    for (let k = -3; k <= 3; k++) bar(at(c, 1, k * 0.95), d, 0.48, 4);
+    for (const w of crossingBarCenters(
+      roadEdge(path, c, -1) + 0.4,
+      roadEdge(path, c, 1) - 0.4,
+      crossingDimensions.barWidthM,
+      crossingDimensions.gapM,
+    ))
+      bar(
+        roadPoint(path, c, w),
+        d,
+        crossingDimensions.barWidthM,
+        crossingDimensions.depthM,
+      );
     const signalled = signals.some(
       (s) => Math.min(wrap(s - c), wrap(c - s)) * 3 < 30,
     );
@@ -389,15 +395,16 @@ export function markings(
       if (signalled) continue;
       // Diamonds 30 m and 50 m before a crossing without signals.
       for (const metres of [30, 50]) {
-        const i = c - direction * Math.round(metres / 3);
-        const way = forward(i, direction),
-          across = new T.Vector3(way.z, 0, -way.x),
-          centre = at(i, direction, 1.62);
+        const { centre, way } = location(
+          path.stations[c] - direction * metres,
+          direction,
+        );
+        const across = new T.Vector3(way.z, 0, -way.x);
         const tip = [
-          way.clone().multiplyScalar(2.5),
-          across.clone().multiplyScalar(0.75),
-          way.clone().multiplyScalar(-2.5),
-          across.clone().multiplyScalar(-0.75),
+          way.clone().multiplyScalar(diamondDimensions.lengthM / 2),
+          across.clone().multiplyScalar(diamondDimensions.widthM / 2),
+          way.clone().multiplyScalar(-diamondDimensions.lengthM / 2),
+          across.clone().multiplyScalar(-diamondDimensions.widthM / 2),
         ];
         tip.forEach((a, k) => {
           const b = tip[(k + 1) % 4],
@@ -405,7 +412,7 @@ export function markings(
           bar(
             centre.clone().add(a).addScaledVector(e, 0.5),
             e,
-            0.18,
+            diamondDimensions.strokeM,
             e.length(),
           );
         });
@@ -424,7 +431,7 @@ export function markings(
         if (!numbers.has(limit)) numbers.set(limit, []);
         numbers
           .get(limit)!
-          .push([at(i, direction, 1.62), forward(i, direction)]);
+          .push([lanePoint(i, direction), forward(i, direction)]);
       }
     }
   }

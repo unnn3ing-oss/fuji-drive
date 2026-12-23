@@ -61,12 +61,13 @@ CHROMIUM="$(node -p "require('playwright').chromium.executablePath()")" URL=http
 | src/photo.ts | PNG 下載和 IndexedDB。本機照片依網頁來源隔離，localhost 與 GitHub Pages 不共用。 |
 | src/bench.ts、src/comparison.ts | 獨立合成效能測試。Babylon.js 是比較用途，實際遊戲走 Three.js。 |
 
-## 日本道路規範與橫斷面（開發分支，Phase 1–2）
+## 日本道路規範、橫斷面與標線（開發分支，Phase 1–3）
 
-- `src/road-data/` 儲存日本道路構造、標線、交通管制的規範資料與來源，以及現有河口湖道路的相容尺寸。規範值適用於各自的條件，不可直接認定為既有道路的法定種級或量測結果。標線尺寸尚待對照法規附圖。
+- `src/road-data/` 儲存日本道路構造、標線、交通管制的規範資料與來源，以及現有河口湖道路的相容尺寸。規範值適用於各自的條件，不可直接認定為既有道路的法定種級或量測結果。中央虛線、車線境界線、外側線已比對國土交通省的區畫線標準，其餘估計尺寸於資料中個別標記。
 - `src/crosssection.ts` 定義沿中心線平面累計距離（公尺）的區段、車道、路側設施和來源。`standardCrossSection()` 產生選定種級的參考橫斷面； `makePath()` 預設仍使用遊戲現有尺寸，區段可依現地資料分段覆寫。
 - `src/network.ts` 的 `sectionAtPoint()`、`roadEdge()`、`pavementOffsets()`、`laneAtPoint()` 供道路鋪面、碰撞、AI 車流及玩家重置共用。正橫向偏移朝中心線前進方向的左側。橋面步道寬度也從橫斷面取得。車道連接、北端加寬、路口導流及實景配置仍使用專門模組。
-- Phase 3 將整合標線定位與公尺長度；Phase 5 再同步啟用橫坡、超高與車輛側傾。變更區段寬度時執行 `tools/check-standards.mjs`、`tools/check-network.mjs`、`tools/check-collision.mjs` 及完整 `npm test`。
+- `src/roadpaint.ts` 由規範資料取得共用標線樣式，`pathLine()` 沿橫斷面定位並以實際平面長度切分虛線，遮蔽的路口區段也會累計虛線相位。環湖主線、大橋和國道 137 號北段共用標線引擎，斑馬線、箭頭和菱形尺寸共用資料。實景路口的特殊導流形狀仍依專門模組，AI 號誌停車位置仍採原路口資料。
+- Phase 4 將繼續處理國道 137 號變寬道路；Phase 5 再同步啟用橫坡、超高與車輛側傾。變更道路或標線時執行 `tools/check-standards.mjs`、`tools/check-network.mjs`、`tools/check-paint.mjs`、`tools/check-collision.mjs` 及完整 `npm test`。
 
 ## 驗收與部署
 

@@ -4,12 +4,15 @@ import { northShift } from "./rules";
 import * as T from "three/webgpu";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { junctionAreas } from "./junction";
-import { centreLine, HATCH, MOUTH } from "./northpaint";
+import { HATCH, MOUTH } from "./northpaint";
+import { LINES, roadPaint } from "./roadpaint";
 import {
   flat,
   girderDepth,
   railSegments,
   roadEdge,
+  laneDividerAt,
+  laneAtPoint,
   inPolygon,
   WATER_Y,
   type Path,
@@ -208,8 +211,6 @@ export function furnish(
   );
 
   const lists = {
-    paint: [] as T.Matrix4[],
-    orange: [] as T.Matrix4[],
     rail: [] as T.Matrix4[],
     fence: [] as T.Matrix4[],
     post: [] as T.Matrix4[],
@@ -257,18 +258,31 @@ export function furnish(
     pts[i].clone().addScaledVector(side[i], w);
   const barriers = [];
 
+  // Approach widening is a site-specific offset; dimensions and road surface
+  // come from the same shared marking engine as the ring.
+  const marking = roadPaint(() => 0, 0.025);
+  const shift = (i: number) => northShift(flat(junctions[0], pts[i]));
+  const lineOpen = (i: number) =>
+    clear(i) && clear(i + 1) && flat(junctions[0], pts[i]) > MOUTH;
+  for (const sign of [-1, 1])
+    marking.pathLine(
+      path,
+      (i) => roadEdge(path, i, sign) - sign * 0.45 + (sign > 0 ? shift(i) : 0),
+      LINES.edge,
+      lineOpen,
+    );
+  marking.pathLine(
+    path,
+    (i) => (laneDividerAt(path, i) ?? 0) + shift(i),
+    LINES.bridgeNoPassing,
+    lineOpen,
+  );
+  add(marking.geometry(), new T.MeshBasicMaterial({ vertexColors: true }));
+
   for (let i = 0; i < pts.length - 1; i++) {
     if (!clear(i) || !clear(i + 1)) continue;
     const a = pts[i],
       b = pts[i + 1];
-    // Towards the north junction the hill side and centre line move out.
-    const shift = (k: number) => northShift(flat(junctions[0], pts[k]));
-    for (const w of [-3.25, 3.25]) {
-      const at = (k: number) => offset(k, w + (w > 0 ? shift(k) : 0));
-      // Inside the north junction its own lines take over (northpaint.ts).
-      if (flat(junctions[0], pts[i]) <= MOUTH) continue;
-      beam(at(i), at(i + 1), 0.022, 0.15, 0.01, lists.paint);
-    }
     // Solid orange centre line with flexible posts, outside the hatched ends.
     const north = flat(junctions[0], a);
     const widened = north < HATCH[1] - 1;
@@ -305,21 +319,6 @@ export function furnish(
           0.14,
         );
       }
-  }
-
-  // Solid orange centre line; it stops at the north junction's mouth.
-  const flatAt = ([x, z]: number[], y: number) => new T.Vector3(x, y, z);
-  for (const [a, b] of centreLine(path, junctions[0])) {
-    const i = pts.findIndex((p) => Math.hypot(p.x - a[0], p.z - a[1]) < 3.1);
-    if (!clear(i) || !clear(i + 1)) continue;
-    beam(
-      flatAt(a, pts[i].y),
-      flatAt(b, pts[i + 1].y),
-      0.024,
-      0.3,
-      0.01,
-      lists.orange,
-    );
   }
 
   function nearest(sign: number, a: T.Vector3) {
@@ -406,8 +405,6 @@ export function furnish(
   }
 
   const colors = {
-    paint: 0xf4f4ee,
-    orange: 0xe89a2c,
     rail: 0xf1f3f4,
     fence: 0x3a302b,
     post: 0x2b2f33,
@@ -464,7 +461,7 @@ export function furnish(
         new T.PlaneGeometry(2.1, 5).rotateX(-Math.PI / 2),
         forty,
       );
-      mark.position.copy(offset(i, 1.62 * dir));
+      mark.position.copy(offset(i, laneAtPoint(path, i, dir) ?? 0));
       mark.position.y += 0.035;
       mark.rotation.order = "YXZ";
       mark.rotation.y = Math.atan2(-travel.x, -travel.z);

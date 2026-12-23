@@ -6,6 +6,8 @@ import * as T from "three/webgpu";
 import { builder, canvas, nameplate } from "./furniture";
 import { inPolygon } from "./network";
 import { laneArrow, roadSign, type Face } from "./markings";
+import { JP_ROAD_MARKINGS } from "./roadstandards";
+import { crossingBarCenters } from "./roadpaint";
 import { fromSouth, SOUTH, SOUTH_AXES, type Point } from "./rules";
 
 type Roof = { wall: number; roof: number; eaves: number; rise: number };
@@ -160,16 +162,21 @@ export function southJunction(
   // Zebra over the road towards the herb hall: bars along the road, side by
   // side across it.
   const [dx, dz] = [0.54, 0.84];
-  for (let k = 0; k < 7; k++) {
-    const w = k * 0.95 - 2.85,
-      x = 1058.6 + dz * w,
+  const crossing = JP_ROAD_MARKINGS.crossingDimensions;
+  for (const w of crossingBarCenters(
+    -3.3,
+    3.3,
+    crossing.barWidthM,
+    crossing.gapM,
+  )) {
+    const x = 1058.6 + dz * w,
       z = 1311 - dx * w;
     beam(
-      spot(x - dx * 2, z - dz * 2),
-      spot(x + dx * 2, z + dz * 2),
+      spot(x - (dx * crossing.depthM) / 2, z - (dz * crossing.depthM) / 2),
+      spot(x + (dx * crossing.depthM) / 2, z + (dz * crossing.depthM) / 2),
       0.024,
       0.006,
-      0.48,
+      crossing.barWidthM,
       white,
     );
   }

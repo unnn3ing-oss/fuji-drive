@@ -11,11 +11,13 @@ import {
   makePath,
   raiseDeck,
   flat,
+  laneAtPoint,
   type Path,
 } from "./network";
 import { trafficModel } from "./traffic";
 import { buildExterior } from "./vehicles";
 import { roadSign, laneArrow } from "./markings";
+import { LINES } from "./roadpaint";
 import {
   setback,
   fromSouth,
@@ -172,7 +174,7 @@ export function installTraffic(scene, road, origin) {
       });
     }
     const line = new T.Mesh(
-      new T.BoxGeometry(width, 0.012, 0.45),
+      new T.BoxGeometry(width, 0.012, LINES.stopLine.width),
       new T.MeshBasicMaterial({ color: 0xf4f4ee }),
     );
     // across is measured towards the driver's left from the centreline.
@@ -215,7 +217,23 @@ export function installTraffic(scene, road, origin) {
         .sub(p)
         .normalize();
     const lane = new T.Vector3(way.z, 0, -way.x);
-    scene.add(laneArrow(p.clone().addScaledVector(lane, across), way, ways));
+    const sectionOffset = laneAtPoint(
+      road.paths[0],
+      ((index % n) + n) % n,
+      direction * Math.sign(across),
+    );
+    scene.add(
+      laneArrow(
+        p
+          .clone()
+          .addScaledVector(
+            lane,
+            sectionOffset === undefined ? across : sectionOffset * direction,
+          ),
+        way,
+        ways,
+      ),
+    );
   }
   // Bridge approach heading north-east: one lane, straight on or right, until
   // it parts into a lane for each.
@@ -229,7 +247,10 @@ export function installTraffic(scene, road, origin) {
     const p = bridge.pts[index],
       way = bridge.pts[index - 1].clone().sub(p).normalize();
     const to = new T.Vector3(way.z, 0, -way.x).setY(0).normalize();
-    scene.add(laneArrow(p.clone().addScaledVector(to, -w), way, ways));
+    // Keep the photo-based right-turn pocket inset from the opposing lane.
+    const center = laneAtPoint(bridge.path, index, w < 0 ? -1 : 1);
+    const across = center === undefined ? w : center - (w > 0 ? 0.12 : 0);
+    scene.add(laneArrow(p.clone().addScaledVector(to, -across), way, ways));
   }
   // Signs stand near the junctions and are hidden far from them.
   const signs = new T.Group();

@@ -204,10 +204,7 @@ export function laneCenter(
   section: CrossSection,
   direction: number,
 ): number | undefined {
-  const inner = section.leftSide
-    .filter((e) => e.type === "shoulder" || e.type === "paved-margin")
-    .reduce((sum, e) => sum + e.widthM, 0);
-  let edge = section.pavedLeftM - inner;
+  let edge = laneLeftEdge(section);
   let center: number | undefined;
   for (const lane of section.lanes) {
     if (
@@ -221,6 +218,31 @@ export function laneCenter(
     edge -= lane.widthM;
   }
   return center;
+}
+
+function laneLeftEdge(section: CrossSection) {
+  return (
+    section.pavedLeftM -
+    section.leftSide
+      .filter((e) => e.type === "shoulder" || e.type === "paved-margin")
+      .reduce((sum, e) => sum + e.widthM, 0)
+  );
+}
+
+/** Boundary of opposing driving lanes, or the first same-direction divider. */
+export function laneDividerAt(path: Path, i: number): number | undefined {
+  const section = sectionAtPoint(path, i);
+  let edge = laneLeftEdge(section),
+    first: number | undefined;
+  for (let j = 0; j < section.lanes.length - 1; j++) {
+    const a = section.lanes[j],
+      b = section.lanes[j + 1];
+    edge -= a.widthM;
+    if (a.type !== "driving" || b.type !== "driving") continue;
+    if (a.direction !== b.direction) return edge;
+    first ??= edge;
+  }
+  return first;
 }
 
 export function laneAtPoint(

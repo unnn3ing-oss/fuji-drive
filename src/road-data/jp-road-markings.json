@@ -3,7 +3,8 @@
   "id": "jp-road-markings",
   "sources": {
     "ordinance": "https://laws.e-gov.go.jp/law/335M50004002003",
-    "police20260316": "https://www.npa.go.jp/laws/notification/koutuu/kisei/kisei20260316-2.pdf"
+    "police20260316": "https://www.npa.go.jp/laws/notification/koutuu/kisei/kisei20260316-2.pdf",
+    "mlitSectionLines": "https://www.mlit.go.jp/road/sign/kijyun/pdf/19741226kukakusenn.pdf"
   },
   "markings": {
     "centre": {
@@ -43,5 +44,118 @@
     },
     "guide": { "nameJa": "導流線", "category": "guidance", "color": "white" }
   },
-  "dimensionStatus": "Pending comparison with ordinance drawings. Existing LINES in roadpaint.ts retain their current estimated dimensions."
+  "lineStyles": {
+    "centre": {
+      "widthM": 0.15,
+      "dashM": 5,
+      "gapM": 5,
+      "color": "white",
+      "verification": "verified",
+      "source": "mlitSectionLines"
+    },
+    "centreSolid": {
+      "widthM": 0.2,
+      "color": "white",
+      "verification": "verified",
+      "source": "mlitSectionLines",
+      "condition": "Single solid carriageway centre line, road manager standard."
+    },
+    "lane": {
+      "widthM": 0.15,
+      "dashM": 6,
+      "gapM": 9,
+      "color": "white",
+      "verification": "verified",
+      "source": "mlitSectionLines",
+      "condition": "Ordinary roads in urban and rural areas."
+    },
+    "laneShort": {
+      "widthM": 0.15,
+      "dashM": 5,
+      "gapM": 5,
+      "color": "white",
+      "verification": "verified",
+      "source": "mlitSectionLines",
+      "condition": "Conditional variant for sharp curves, grades, short urban intersection spacing or where continuous visibility is necessary."
+    },
+    "edge": {
+      "widthM": 0.15,
+      "color": "white",
+      "verification": "verified",
+      "source": "mlitSectionLines"
+    },
+    "noPassing": {
+      "widthM": 0.15,
+      "color": "yellow",
+      "verification": "estimated",
+      "source": "ordinance"
+    },
+    "noLaneChange": {
+      "widthM": 0.15,
+      "color": "yellow",
+      "verification": "estimated",
+      "source": "ordinance"
+    },
+    "bridgeNoPassing": {
+      "widthM": 0.3,
+      "color": "yellow",
+      "verification": "estimated",
+      "source": "legacy-game",
+      "condition": "Existing bridge-specific photographic approximation."
+    },
+    "dots": {
+      "widthM": 0.15,
+      "dashM": 1,
+      "gapM": 1,
+      "color": "white",
+      "verification": "estimated",
+      "source": "legacy-game"
+    },
+    "guide": {
+      "widthM": 0.15,
+      "dashM": 1,
+      "gapM": 1,
+      "color": "white",
+      "verification": "estimated",
+      "source": "legacy-game"
+    },
+    "northGuide": {
+      "widthM": 0.15,
+      "dashM": 1.5,
+      "gapM": 1.5,
+      "color": "white",
+      "verification": "estimated",
+      "source": "legacy-game"
+    },
+    "stopLine": {
+      "widthM": 0.45,
+      "color": "white",
+      "verification": "estimated",
+      "source": "ordinance"
+    }
+  },
+  "crossingDimensions": {
+    "depthM": 4,
+    "minimumExceptionalDepthM": 3,
+    "gapMinM": 0.45,
+    "gapMaxM": 0.9,
+    "gapM": 0.5,
+    "barWidthM": 0.45,
+    "source": "police20260316",
+    "barWidthVerification": "estimated"
+  },
+  "diamondDimensions": {
+    "lengthM": 5,
+    "widthM": 1.5,
+    "strokeM": 0.18,
+    "verification": "estimated",
+    "source": "legacy-game"
+  },
+  "arrowDimensions": {
+    "lengthM": 5,
+    "stemWidthM": 0.18,
+    "verification": "estimated",
+    "source": "legacy-game"
+  },
+  "dimensionStatus": "Verified section-line standards are cited per style; estimated game variants and other marking drawings require further confirmation. Site-specific placement remains based on map and photo data."
 }

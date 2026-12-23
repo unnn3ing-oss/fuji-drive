@@ -10,7 +10,8 @@
 // hill half.
 import * as T from "three/webgpu";
 import { builder, canvas } from "./furniture";
-import { painter, roadHeight } from "./junction";
+import { roadHeight } from "./junction";
+import { LINES, roadPaint } from "./roadpaint";
 import { roadSign, type Face } from "./markings";
 import { inPolygon, type Path } from "./network";
 import type { Point } from "./rules";
@@ -602,8 +603,7 @@ export function route137(
   }
 
   // Paint. Solid orange centre line.
-  const lines = painter(height),
-    orange = painter(height);
+  const lines = roadPaint(height);
   const along = (from: number, to: number, w: (d: number) => number) => {
     const out: Point[] = [];
     for (let d = from; d < to; d += 3) out.push(point(d, w(d)));
@@ -611,16 +611,15 @@ export function route137(
     return out;
   };
   // From where the ring's own yellow line stops.
-  orange.line(
+  lines.line(
     along(112, TO + 6, () => 0),
-    0.16,
+    LINES.noPassing,
   );
   // Between the two south-west bound lanes, and the hill-side edge line.
-  for (let d = 126; d < WIDE_TO - 4; d += 10)
-    lines.line(
-      along(d, d + 5, () => 3.28),
-      0.15,
-    );
+  lines.line(
+    along(126, WIDE_TO - 1, () => 3.28),
+    LINES.laneShort,
+  );
   // The hill-side edge line picks up where the bypass's runs into the new lane.
   lines.line(
     along(
@@ -628,20 +627,14 @@ export function route137(
       WIDE_TO + TAPER,
       (d) => Math.max(3.3, outer(d) - 0.4) + 0.42 * (1 - ease((d - 118) / 8)),
     ),
-    0.14,
+    LINES.edge,
   );
-  for (const [painted, color] of [
-    [lines, 0xf9f4dc],
-    [orange, 0xe89a2c],
-  ] as const) {
-    const mesh = new T.InstancedMesh(
-      new T.BoxGeometry(),
-      new T.MeshBasicMaterial({ color }),
-      painted.out.length,
-    );
-    painted.out.forEach((m, i) => mesh.setMatrixAt(i, m));
-    scene.add(mesh);
-  }
+  scene.add(
+    new T.Mesh(
+      lines.geometry(),
+      new T.MeshBasicMaterial({ vertexColors: true }),
+    ),
+  );
 
   // Road lettering, all characters from one sheet. The first character of a
   // name lies farthest from its driver.

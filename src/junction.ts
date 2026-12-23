@@ -3,7 +3,14 @@
 import * as T from "three/webgpu";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { flat, inPolygon, type Path } from "./network";
-import { LINES, roadPaint, snapLines } from "./roadpaint";
+import {
+  LINES,
+  roadPaint,
+  snapLines,
+  paintedIntervals,
+  crossingBarCenters,
+} from "./roadpaint";
+import { JP_ROAD_MARKINGS } from "./roadstandards";
 import { northPaint } from "./northpaint";
 import { roadPavement } from "./roadside";
 import { fromSouth, NORTH, northAt, SOUTH, type Point } from "./rules";
@@ -180,16 +187,22 @@ export function painter(height: Height) {
     let along = 0;
     points.slice(1).forEach((b, i) => {
       const a = points[i],
-        length = Math.hypot(b[0] - a[0], b[1] - a[1]),
-        steps = Math.max(1, Math.ceil(length / (dash ? dash / 2 : 3)));
-      const at = (k: number): Point => [
-        a[0] + ((b[0] - a[0]) * k) / steps,
-        a[1] + ((b[1] - a[1]) * k) / steps,
+        length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const at = (s: number): Point => [
+        a[0] + ((b[0] - a[0]) * s) / length,
+        a[1] + ((b[1] - a[1]) * s) / length,
       ];
-      for (let k = 0; k < steps; k++) {
-        const middle = along + (length * (k + 0.5)) / steps;
-        if (!dash || Math.floor(middle / dash) % 2 === 0)
-          bar(at(k), at(k + 1), width);
+      for (const [from, to] of paintedIntervals(along, length, {
+        width,
+        dash,
+      })) {
+        const steps = Math.ceil((to - from) / 3);
+        for (let k = 0; k < steps; k++)
+          bar(
+            at(from + ((to - from) * k) / steps),
+            at(from + ((to - from) * (k + 1)) / steps),
+            width,
+          );
       }
       along += length;
     });
@@ -306,8 +319,7 @@ export function junctions(
   const north = northPaint(paths, centers[0], open137);
   const solid: Point[][] = [...north.solid];
   const dashes = roadPaint(height);
-  for (const guide of north.guides)
-    dashes.line(guide, { width: 0.15, dash: 1.5, gap: 1.5 });
+  for (const guide of north.guides) dashes.line(guide, LINES.northGuide);
   for (const bar of north.bars) dashes.line(bar, { width: 0.45 });
   // The road edge lines on both sides frame the gore; only its base is drawn.
   paint.chevrons(NORTH.gore, NORTH.gore[0], [-0.55, 0.835]);
@@ -341,7 +353,11 @@ export function junctions(
   // Outer edges only: the two ends are the mouths of the road.
   solid.push(outline.slice(0, SOUTH.northWest));
   solid.push(outline.slice(SOUTH.northWest, -1));
-  paint.bar(at(SOUTH.stopLine, 0.15), at(SOUTH.stopLine, 3.4), 0.45);
+  paint.bar(
+    at(SOUTH.stopLine, 0.15),
+    at(SOUTH.stopLine, 3.4),
+    LINES.stopLine.width,
+  );
   // The ring crosses here and gives way: a stop line on each of its arms.
   let node = 0;
   ring.pts.forEach((p, i) => {
@@ -356,14 +372,20 @@ export function junctions(
     paint.bar(
       [p.x + s.x * 0.15 * left, p.z + s.z * 0.15 * left],
       [p.x + s.x * 3.3 * left, p.z + s.z * 3.3 * left],
-      0.45,
+      LINES.stopLine.width,
     );
   }
-  for (let k = -3; k <= 3; k++)
+  const crossing = JP_ROAD_MARKINGS.crossingDimensions;
+  for (const w of crossingBarCenters(
+    -3.3,
+    3.3,
+    crossing.barWidthM,
+    crossing.gapM,
+  ))
     paint.bar(
-      at(SOUTH.crossing - 2, k * 0.95),
-      at(SOUTH.crossing + 2, k * 0.95),
-      0.48,
+      at(SOUTH.crossing - crossing.depthM / 2, w),
+      at(SOUTH.crossing + crossing.depthM / 2, w),
+      crossing.barWidthM,
     );
 
   for (const { outline, along } of north.zones)
