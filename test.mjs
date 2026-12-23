@@ -197,7 +197,7 @@ try {
       [],
       `${blocking.length} on the road`,
     );
-    assert.match(await page.locator("header").innerText(), /v0\.3\.15/);
+    assert.match(await page.locator("header").innerText(), /v0\.3\.16/);
     await page.screenshot({ path: "/tmp/drive.png" });
     assert.equal(await page.locator("#car option").count(), 4);
     await page.locator("#level").fill("24");

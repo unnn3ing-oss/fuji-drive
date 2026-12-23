@@ -17,6 +17,7 @@ import {
   roadColliders,
   roadNetwork,
   type Profile,
+  cornerSlab,
 } from "./elevation";
 import { poleFrame, cableSpan, pavement, asphaltMaterial } from "./roadside";
 import { lakeside, grassTexture, windows } from "./coast";
@@ -556,7 +557,12 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     // The bridge has its own collider, as narrow as its deck.
     slabs,
     islands: [...NORTH.islands, NORTH.gravel], // raised: signs stand on them
-    surface: roadColliders([ring, ...links], centers, slabs, [bridge.path]),
+    surface: roadColliders(
+      [ring, ...links],
+      centers,
+      [...slabs, cornerSlab(bridge.path.pts, ring.pts)],
+      [bridge.path],
+    ),
     model,
     bridgeIndex(p) {
       let id = 0,

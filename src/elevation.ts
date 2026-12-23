@@ -439,6 +439,58 @@ function reaches(paths: Path[], others: Path[]) {
 }
 
 /**
+ * Ground to drive on in the corner between the north bridge approach and the
+ * ring, which closes in on it. The approach has its deck collider only, and the
+ * ring's level strip ends 10 m out, half a metre higher: this ramps from the
+ * one to the other, so a wheel off the road neither drops through the drawn
+ * ground nor catches on a step.
+ */
+export function cornerSlab(bridge: T.Vector3[], ring: T.Vector3[]) {
+  const nearest = (pts: T.Vector3[], x: number, z: number) =>
+    pts.reduce((best, p) =>
+      Math.hypot(p.x - x, p.z - z) < Math.hypot(best.x - x, best.z - z)
+        ? p
+        : best,
+    );
+  const near = ring.filter((p) => Math.hypot(p.x - 1570, p.z - 575) < 150);
+  const position: number[] = [],
+    index: number[] = [];
+  const DOWN = 37,
+    ACROSS = 20;
+  for (let i = 0; i <= DOWN; i++) {
+    const d = 22 + i * 2,
+      edge = 3.8 + northShift(d);
+    // Where the ring's strip begins, going out from the approach.
+    let top = edge + 1;
+    while (top < 12) {
+      const [x, z] = northAt(d, top);
+      const q = nearest(near, x, z);
+      if (Math.hypot(q.x - x, q.z - z) < 10) break;
+      top += 0.25;
+    }
+    for (let k = 0; k <= ACROSS; k++) {
+      const w = edge - 0.4 + ((12.4 - edge) * k) / ACROSS;
+      const [x, z] = northAt(d, w);
+      const low = nearest(bridge, x, z).y,
+        high = Math.max(low, nearest(near, x, z).y);
+      // Fading out at the far end, where the strips alone make a gentle rise.
+      const s =
+        T.MathUtils.clamp((w - edge) / (top - edge), 0, 1) *
+        T.MathUtils.clamp((94 - d) / 24, 0, 1);
+      position.push(x, low + (high - low) * s, z);
+      if (!i || !k) continue;
+      const a = i * (ACROSS + 1) + k,
+        b = a - ACROSS - 1;
+      index.push(a, b, b - 1, a, b - 1, a - 1);
+    }
+  }
+  const g = new T.BufferGeometry();
+  g.setAttribute("position", new T.Float32BufferAttribute(position, 3));
+  g.setIndex(index);
+  return g;
+}
+
+/**
  * Collision surfaces that carry the car: a level strip along every road and a
  * disc at each junction.
  */
