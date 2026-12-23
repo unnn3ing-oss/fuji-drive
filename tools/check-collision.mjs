@@ -24,6 +24,7 @@ const { junctionSurfaces, southHeight, roadHeight } =
   await import("../src/junction.ts");
 const { NORTH, northAt, northShift } = await import("../src/rules.ts");
 const { roadPavement } = await import("../src/roadside.ts");
+const { surveyed } = await import("../src/survey.ts");
 const { trafficModel } = await import("../src/traffic.ts");
 const { chassis, dynamics } = await import("../src/dynamics.ts");
 const { SPECS, extent } = await import("../src/vehicles.ts");
@@ -150,7 +151,19 @@ function nearest(path, p) {
 for (const id of ["ringF", "ringB", "throughF", "inF", "north", "south"]) {
   const l = flow.lanes[id];
   assert.equal(l.rolls.length, l.pts.length);
-  assert.ok(l.rolls.every((r) => Number.isFinite(r) && Math.abs(r) <= 0.041));
+  l.rolls.forEach((r, i) => {
+    // Measured crossfall may be steeper than the estimate's 4 per cent; there
+    // the car leans as the road beneath it does.
+    const k = nearest(ring, l.pts[i]),
+      row = flat(ring.pts[k], l.pts[i]) < 4 && ring.survey.rows[k];
+    let most = 0.041;
+    if (row?.k) {
+      const { leftSlope, rightSlope } = surveyed(row.stretch, row.s);
+      const steepest = Math.max(Math.abs(leftSlope), Math.abs(rightSlope));
+      most = Math.max(most, Math.atan(steepest / 100) + 0.005);
+    }
+    assert.ok(Number.isFinite(r) && Math.abs(r) <= most, `${id} ${i}: ${r}`);
+  });
   assert.ok(
     l.rolls.some((r) => Math.abs(r) > 0.01),
     id + " never leans",

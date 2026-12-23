@@ -14,6 +14,7 @@ import {
   type RoadSection,
   type CrossSection,
 } from "./crosssection";
+import type { Survey } from "./survey";
 
 // Heights in metres above sea level, from the GSI elevation tiles.
 export const LAKE = 830.5;
@@ -31,6 +32,7 @@ export type Path = {
   sections: RoadSection[];
   slopes?: Crossfall[];
   northStation?: number; // Route 137, north bridge junction
+  survey?: Survey; // stretches laid out from the road scan
 };
 
 export const flat = (a: T.Vector3, b: T.Vector3) =>
@@ -422,9 +424,11 @@ export function onOtherRoad(p: T.Vector3, own: Path, paths: Path[]) {
     const base = path.sections[0]?.crossSection;
     if (path.sections.length === 1 && base.pavedLeftM === base.pavedRightM)
       return offLine(p, path) < base.pavedLeftM - 0.05;
-    return roadway([path])(p.x, p.z, -0.05);
+    if (!surfaces.has(path)) surfaces.set(path, roadway([path]));
+    return surfaces.get(path)!(p.x, p.z, -0.05);
   });
 }
+const surfaces = new WeakMap<Path, ReturnType<typeof roadway>>();
 
 /** Direction of travel at point i of a path, in plan. */
 export function headingAt(path: Path, i: number, direction: number) {

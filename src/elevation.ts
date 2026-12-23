@@ -1,4 +1,12 @@
 import { crossfalls, rise } from "./crossfall";
+import {
+  STRETCHES,
+  between,
+  riseAt,
+  surveyRing,
+  surveySections,
+  surveySlopes,
+} from "./survey";
 import { fromSouth, northAt, northShift, SOUTH } from "./rules";
 // Road heights and the ground around them, from tools/elevation.py. No
 // rendering here, so Node can test it.
@@ -59,6 +67,7 @@ export function roadNetwork(
     edges: { id: string; pts: number[][] }[];
   },
   profile: Profile,
+  stretches = STRETCHES, // none for the estimated road alone
 ) {
   const vec = ([x, z]: number[]) => new T.Vector3(x, 0, z);
   const curve = new T.CatmullRomCurve3(map.road.map(vec), true);
@@ -66,7 +75,17 @@ export function roadNetwork(
   const pts = curve.getSpacedPoints(Math.round(curve.getLength() / 3));
   pts.pop();
   lift(pts, profile.paths.ring, true);
+  // The estimated crossfall is that of the road before the survey, so that it
+  // stays the same right up to a surveyed stretch.
+  const estimated = makePath(
+    "ring",
+    pts.map((p) => p.clone()),
+    true,
+  );
+  const survey = surveyRing(pts, stretches);
   const ring = makePath("ring", pts, true);
+  ring.survey = survey;
+  ring.sections = surveySections(ring, survey);
   const links = map.edges.map((edge) => {
     const c = new T.CatmullRomCurve3(edge.pts.map(vec));
     const points = c.getSpacedPoints(Math.ceil(c.getLength() / 3));
@@ -88,7 +107,7 @@ export function roadNetwork(
     0,
   );
   ring.northStation = ring.stations[north];
-  ring.slopes = crossfalls(ring, centers);
+  ring.slopes = surveySlopes(crossfalls(estimated, centers), survey);
   return { curve, ring, links, centers };
 }
 

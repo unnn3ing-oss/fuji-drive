@@ -12,9 +12,12 @@ export type Evidence = {
     | "osm"
     | "official-standard"
     | "street-photo"
+    | "mms" // the prefecture's road scan
+    | "lp+ortho" // its airborne scan and aerial photos
     | "estimated"
     | "legacy-game";
-  reference: string;
+  reference: string | string[];
+  note?: string;
   observedAt?: string;
   accuracyM?: number;
 };
@@ -204,11 +207,19 @@ export function sectionAt(
   if (closed && end > 0 && (s < 0 || s >= end)) {
     s = ((s % end) + end) % end;
   }
-  return sections.find(
-    (section) =>
-      s >= section.startS &&
-      (s < section.endS || (!closed && s === end && section.endS === end)),
-  );
+  // The last section starting at or before s: a surveyed ring has thousands.
+  let lo = 0,
+    hi = sections.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (sections[mid].startS <= s) lo = mid + 1;
+    else hi = mid;
+  }
+  const section = sections[lo - 1];
+  return section &&
+    (s < section.endS || (!closed && s === end && section.endS === end))
+    ? section
+    : undefined;
 }
 
 // Legacy offsets measured from the ring centre toward the hill.

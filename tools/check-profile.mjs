@@ -10,6 +10,7 @@ registerHooks({
 });
 const { groundModel, lift, roadNetwork, steepest } =
   await import("../src/elevation.ts");
+const { surveyed } = await import("../src/survey.ts");
 const { groundGeometry } = await import("../src/ground.ts");
 const { makePath, raiseDeck, flat, WATER_Y, roadPoint, crossSectionAt } =
   await import("../src/network.ts");
@@ -23,7 +24,8 @@ const { grid } = profile;
 assert.equal(bin.length, grid.nx * grid.nz * 2);
 const heights = new Uint16Array(bin.buffer, bin.byteOffset, bin.length / 2);
 
-const { ring, links, centers } = roadNetwork(map, profile);
+const { ring, links, centers } = roadNetwork(map, profile),
+  { ring: estimate } = roadNetwork(map, profile, []);
 const span = new CatmullRomCurve3(
   map.bridge.map(([x, z]) => new Vector3(x, 0, z)),
 );
@@ -37,20 +39,45 @@ const paths = [ring, bridge, ...links];
 
 // The signed bank changes gradually, including over the closed seam.
 for (const path of [ring, bridge]) {
-  let maxStep = 0;
+  let maxStep = 0,
+    maxSurveyed = 0;
   for (const [i, slope] of path.slopes.entries()) {
     const j = (i + 1) % path.pts.length;
     const section = crossSectionAt(path, path.stations[i]);
     assert.equal(section.crownPercent, slope.crownPercent);
     assert.equal(section.superelevationPercent, slope.superelevationPercent);
-    assert.ok(slope.crownPercent >= 0 && slope.crownPercent <= 2);
+    // Where the road was surveyed its measured halves count, not the estimate.
+    const row = path.survey?.rows[i],
+      measured = row?.k ? surveyed(row.stretch, row.s) : undefined;
+    if (measured) {
+      const base = estimate.slopes[i];
+      const crown = (measured.rightSlope - measured.leftSlope) / 2,
+        lean = (measured.leftSlope + measured.rightSlope) / 2;
+      const mix = (a, b) => a + (b - a) * row.k;
+      assert.ok(
+        Math.abs(slope.crownPercent - mix(base.crownPercent, crown)) < 1e-9 &&
+          Math.abs(
+            slope.superelevationPercent - mix(base.superelevationPercent, lean),
+          ) < 1e-9,
+        "crossfall as surveyed at " + i,
+      );
+      // No ordinary road leans more than this: a fault in the data.
+      assert.ok(Math.abs(measured.leftSlope) < 8);
+      assert.ok(Math.abs(measured.rightSlope) < 8);
+    } else assert.ok(slope.crownPercent >= 0 && slope.crownPercent <= 2);
     for (const w of [-3.7, 3.7]) {
       const delta = (k) => roadPoint(path, k, w).y - path.pts[k].y;
-      assert.ok(Math.abs(delta(i)) <= 0.148001);
-      maxStep = Math.max(maxStep, Math.abs(delta(i) - delta(j)));
+      if (!measured) assert.ok(Math.abs(delta(i)) <= 0.148001);
+      const step = Math.abs(delta(i) - delta(j));
+      // The scan itself turns by up to 0.035 m in 3 m, and at the joins it
+      // meets a crowned estimate.
+      if (measured || path.survey?.rows[j]?.k)
+        maxSurveyed = Math.max(maxSurveyed, step);
+      else maxStep = Math.max(maxStep, step);
     }
   }
   assert.ok(maxStep < 0.04, path.id + " sudden crossfall " + maxStep);
+  assert.ok(maxSurveyed < 0.05, path.id + " surveyed step " + maxSurveyed);
   console.log(path.id, "max edge change from crossfall (m)", maxStep);
 }
 const banks = ring.slopes.map((s) => s.superelevationPercent);
