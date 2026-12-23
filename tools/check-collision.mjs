@@ -16,12 +16,12 @@ registerHooks({
   resolve: (name, context, next) =>
     next(/^\.{1,2}\/[a-z]+$/.test(name) ? name + ".ts" : name, context),
 });
-const { lift, roadNetwork, roadColliders, deckCollider } =
+const { lift, roadNetwork, roadColliders, deckCollider, cornerSlab } =
   await import("../src/elevation.ts");
 const { makePath, raiseDeck, half, flat, inPolygon } =
   await import("../src/network.ts");
 const { junctionSurfaces, roadHeight } = await import("../src/junction.ts");
-const { NORTH } = await import("../src/rules.ts");
+const { NORTH, northAt, northShift } = await import("../src/rules.ts");
 const { pavement } = await import("../src/roadside.ts");
 const { trafficModel } = await import("../src/traffic.ts");
 const { chassis, dynamics } = await import("../src/dynamics.ts");
@@ -98,7 +98,12 @@ function visible(x, z, y) {
 
 await R.init();
 const colliders = [
-  roadColliders([ring, ...links], centers, slabs, [bridge]),
+  roadColliders(
+    [ring, ...links],
+    centers,
+    [...slabs, cornerSlab(bridge.pts, ring.pts)],
+    [bridge],
+  ),
   deckCollider(bridge),
 ];
 function ground() {
@@ -184,6 +189,19 @@ for (const path of paths) {
 }
 for (const [id, l] of Object.entries(flow.lanes))
   along("lane " + id, l.pts, false, [-0.75, 0, 0.75]);
+// Something to drive on all across the corner beside the north approach.
+const gaps = [];
+for (let d = 24; d <= 94; d += 2)
+  for (let w = 3 + northShift(d); w <= 11.5; w += 0.5) {
+    const [x, z] = northAt(d, w);
+    const hit = world.castRay(
+      new R.Ray({ x, y: 30, z }, { x: 0, y: -1, z: 0 }),
+      60,
+      true,
+    );
+    if (!hit) gaps.push([d, +w.toFixed(1), Math.round(x), Math.round(z)]);
+  }
+assert.deepEqual(gaps, [], "no ground beside the north approach");
 // And the whole of each junction surface.
 for (const [k, slab] of slabs.entries()) {
   const p = slab.attributes.position,
