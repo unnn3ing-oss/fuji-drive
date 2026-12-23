@@ -210,3 +210,55 @@ export function sectionAt(
       (s < section.endS || (!closed && s === end && section.endS === end)),
   );
 }
+
+// Legacy offsets measured from the ring centre toward the hill.
+// Distance runs northeast from the north bridge junction, opposite the ring.
+export const ROUTE137_NORTH = legacy.route137North;
+
+export function route137Section(d: number) {
+  const p = ROUTE137_NORTH;
+  const remaining = (t: number) => {
+    const u = Math.max(0, Math.min(1, 1 - t));
+    return u * u * (3 - 2 * u);
+  };
+  const expansion = remaining((d - p.wideToM) / p.taperM);
+  const pavedLeftM =
+    LEGACY_HALF_WIDTH + (p.wideEdgeM - LEGACY_HALF_WIDTH) * expansion;
+  return {
+    pavedLeftM,
+    expansion,
+    slabInnerM: LEGACY_HALF_WIDTH - p.slabOverlapM,
+    edgeLineM:
+      pavedLeftM -
+      p.edgeInsetM +
+      p.joinOffsetM * remaining((d - p.edgeStartM) / p.joinLengthM),
+  };
+}
+
+// The taper is merging space, not a second usable lane until full width.
+export function northApproach(base: CrossSection, d: number): CrossSection {
+  const p = ROUTE137_NORTH;
+  if (d < p.wideFromM || d >= p.wideToM + p.taperM) return base;
+  const { pavedLeftM, expansion } = route137Section(d);
+  const inner =
+    base.lanes[0].widthM + (p.dividerM - base.lanes[0].widthM) * expansion;
+  const full = d <= p.wideToM;
+  const limit = full ? p.wideEdgeM - p.edgeInsetM : inner;
+  const lanes: LaneSpec[] = [
+    { ...base.lanes[0], widthM: inner },
+    ...base.lanes.slice(1),
+  ];
+  if (full)
+    lanes.unshift({
+      id: "fujiyoshida",
+      direction: "forward",
+      type: "driving",
+      widthM: limit - inner,
+    });
+  return {
+    ...base,
+    pavedLeftM,
+    lanes,
+    leftSide: [{ type: "paved-margin", widthM: pavedLeftM - limit }],
+  };
+}

@@ -12,6 +12,7 @@ import {
   raiseDeck,
   flat,
   laneAtPoint,
+  roadPoint,
   type Path,
 } from "./network";
 import { trafficModel } from "./traffic";
@@ -208,7 +209,8 @@ export function installTraffic(scene, road, origin) {
     [at - 10, 1, "S", 1.62],
     [at + 9, -1, "L", 1.62],
     [at + 9, -1, "R", -1.62],
-    [fork - 7, 1, "LS", 1.62],
+    [fork - 7, 1, "S", 1.62],
+    [fork - 7, 1, "L", 1.62],
   ] as const) {
     const p = road.at(index),
       way = road
@@ -216,20 +218,16 @@ export function installTraffic(scene, road, origin) {
         .clone()
         .sub(p)
         .normalize();
-    const lane = new T.Vector3(way.z, 0, -way.x);
+    const row = ((index % n) + n) % n;
     const sectionOffset = laneAtPoint(
       road.paths[0],
-      ((index % n) + n) % n,
+      row,
       direction * Math.sign(across),
+      index === fork - 7 && ways === "S" ? "forward" : undefined,
     );
     scene.add(
       laneArrow(
-        p
-          .clone()
-          .addScaledVector(
-            lane,
-            sectionOffset === undefined ? across : sectionOffset * direction,
-          ),
+        roadPoint(road.paths[0], row, sectionOffset ?? across * direction),
         way,
         ways,
       ),
@@ -313,6 +311,7 @@ export function installTraffic(scene, road, origin) {
       mesh.rotation.order = "YXZ";
       mesh.rotation.y = Math.atan2(-f.x, -f.z);
       mesh.rotation.x = Math.atan2(f.y, Math.hypot(f.x, f.z));
+      mesh.rotation.z = car.roll;
       rearLamps.emissive.set(car.speed < 4 ? 0xff1a10 : 0x330000);
     }
   }

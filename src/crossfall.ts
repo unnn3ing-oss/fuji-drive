@@ -1,0 +1,96 @@
+import { MathUtils } from "three/webgpu";
+import type { Vector3 } from "three/webgpu";
+import type { Path } from "./network";
+import { JP_ROAD_STRUCTURE } from "./roadstandards";
+
+export type Crossfall = {
+  crownPercent: number;
+  superelevationPercent: number; // positive raises the left edge
+};
+
+const crown = JP_ROAD_STRUCTURE.crossSlopePercent.standardPavement.max;
+// Game estimates, not surveyed cant. Blend out the crown before full bank.
+// A 3 m row spacing is used by both the ring and the bridge.
+export function crossfalls(path: Path, junctions: Vector3[] = []): Crossfall[] {
+  const { pts, side, stations, lengthM, closed } = path;
+  const n = pts.length;
+  const row = (i: number) =>
+    closed ? ((i % n) + n) % n : MathUtils.clamp(i, 0, n - 1);
+  const span = Math.min(
+    n,
+    Math.max(1, Math.round((15 * (closed ? n : n - 1)) / (lengthM || 1))),
+  );
+  const curve = pts.map((p, i) => {
+    if (!closed) return 0;
+    const a = pts[row(i - span)],
+      b = pts[row(i + span)];
+    const before = p.clone().sub(a).setY(0);
+    const after = b.clone().sub(p).setY(0);
+    const run = (before.length() + after.length()) / 2;
+    if (!run) return 0;
+    // Positive curvature turns left, so the left edge must be lower.
+    const k = after.normalize().sub(before.normalize()).dot(side[i]) / run;
+    return -Math.sign(k) * MathUtils.smoothstep(Math.abs(k), 1 / 400, 1 / 75);
+  });
+  return pts.map((p, i) => {
+    let sum = 0,
+      weights = 0;
+    for (let j = -2 * span; j <= 2 * span; j++) {
+      const weight = 2 * span + 1 - Math.abs(j);
+      sum += curve[row(i + j)] * weight;
+      weights += weight;
+    }
+    const bank = sum / weights;
+    // Keep shared junction slabs, bridge mouths and slip-road joins level.
+    const fade = closed
+      ? junctions.reduce((scale, c, j) => {
+          const distance = Math.hypot(p.x - c.x, p.z - c.z);
+          const start = j === 0 ? 140 : 50;
+          return Math.min(
+            scale,
+            MathUtils.smoothstep(distance, start, start + 50),
+          );
+        }, 1)
+      : MathUtils.smoothstep(
+          Math.min(stations[i], lengthM - stations[i]),
+          110,
+          160,
+        );
+    return {
+      crownPercent: crown * (1 - Math.abs(bank)) * fade,
+      superelevationPercent: 4 * bank * fade,
+    };
+  });
+}
+
+export function rise(slope: Crossfall | undefined, w: number) {
+  return slope
+    ? (slope.superelevationPercent * w - slope.crownPercent * Math.abs(w)) / 100
+    : 0;
+}
+
+// Local +X is the vehicle's right, opposite a forward path's +side.
+export function roadRoll(
+  slope: Crossfall | undefined,
+  w: number,
+  direction: number,
+) {
+  return Math.atan(
+    (direction * (rise(slope, w - 0.75) - rise(slope, w + 0.75))) / 1.5,
+  );
+}
+
+export function interpolateSlope(
+  a: Crossfall,
+  b: Crossfall,
+  t: number,
+): Crossfall {
+  return {
+    crownPercent: MathUtils.lerp(a.crownPercent, b.crownPercent, t),
+    superelevationPercent: MathUtils.lerp(
+      a.superelevationPercent,
+      b.superelevationPercent,
+      t,
+    ),
+  };
+}

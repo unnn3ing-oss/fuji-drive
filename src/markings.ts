@@ -1,3 +1,4 @@
+import { roadRoll } from "./crossfall";
 // Japanese road markings and signs. Shapes are drawn from the standard forms;
 // positions come from rules.ts.
 import * as T from "three/webgpu";
@@ -311,7 +312,7 @@ export function markings(
   path: Path,
   closest: (p: T.Vector3) => number,
 ) {
-  const { pts, side } = path;
+  const { pts } = path;
   const n = pts.length,
     wrap = (i: number) => ((i % n) + n) % n;
   const index = ([x, z]) => closest(new T.Vector3(x, 0, z));
@@ -322,12 +323,12 @@ export function markings(
   const signals = SIGNALS.map(index);
   const paint: T.Matrix4[] = [],
     signs: T.Object3D[] = [],
-    numbers = new Map<number, T.Vector3[][]>();
+    numbers = new Map<number, [T.Vector3, T.Vector3, number][]>();
   const forward = (i: number, direction: number) =>
     pts[wrap(i + direction)].clone().sub(pts[wrap(i)]).normalize();
   // Left-hand traffic: direction +1 drives on the +side half.
   const at = (i: number, direction: number, w: number) =>
-    pts[wrap(i)].clone().addScaledVector(side[wrap(i)], w * direction);
+    roadPoint(path, wrap(i), w * direction);
   const lanePoint = (i: number, direction: number) =>
     roadPoint(path, wrap(i), laneAtPoint(path, wrap(i), direction) ?? 0);
   // Warning marks are placed at a plan-distance station, not at a multiple
@@ -346,7 +347,15 @@ export function markings(
     const f = (station - path.stations[lo]) / (end - path.stations[lo]);
     return {
       centre: lanePoint(lo, direction).lerp(lanePoint(next, direction), f),
-      way: forward(lo, 1).multiplyScalar(direction),
+      way: lanePoint(lo, direction)
+        .sub(lanePoint(next, direction))
+        .normalize()
+        .multiplyScalar(-direction),
+      roll: roadRoll(
+        path.slopes?.[lo],
+        laneAtPoint(path, lo, direction) ?? 0,
+        direction,
+      ),
     };
   };
   const crossingDimensions = JP_ROAD_MARKINGS.crossingDimensions;
@@ -395,11 +404,15 @@ export function markings(
       if (signalled) continue;
       // Diamonds 30 m and 50 m before a crossing without signals.
       for (const metres of [30, 50]) {
-        const { centre, way } = location(
+        const { centre, way, roll } = location(
           path.stations[c] - direction * metres,
           direction,
         );
-        const across = new T.Vector3(way.z, 0, -way.x);
+        const across = new T.Vector3(
+          way.z,
+          -Math.tan(roll),
+          -way.x,
+        ).normalize();
         const tip = [
           way.clone().multiplyScalar(diamondDimensions.lengthM / 2),
           across.clone().multiplyScalar(diamondDimensions.widthM / 2),
@@ -431,7 +444,15 @@ export function markings(
         if (!numbers.has(limit)) numbers.set(limit, []);
         numbers
           .get(limit)!
-          .push([lanePoint(i, direction), forward(i, direction)]);
+          .push([
+            lanePoint(i, direction),
+            forward(i, direction),
+            roadRoll(
+              path.slopes?.[i],
+              laneAtPoint(path, i, direction) ?? 0,
+              direction,
+            ),
+          ]);
       }
     }
   }
@@ -449,12 +470,13 @@ export function markings(
   const near: T.Object3D[] = [];
   for (const [limit, list] of numbers) {
     const material = numeral(limit);
-    for (const [p, way] of list) {
+    for (const [p, way, roll] of list) {
       const mark = new T.Mesh(quad, material);
       mark.position.set(p.x, p.y + 0.035, p.z);
       mark.rotation.order = "YXZ";
       mark.rotation.y = Math.atan2(-way.x, -way.z);
       mark.rotation.x = Math.atan2(way.y, Math.hypot(way.x, way.z));
+      mark.rotation.z = roll;
       near.push(mark);
     }
   }

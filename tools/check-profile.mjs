@@ -11,7 +11,7 @@ registerHooks({
 const { groundModel, lift, roadNetwork, steepest } =
   await import("../src/elevation.ts");
 const { groundGeometry } = await import("../src/ground.ts");
-const { makePath, raiseDeck, flat, WATER_Y } =
+const { makePath, raiseDeck, flat, WATER_Y, roadPoint, crossSectionAt } =
   await import("../src/network.ts");
 const { TUNNELS } = await import("../src/tunnels.ts");
 
@@ -34,6 +34,29 @@ const bridge = makePath(
 lift(bridge.pts, profile.paths.bridge);
 raiseDeck(bridge.pts, map.abutments, true);
 const paths = [ring, bridge, ...links];
+
+// The signed bank changes gradually, including over the closed seam.
+for (const path of [ring, bridge]) {
+  let maxStep = 0;
+  for (const [i, slope] of path.slopes.entries()) {
+    const j = (i + 1) % path.pts.length;
+    const section = crossSectionAt(path, path.stations[i]);
+    assert.equal(section.crownPercent, slope.crownPercent);
+    assert.equal(section.superelevationPercent, slope.superelevationPercent);
+    assert.ok(slope.crownPercent >= 0 && slope.crownPercent <= 2);
+    for (const w of [-3.7, 3.7]) {
+      const delta = (k) => roadPoint(path, k, w).y - path.pts[k].y;
+      assert.ok(Math.abs(delta(i)) <= 0.148001);
+      maxStep = Math.max(maxStep, Math.abs(delta(i) - delta(j)));
+    }
+  }
+  assert.ok(maxStep < 0.04, path.id + " sudden crossfall " + maxStep);
+  console.log(path.id, "max edge change from crossfall (m)", maxStep);
+}
+const banks = ring.slopes.map((s) => s.superelevationPercent);
+assert.ok(Math.min(...banks) < -2 && Math.max(...banks) > 2);
+assert.equal(crossSectionAt(ring, ring.northStation).crownPercent, 0);
+assert.equal(crossSectionAt(bridge, bridge.lengthM / 2).crownPercent, 2);
 
 // The road: real relief, no steps, dry, and continuous where paths meet.
 const ys = ring.pts.map((p) => p.y);
@@ -188,11 +211,11 @@ for (const path of paths)
   path.pts.forEach((p, i) => {
     const onDeck = path === bridge && p.y - model.natural(p.x, p.z) > 1.5;
     for (let w = -3.6; w <= 3.6; w += 0.9) {
-      const q = p.clone().addScaledVector(path.side[i], w);
+      const q = roadPoint(path, i, w);
       for (const y of over(q.x, q.z)) {
         // Another road may cross here at its own height.
         const near = model.nearest(q.x, q.z, 40);
-        const rise = y - Math.max(p.y, near?.y ?? p.y);
+        const rise = y - Math.max(q.y, near?.y ?? q.y);
         if (rise > worst) where = `${path.id} ${i} ${w} (${q.x}, ${q.z})`;
         worst = Math.max(worst, rise);
       }

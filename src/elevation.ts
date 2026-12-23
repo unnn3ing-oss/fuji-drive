@@ -1,3 +1,4 @@
+import { crossfalls, rise } from "./crossfall";
 import { northAt, northShift } from "./rules";
 // Road heights and the ground around them, from tools/elevation.py. No
 // rendering here, so Node can test it.
@@ -80,6 +81,13 @@ export function roadNetwork(
         : pts.reduce((a, b) => (flat(b, c) < flat(a, c) ? b : a)).y;
     return c;
   });
+  const north = pts.reduce(
+    (best, p, i) =>
+      flat(p, centers[0]) < flat(pts[best], centers[0]) ? i : best,
+    0,
+  );
+  ring.northStation = ring.stations[north];
+  ring.slopes = crossfalls(ring, centers);
   return { curve, ring, links, centers };
 }
 
@@ -282,7 +290,17 @@ export function groundModel(
       const across = Math.hypot(x - a.x - u * t, z - a.z - v * t);
       if (across <= d) {
         d = across;
-        y = a.y + (b.y - a.y) * t;
+        const w = T.MathUtils.clamp(
+          (((x - a.x) * v - (z - a.z) * u) / (Math.hypot(u, v) || 1)) * step,
+          -7,
+          7,
+        );
+        const slopes = point.path.slopes;
+        y = T.MathUtils.lerp(
+          a.y + rise(slopes?.[point.i], w),
+          b.y + rise(slopes?.[k], w),
+          t,
+        );
       }
     }
     for (const node of nodes) {
@@ -526,7 +544,7 @@ export function cornerSlab(bridge: T.Vector3[], ring: T.Vector3[]) {
 }
 
 /**
- * Collision surfaces that carry the car: a level strip along every road and a
+ * Collision surfaces that carry the car: a banked strip along each road and a
  * disc at each junction.
  */
 export function roadColliders(

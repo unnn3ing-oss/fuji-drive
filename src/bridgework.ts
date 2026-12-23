@@ -1,3 +1,4 @@
+import { rise, roadRoll } from "./crossfall";
 import { northShift } from "./rules";
 // Everything on and under the deck, modelled after street photos of the real
 // bridge. Dimensions not visible in a source are estimates.
@@ -11,6 +12,7 @@ import {
   girderDepth,
   railSegments,
   roadEdge,
+  roadPoint,
   laneDividerAt,
   laneAtPoint,
   inPolygon,
@@ -74,7 +76,7 @@ function ribbon(
     for (const [across, y] of [a, b]) {
       const w = typeof across === "number" ? across : across(i);
       const q = p.clone().addScaledVector(path.side[i], w);
-      position.push(q.x, y(i), q.z);
+      position.push(q.x, y(i) + rise(path.slopes?.[i], w), q.z);
       uv.push(along / metresPerTile, w / metresPerTile);
     }
     if (i && keep(i - 1) && keep(i)) {
@@ -254,8 +256,7 @@ export function furnish(
         new T.Vector3(w, h, d),
       ),
     );
-  const offset = (i: number, w: number) =>
-    pts[i].clone().addScaledVector(side[i], w);
+  const offset = (i: number, w: number) => roadPoint(path, i, w);
   const barriers = [];
 
   // Approach widening is a site-specific offset; dimensions and road surface
@@ -466,6 +467,11 @@ export function furnish(
       mark.rotation.order = "YXZ";
       mark.rotation.y = Math.atan2(-travel.x, -travel.z);
       mark.rotation.x = Math.atan2(travel.y, Math.hypot(travel.x, travel.z));
+      mark.rotation.z = roadRoll(
+        path.slopes?.[i],
+        laneAtPoint(path, i, dir) ?? 0,
+        dir,
+      );
       group.add(mark);
     }
   return barriers;

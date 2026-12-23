@@ -1,3 +1,4 @@
+import { roadRoll } from "./crossfall";
 import { nearestRoad, tolerance, laneAtPoint, roadPoint } from "./network";
 import type { TouchInput } from "./touch";
 import {
@@ -104,26 +105,26 @@ export async function vehicle(scene, road, id: ModelId) {
     );
     return actor;
   });
-  function resetTo(path, i) {
+  function resetTo(path, i, laneId?: string) {
     const n = path.pts.length;
     if (!path.closed) i = Math.min(i, n - 3);
-    const pos = (j) => path.pts[path.closed ? j % n : j];
     // Slip and stub roads are single lane or short: rejoin on the centreline.
     const lane =
       path.id === "ring" || path.id === "bridge"
-        ? (laneAtPoint(path, i, 1) ?? 0)
+        ? (laneAtPoint(path, i, 1, laneId) ?? laneAtPoint(path, i, 1) ?? 0)
         : 0;
-    const p = roadPoint(path, i, lane);
+    const pos = (j) => roadPoint(path, path.closed ? j % n : j, lane);
+    const p = pos(i);
     p.y += 0.65;
     const d = pos(i + 2)
       .clone()
       .sub(pos(i));
-    // Nose up or down with the grade, so the springs start level on it.
+    // Align at spawn only. Suspension and tyre forces own roll thereafter.
     const q = new T.Quaternion().setFromEuler(
       new T.Euler(
         Math.atan2(d.y, Math.hypot(d.x, d.z)),
         Math.atan2(-d.x, -d.z),
-        0,
+        roadRoll(path.slopes?.[i], lane, 1),
         "YXZ",
       ),
     );
@@ -187,14 +188,14 @@ export async function vehicle(scene, road, id: ModelId) {
     // A steering ratio of about 15 : 1.
     wheel.rotation.z = drive.steer * 15;
     movers.forEach((actor, i) => {
-      const { pos, forward } = road.flow.cars[i];
+      const { pos, forward, roll } = road.flow.cars[i];
       actor.setNextKinematicTranslation(vec(pos.x, pos.y + 0.6, pos.z));
       actor.setNextKinematicRotation(
         new T.Quaternion().setFromEuler(
           new T.Euler(
             Math.atan2(forward.y, Math.hypot(forward.x, forward.z)),
             Math.atan2(-forward.x, -forward.z),
-            0,
+            roll,
             "YXZ",
           ),
         ),
@@ -210,7 +211,7 @@ export async function vehicle(scene, road, id: ModelId) {
       near.distance > tolerance(car.position, road.junctions) ||
       car.position.y < near.path.pts[near.index].y - 6
     )
-      resetTo(near.path, near.index);
+      resetTo(near.path, near.index, near.lane?.id);
   }
   return { rearViews, accessories, car, shell, cabin, step, speed, reset };
 }

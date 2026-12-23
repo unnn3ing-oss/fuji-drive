@@ -143,6 +143,7 @@ const centers = world.nodes.map((n) => V([n.x, n.z]));
 const node = centers[0];
 const closest = (p) =>
   ring.pts.reduce((b, q, i) => (flat(q, p) < flat(ring.pts[b], p) ? i : b), 0);
+ring.northStation = ring.stations[closest(node)];
 const flow = trafficModel(
   ring,
   [],

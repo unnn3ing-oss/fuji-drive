@@ -155,7 +155,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
       idx = [];
     for (let i = 0; i < n; i++) {
       for (const w of [a, b]) {
-        const p = pts[i].clone().addScaledVector(side[i], w);
+        const p = roadPoint(ring, i, w);
         uv.push((w + 3.7) / 7.4, i / 3);
         pos.push(p.x, p.y + y, p.z);
       }

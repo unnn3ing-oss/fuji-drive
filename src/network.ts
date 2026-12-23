@@ -1,7 +1,14 @@
+import {
+  crossfalls,
+  interpolateSlope,
+  rise,
+  type Crossfall,
+} from "./crossfall";
 // Road geometry that does not depend on rendering, so Node can test it.
 import * as T from "three/webgpu";
 import {
   legacyCrossSection,
+  northApproach,
   legacySections,
   sectionAt,
   type RoadSection,
@@ -22,6 +29,8 @@ export type Path = {
   stations: number[]; // cumulative plan metres at each point
   lengthM: number; // includes closing segment if closed
   sections: RoadSection[];
+  slopes?: Crossfall[];
+  northStation?: number; // Route 137, north bridge junction
 };
 
 export const flat = (a: T.Vector3, b: T.Vector3) =>
@@ -45,7 +54,7 @@ export function makePath(id: string, pts: T.Vector3[], closed = false): Path {
   }
   const lengthM =
     (stations.at(-1) ?? 0) + (closed && n > 1 ? flat(pts[n - 1], pts[0]) : 0);
-  return {
+  const path: Path = {
     id,
     pts,
     side,
@@ -54,6 +63,8 @@ export function makePath(id: string, pts: T.Vector3[], closed = false): Path {
     lengthM,
     sections: legacySections(id, lengthM),
   };
+  if (id === "bridge") path.slopes = crossfalls(path);
+  return path;
 }
 
 /** Raise the bridge path to the measured deck heights. */
@@ -104,10 +115,18 @@ export function nearestRoad(p: T.Vector3, paths: Path[]) {
     index = 0,
     distance = Infinity,
     score = Infinity;
+  let approach: Path | undefined,
+    row = 0,
+    best = Infinity;
   for (const candidate of paths)
     candidate.pts.forEach((v, i) => {
       const d = flat(v, p),
         value = d + Math.abs(v.y + 0.65 - p.y) * 0.5;
+      if (candidate.northStation !== undefined && value < best) {
+        approach = candidate;
+        row = i;
+        best = value;
+      }
       if (value < score) {
         score = value;
         distance = d;
@@ -115,7 +134,24 @@ export function nearestRoad(p: T.Vector3, paths: Path[]) {
         index = i;
       }
     });
-  return { path, index, distance };
+  // The mapped bypass starts inside the divided approach. Keep the ring's
+  // lane identity until the car actually leaves the marked lanes.
+  if (path.id === "bypass" && approach && best < 8) {
+    const section = sectionAtPoint(approach, row);
+    const w = p.clone().sub(approach.pts[row]).dot(approach.side[row]);
+    if (section.lanes.length === 3 && laneAtOffset(section, w)) {
+      path = approach;
+      index = row;
+      distance = flat(path.pts[row], p);
+    }
+  }
+  const across = p.clone().sub(path.pts[index]).dot(path.side[index]);
+  return {
+    path,
+    index,
+    distance,
+    lane: laneAtOffset(sectionAtPoint(path, index), across),
+  };
 }
 
 export function tolerance(p: T.Vector3, junctions: T.Vector3[]) {
@@ -133,7 +169,7 @@ export function deckAt(p: T.Vector3, bridge: Path) {
     (p.x - q.x) * bridge.side[i].x + (p.z - q.z) * bridge.side[i].z;
   const edge = Math.abs(roadEdge(bridge, i, across < 0 ? -1 : 1, true));
   return flat(p, q) < Math.max(7, edge + 1.3) && Math.abs(across) < edge + 0.1
-    ? q.y
+    ? q.y + rise(bridge.slopes?.[i], across)
     : undefined;
 }
 
@@ -172,7 +208,50 @@ export const STOP_LINE = 12; // metres before the junction node
 
 /** Cross section at a plan-distance station, including the closed-ring seam. */
 export function crossSectionAt(path: Path, s: number) {
-  return sectionAt(path.sections, s, path.closed)?.crossSection;
+  const base = sectionAt(path.sections, s, path.closed)?.crossSection;
+  if (!base) return undefined;
+  const section =
+    path.northStation === undefined
+      ? base
+      : northApproach(base, northDistance(path, s));
+  if (!path.slopes) return section;
+  if (path.closed && (s < 0 || s >= path.lengthM))
+    s = ((s % path.lengthM) + path.lengthM) % path.lengthM;
+  let lo = 0,
+    hi = path.stations.length;
+  while (hi - lo > 1) {
+    const mid = (hi + lo) >> 1;
+    if (path.stations[mid] <= s) lo = mid;
+    else hi = mid;
+  }
+  const start = path.stations[lo],
+    end = path.stations[hi] ?? path.lengthM;
+  const slope =
+    s === start
+      ? path.slopes[lo]
+      : interpolateSlope(
+          path.slopes[lo],
+          path.slopes[hi] ?? path.slopes[0],
+          (s - start) / (end - start || 1),
+        );
+  return { ...section, ...slope };
+}
+
+export function northDistance(
+  path: Pick<Path, "northStation" | "lengthM">,
+  s: number,
+) {
+  const n = path.lengthM;
+  return (((path.northStation! - s) % n) + n) % n;
+}
+
+export function laneAtOffset(section: CrossSection, w: number) {
+  let left = laneLeftEdge(section);
+  for (const lane of section.lanes) {
+    const right = left - lane.widthM;
+    if (w <= left && w > right) return lane;
+    left = right;
+  }
 }
 
 /** Cross section supplying a sampled road row. */
@@ -203,11 +282,13 @@ export function roadEdge(
 export function laneCenter(
   section: CrossSection,
   direction: number,
+  laneId?: string,
 ): number | undefined {
   let edge = laneLeftEdge(section);
   let center: number | undefined;
   for (const lane of section.lanes) {
     if (
+      (!laneId || lane.id === laneId) &&
       (lane.type === "driving" || lane.type === "shared") &&
       (lane.direction === "both" ||
         lane.direction === (direction > 0 ? "forward" : "backward"))
@@ -249,21 +330,29 @@ export function laneAtPoint(
   path: Pick<Path, "pts" | "side"> & Partial<Path>,
   i: number,
   direction: number,
+  laneId?: string,
 ) {
   const section =
     path.sections && path.stations
-      ? sectionAt(path.sections, path.stations[i], path.closed)?.crossSection
+      ? crossSectionAt(path as Path, path.stations[i])
       : undefined;
-  return section ? laneCenter(section, direction) : undefined;
+  return section ? laneCenter(section, direction, laneId) : undefined;
 }
 
-/** Position on a sampled transverse row, currently level across the road. */
+/** Position on the transverse row shared by paint, asphalt and physics. */
 export function roadPoint(
-  path: Pick<Path, "pts" | "side">,
+  path: Pick<Path, "pts" | "side"> & Partial<Path>,
   i: number,
   offset: number,
 ) {
-  return path.pts[i].clone().addScaledVector(path.side[i], offset);
+  const p = path.pts[i].clone().addScaledVector(path.side[i], offset);
+  const slope =
+    path.slopes?.[i] ??
+    (path.sections && path.stations
+      ? sectionAt(path.sections, path.stations[i], path.closed)?.crossSection
+      : undefined);
+  p.y += rise(slope, offset);
+  return p;
 }
 
 // Keep the original nine transverse pavement samples (including the centre)
@@ -271,7 +360,12 @@ export function roadPoint(
 const PAVEMENT_OFFSETS = [-3.7, -2.55, -1.7, -0.85, 0, 0.85, 1.7, 2.55, 3.7];
 
 export function pavementOffsets(path: Path, i: number) {
-  const section = sectionAtPoint(path, i);
+  // Route 137 has its own overlapping strip for both mesh and collider.
+  const section = sectionAt(
+    path.sections,
+    path.stations[i],
+    path.closed,
+  )!.crossSection;
   return PAVEMENT_OFFSETS.map(
     (w) => (w * (w < 0 ? section.pavedRightM : section.pavedLeftM)) / 3.7,
   );

@@ -1,6 +1,18 @@
 {
   "schemaVersion": 1,
-  "source": "Existing Fuji Drive v0.3.16 geometry (network.ts, roadpaint.ts, traffic.ts); widths are game values.",
+  "source": "Existing Fuji Drive v0.3.16 geometry (network.ts, roadpaint.ts, traffic.ts, route137.ts); widths are game values.",
+  "route137North": {
+    "wideFromM": 112,
+    "wideToM": 262,
+    "taperM": 30,
+    "wideEdgeM": 6.9,
+    "slabOverlapM": 0.5,
+    "dividerM": 3.28,
+    "edgeInsetM": 0.4,
+    "edgeStartM": 118,
+    "joinLengthM": 8,
+    "joinOffsetM": 0.42
+  },
   "profiles": {
     "default": { "pavedHalfWidthM": 3.7, "laneCenterOffsetM": 1.62 },
     "slip-south": { "pavedHalfWidthM": 2.75 },

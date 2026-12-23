@@ -140,6 +140,18 @@ function nearest(path, p) {
   );
 }
 
+// AI pose follows the same transverse slope as the physical wheel tracks.
+for (const id of ["ringF", "ringB", "throughF", "inF", "north", "south"]) {
+  const l = flow.lanes[id];
+  assert.equal(l.rolls.length, l.pts.length);
+  assert.ok(l.rolls.every((r) => Number.isFinite(r) && Math.abs(r) <= 0.041));
+  assert.ok(
+    l.rolls.some((r) => Math.abs(r) > 0.01),
+    id + " never leans",
+  );
+}
+for (const car of flow.cars) assert.ok(Number.isFinite(car.roll));
+
 // Rays along every lane.
 const bad = [];
 let rays = 0;

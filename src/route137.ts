@@ -1,3 +1,4 @@
+import { rise, type Crossfall } from "./crossfall";
 // National Route 137 along the lake, north-east of the 河口湖大橋北 junction, up
 // to where the ring turns off towards the north shore. After street photos sent
 // by the owner and the GSI aerial (seamlessphoto, zoom 18). Positions along the
@@ -13,14 +14,19 @@ import { builder, canvas } from "./furniture";
 import { roadHeight } from "./junction";
 import { LINES, roadPaint } from "./roadpaint";
 import { roadSign, type Face } from "./markings";
-import { inPolygon, type Path } from "./network";
+import { flat, inPolygon, type Path } from "./network";
 import type { Point } from "./rules";
 
-/** Where the second south-west bound lane runs at its full width. */
-const WIDE_FROM = 112,
-  WIDE_TO = 262,
-  TAPER = 30,
-  OUTER = 6.9; // paved edge there; the ring's own is 3.7
+import { route137Section, ROUTE137_NORTH } from "./crosssection";
+
+const {
+  wideFromM: WIDE_FROM,
+  wideToM: WIDE_TO,
+  taperM: TAPER,
+  wideEdgeM: OUTER,
+  edgeStartM,
+  joinLengthM,
+} = ROUTE137_NORTH;
 /** The stretch this file furnishes and paints. */
 const FROM = 140,
   TO = 312;
@@ -43,8 +49,7 @@ const ease = (t: number) => {
   const u = Math.min(1, Math.max(0, t));
   return u * u * (3 - 2 * u);
 };
-const outer = (d: number) =>
-  3.7 + (OUTER - 3.7) * ease((WIDE_TO + TAPER - d) / TAPER);
+const outer = (d: number) => route137Section(d).pavedLeftM;
 
 /** Geometry of the stretch, needed before trees and poles are planted. */
 export function route137Layout(ring: Path, junction: T.Vector3) {
@@ -52,15 +57,15 @@ export function route137Layout(ring: Path, junction: T.Vector3) {
     n = pts.length;
   let node = 0;
   pts.forEach((p, i) => {
-    if (p.distanceToSquared(junction) < pts[node].distanceToSquared(junction))
-      node = i;
+    if (flat(p, junction) < flat(pts[node], junction)) node = i;
   });
   // The ring runs south-west through the node, so north-east is backwards.
-  const run: { p: T.Vector3; s: T.Vector3; d: number }[] = [];
+  const run: { p: T.Vector3; s: T.Vector3; d: number; slope?: Crossfall }[] =
+    [];
   for (let k = 0, d = 0; d < TO + 40; k++) {
     const i = (node - k + n) % n;
-    if (k) d += pts[i].distanceTo(pts[(i + 1) % n]);
-    run.push({ p: pts[i], s: side[i], d });
+    if (k) d += flat(pts[i], pts[(i + 1) % n]);
+    run.push({ p: pts[i], s: side[i], d, slope: ring.slopes?.[i] });
   }
   /** The road at d: centre, hill-ward side and the way north-east. */
   function frame(d: number) {
@@ -71,12 +76,15 @@ export function route137Layout(ring: Path, junction: T.Vector3) {
       t = (d - a.d) / (b.d - a.d);
     return {
       p: a.p.clone().lerp(b.p, t),
+      lift: (w: number) =>
+        T.MathUtils.lerp(rise(a.slope, w), rise(b.slope, w), t),
       s: a.s.clone().lerp(b.s, t).normalize(),
       way: b.p.clone().sub(a.p).setY(0).normalize(),
     };
   }
   const place = (d: number, w: number) => {
-    const { p, s } = frame(d);
+    const { p, s, lift } = frame(d);
+    p.y += lift(T.MathUtils.clamp(w, -3.7, outer(d)));
     return p.addScaledVector(s, w);
   };
   const point = (d: number, w: number): Point => {
@@ -108,7 +116,7 @@ export function route137Layout(ring: Path, junction: T.Vector3) {
   steps.push(WIDE_TO + TAPER);
   /** Extra paving on the hill side for the second lane. */
   const outline: Point[] = [
-    ...steps.map((d) => point(d, 3.2)),
+    ...steps.map((d) => point(d, route137Section(d).slabInnerM)),
     ...[...steps].reverse().map((d) => point(d, outer(d))),
   ];
   /** The same paving as a strip two cells wide, for drawing and collision. */
@@ -118,7 +126,8 @@ export function route137Layout(ring: Path, junction: T.Vector3) {
       color: number[] = [],
       index: number[] = [];
     steps.forEach((d, i) => {
-      for (const w of [3.2, (3.2 + outer(d)) / 2, outer(d)]) {
+      const { slabInnerM: inner, pavedLeftM: edge } = route137Section(d);
+      for (const w of [inner, (inner + edge) / 2, edge]) {
         const p = place(d, w);
         position.push(p.x, p.y - 0.006, p.z);
         uv.push(p.x / 3, p.z / 3);
@@ -612,21 +621,17 @@ export function route137(
   };
   // From where the ring's own yellow line stops.
   lines.line(
-    along(112, TO + 6, () => 0),
+    along(WIDE_FROM, TO + 6, () => 0),
     LINES.noPassing,
   );
   // Between the two south-west bound lanes, and the hill-side edge line.
   lines.line(
-    along(126, WIDE_TO - 1, () => 3.28),
+    along(edgeStartM + joinLengthM, WIDE_TO - 1, () => ROUTE137_NORTH.dividerM),
     LINES.laneShort,
   );
   // The hill-side edge line picks up where the bypass's runs into the new lane.
   lines.line(
-    along(
-      118,
-      WIDE_TO + TAPER,
-      (d) => Math.max(3.3, outer(d) - 0.4) + 0.42 * (1 - ease((d - 118) / 8)),
-    ),
+    along(edgeStartM, WIDE_TO + TAPER, (d) => route137Section(d).edgeLineM),
     LINES.edge,
   );
   scene.add(
@@ -656,13 +661,13 @@ export function route137(
       const uv = g.getAttribute("uv");
       for (let i = 0; i < uv.count; i++)
         uv.setX(i, (chars.indexOf(c) + uv.getX(i)) / chars.length);
-      add(
-        g
-          .rotateX(-Math.PI / 2)
-          .rotateY(Math.atan2(-way.x, -way.z))
-          .translate(p.x, height(p.x, p.z) + 0.035, p.z),
-        paintedText,
-      );
+      g.rotateX(-Math.PI / 2)
+        .rotateY(Math.atan2(-way.x, -way.z))
+        .translate(p.x, 0, p.z);
+      const vertices = g.getAttribute("position");
+      for (let i = 0; i < vertices.count; i++)
+        vertices.setY(i, height(vertices.getX(i), vertices.getZ(i)) + 0.035);
+      add(g, paintedText);
     });
   // Towards the bridge: left lane to 富士吉田, right lane over the bridge.
   letter("富士吉田", 160, 4.9, true);

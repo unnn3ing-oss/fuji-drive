@@ -1,6 +1,11 @@
+import { roadRoll } from "./crossfall";
 import * as T from "three/webgpu";
-import { LEGACY_LANE_OFFSET } from "./crosssection";
-import { laneAtPoint, roadPoint, type Path } from "./network";
+import {
+  LEGACY_LANE_OFFSET,
+  ROUTE137_NORTH,
+  route137Section,
+} from "./crosssection";
+import { laneAtPoint, northDistance, roadPoint, type Path } from "./network";
 import { NORTH_STOPS, northShift } from "./rules";
 
 export type Lane = Pick<Path, "pts" | "side"> & Partial<Path>;
@@ -90,6 +95,7 @@ export type TrafficLane = {
   id: string;
   pts: T.Vector3[];
   at: number[]; // metres along the lane for each point
+  rolls?: number[];
   stops: Stop[];
   next: TrafficLane[];
   ring?: { start: number; direction: number };
@@ -104,6 +110,7 @@ export type Car = {
   plan: TrafficLane;
   trips: number;
   speed: number;
+  roll: number;
   pos: T.Vector3;
   forward: T.Vector3;
   index: number; // ring point, while on a ring lane
@@ -137,7 +144,12 @@ function locate(l: TrafficLane, s: number) {
   const a = l.pts[lo],
     b = l.pts[lo + 1];
   const f = Math.min(1, (s - l.at[lo]) / (l.at[lo + 1] - l.at[lo] || 1));
-  return { pos: a.clone().lerp(b, f), forward: b.clone().sub(a).normalize() };
+  const roll = l.rolls ? T.MathUtils.lerp(l.rolls[lo], l.rolls[lo + 1], f) : 0;
+  return {
+    pos: a.clone().lerp(b, f),
+    forward: b.clone().sub(a).normalize(),
+    roll,
+  };
 }
 const length = (l: TrafficLane) => l.at[l.at.length - 1];
 
@@ -212,9 +224,47 @@ export function trafficModel(
     if (branch && direction > 0) {
       // Southbound: turn off early, or carry on to the junction and the bridge.
       const { fork, join, at } = branch;
-      main = ringLane("ringF", join, wrap(fork - join), 1);
-      const through = ringLane("throughF", fork, wrap(join - fork), 1);
-      const into = ringLane("inF", fork, wrap(at - CUT - fork), 1, null);
+      const profile = ROUTE137_NORTH;
+      const distance = (i: number) =>
+        northDistance(path as Path, path.stations![i]);
+      // Choose the destination before the taper. The mapped bypass starts
+      // on the ring centreline, well inside the already divided approach.
+      let split = fork;
+      if (path.northStation !== undefined && detour)
+        while (
+          split !== join &&
+          distance(split) < profile.wideToM + profile.taperM
+        )
+          split = wrap(split - 1);
+      main = ringLane("ringF", join, wrap(split - join), 1);
+      const through = ringLane("throughF", split, wrap(join - split), 1);
+      const into = ringLane("inF", split, wrap(at - CUT - split), 1, null);
+      if (split !== fork) {
+        const outer = laneAtPoint(path, fork, 1, "fujiyoshida")!;
+        for (let k = 0; k < into.pts.length; k++) {
+          const i = wrap(split + k);
+          const d = distance(i);
+          const inner = laneAtPoint(path, i, 1, "forward")!;
+          into.pts[k] = roadPoint(path, i, inner);
+          // Ease onto the surveyed bypass after it leaves the reference
+          // line. Never follow its centreline back across the divider.
+          const joinWeight = T.MathUtils.smoothstep(
+            distance(fork) - d,
+            0,
+            profile.taperM,
+          );
+          if (joinWeight >= 1) break;
+          const offset = T.MathUtils.lerp(
+            inner,
+            outer,
+            route137Section(d).expansion,
+          );
+          through.pts[k] = roadPoint(path, i, offset).lerp(
+            through.pts[k],
+            joinWeight,
+          );
+        }
+      }
       main.next = [through, into];
       // Lanes end CUT points before the node; the stop lines are further back.
       into.stops.push({
@@ -365,6 +415,30 @@ export function trafficModel(
     for (const movement of lanes.ringB.next)
       if (heading(lanes.ringB, movement) > 45)
         movement.yieldTo = { approach: into, movement: onF };
+  }
+
+  // Sample after the destination-specific lane changes have been applied.
+  // Connector curves and slip roads meet on the level junction pads.
+  const bankAt = (road: Lane, i: number, p: T.Vector3, direction: number) => {
+    const w = p.clone().sub(road.pts[i]).dot(road.side[i]);
+    return roadRoll(road.slopes?.[i], w, direction);
+  };
+  for (const l of Object.values(lanes)) {
+    const ring = l.ring;
+    if (ring && path.slopes)
+      l.rolls = l.pts.map((p, k) =>
+        bankAt(path, wrap(ring.start + k * ring.direction), p, ring.direction),
+      );
+  }
+  if (branch?.bridge.slopes) {
+    const bridge = branch.bridge;
+    lanes.south.rolls = lanes.south.pts.map((p, k) =>
+      k + CUT < bridge.pts.length ? bankAt(bridge, k + CUT, p, 1) : 0,
+    );
+    lanes.north.rolls = lanes.north.pts.map((p, k) => {
+      const i = SPLIT + lanes.north.pts.length - 1 - k;
+      return i < bridge.pts.length ? bankAt(bridge, i, p, -1) : 0;
+    });
   }
 
   const spawn = (i: number) => {

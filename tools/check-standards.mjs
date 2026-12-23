@@ -6,9 +6,16 @@ registerHooks({
   resolve: (name, context, next) =>
     next(/^\.{1,2}\/[a-z]+$/.test(name) ? name + ".ts" : name, context),
 });
-const { makePath, half, crossSectionAt, laneAtPoint, roadEdge, roadway } =
-  await import("../src/network.ts");
-const { standardCrossSection, sectionAt } =
+const {
+  makePath,
+  roadPoint,
+  half,
+  crossSectionAt,
+  laneAtPoint,
+  roadEdge,
+  roadway,
+} = await import("../src/network.ts");
+const { standardCrossSection, sectionAt, route137Section } =
   await import("../src/crosssection.ts");
 const {
   widthStandard,
@@ -19,6 +26,48 @@ const {
 const { roadPavement } = await import("../src/roadside.ts");
 const { deckCollider, roadColliders } = await import("../src/elevation.ts");
 const { sampleLane } = await import("../src/traffic.ts");
+
+// Route 137 retains the legacy pavement and paint through the taper.
+assert.equal(route137Section(112).slabInnerM, 3.2);
+assert.equal(route137Section(118).edgeLineM, 6.92);
+assert.equal(route137Section(126).edgeLineM, 6.5);
+for (const [d, width] of [
+  [262, 6.9],
+  [277, 5.3],
+  [292, 3.7],
+  [312, 3.7],
+]) {
+  const section = route137Section(d);
+  assert.ok(Math.abs(section.pavedLeftM - width) < 1e-9);
+  assert.ok(Math.abs(section.edgeLineM - (width - 0.4)) < 1e-9);
+}
+for (let d = 263; d <= 292; d++) {
+  assert.ok(route137Section(d).pavedLeftM < route137Section(d - 1).pavedLeftM);
+}
+
+const { crossfalls, rise, roadRoll } = await import("../src/crossfall.ts");
+const crown = { crownPercent: 2, superelevationPercent: 0 };
+for (const sign of [-1, 1]) {
+  assert.equal(rise(crown, sign * 3), -0.06);
+  assert.ok(roadRoll(crown, sign * 1.62, sign) > 0);
+  // A circle of radius 60 m must bank inward in either travel direction.
+  const circle = makePath(
+    "ring",
+    Array.from({ length: 126 }, (_, i) => {
+      const a = (sign * i * 2 * Math.PI) / 126;
+      return new Vector3(60 * Math.cos(a), 0, 60 * Math.sin(a));
+    }),
+    true,
+  );
+  circle.slopes = crossfalls(circle);
+  for (const [i, slope] of circle.slopes.entries()) {
+    assert.ok(Math.abs(slope.superelevationPercent - 4 * sign) < 1e-8);
+    const inside = roadPoint(circle, i, -sign * 3);
+    assert.ok(Math.hypot(inside.x, inside.z) < 60 && inside.y < -0.11);
+    assert.ok(roadRoll(slope, 1.62, 1) * sign < 0);
+    assert.ok(roadRoll(slope, -1.62, -1) * sign > 0);
+  }
+}
 
 const points = [
   new Vector3(0, 0, 0),

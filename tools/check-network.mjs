@@ -9,6 +9,12 @@ registerHooks({
 });
 const {
   makePath,
+  crossSectionAt,
+  laneAtOffset,
+  laneAtPoint,
+  laneDividerAt,
+  roadPoint,
+  northDistance,
   raiseDeck,
   nearestRoad,
   tolerance,
@@ -278,6 +284,7 @@ for (let t = 0; t < 60 * 600; t++) {
 const bypass = makePath("bypass", sample(world.edges[2].pts, false).pts);
 const fork = closest(bypass.pts[0]),
   join = detour.to;
+ring.northStation = ring.stations[detour.from];
 const full = trafficModel(
   ring,
   [],
@@ -285,6 +292,61 @@ const full = trafficModel(
   { from: fork, to: join, direction: 1, pts: bypass.pts },
   { at: detour.from, bridge, stub, fork, join, slip },
 );
+// The road widens on the hill side only. Distances increase against traffic.
+const sectionAtNorth = (d) => crossSectionAt(ring, ring.northStation - d);
+for (const [d, width, count] of [
+  [111, 3.7, 2],
+  [112, 6.9, 3],
+  [262, 6.9, 3],
+  [277, 5.3, 2],
+  [292, 3.7, 2],
+]) {
+  const row = sectionAtNorth(d);
+  assert.ok(Math.abs(row.pavedLeftM - width) < 1e-8);
+  assert.equal(row.pavedRightM, 3.7);
+  assert.equal(row.lanes.length, count);
+  assert.equal(laneAtOffset(row, -1.62).id, "backward");
+  assert.equal(laneAtOffset(row, 1.64).id, "forward");
+  assert.equal(
+    laneAtOffset(row, 4.89)?.id,
+    count === 3 ? "fujiyoshida" : undefined,
+  );
+  assert.equal(laneAtOffset(row, width - 0.1), undefined);
+}
+const { throughF, inF, ringF } = full.lanes;
+for (const approach of [throughF, inF]) {
+  assert.ok(approach.pts[0].distanceTo(ringF.pts.at(-1)) < 1e-6);
+}
+let divided = 0;
+for (let k = 1; k < inF.pts.length; k++) {
+  const i = (inF.ring.start + k) % ring.pts.length;
+  const d = northDistance(ring, ring.stations[i]);
+  if (d < 126) break;
+  for (const approach of [throughF, inF]) {
+    const point = approach.pts[k];
+    assert.ok(
+      point.distanceTo(approach.pts[k - 1]) < 3.6,
+      "abrupt change of lane",
+    );
+    const w = point.clone().sub(ring.pts[i]).dot(ring.side[i]);
+    assert.ok(w + 0.95 < sectionAtNorth(d).pavedLeftM);
+  }
+  if (d > 262) continue;
+  divided++;
+  assert.ok(Math.abs(laneDividerAt(ring, i)) < 1e-8);
+  assert.ok(Math.abs(laneAtPoint(ring, i, -1) + 1.62) < 1e-8);
+  for (const [approach, id] of [
+    [throughF, "fujiyoshida"],
+    [inF, "forward"],
+  ]) {
+    const point = approach.pts[k];
+    assert.equal(nearestRoad(point, [...paths, bypass]).lane.id, id);
+    assert.ok(
+      point.distanceTo(roadPoint(ring, i, laneAtPoint(ring, i, 1, id))) < 0.8,
+    );
+  }
+}
+assert.ok(divided >= 44, "both destinations use the entire marked stretch");
 const turns = ["inF", "ringB"].flatMap((id) => full.lanes[id].next);
 assert.equal(turns.filter((m) => m.yieldTo).length, 1, "one yielding turn");
 assert(full.lanes.offF.yieldTo, "the right turn off the bridge gives way");

@@ -1,3 +1,4 @@
+import { rise, type Crossfall } from "./crossfall";
 // Surfaces and paint where the bridge meets the lakeshore roads. Outlines are
 // in rules.ts.
 import * as T from "three/webgpu";
@@ -20,13 +21,17 @@ type Height = (x: number, z: number) => number;
 /** Height of the nearest road surface. */
 export function roadHeight(paths: Path[]): Height {
   // Segments by 40 m cell, so a search looks only at its neighbours.
-  const cells = new Map<number, [T.Vector3, T.Vector3][]>();
-  for (const { pts, closed } of paths)
+  const cells = new Map<
+    number,
+    [T.Vector3, T.Vector3, Crossfall?, Crossfall?][]
+  >();
+  for (const { pts, closed, slopes } of paths)
     for (let i = 0; i < pts.length - (closed ? 0 : 1); i++) {
       const a = pts[i],
         key = Math.floor(a.x / 40) * 100000 + Math.floor(a.z / 40);
       if (!cells.has(key)) cells.set(key, []);
-      cells.get(key)!.push([a, pts[(i + 1) % pts.length]]);
+      const next = (i + 1) % pts.length;
+      cells.get(key)!.push([a, pts[next], slopes?.[i], slopes?.[next]]);
     }
   return (x, z) => {
     let best = Infinity,
@@ -35,7 +40,7 @@ export function roadHeight(paths: Path[]): Height {
       j = Math.floor(z / 40);
     for (let u = i - 1; u <= i + 1; u++)
       for (let v = j - 1; v <= j + 1; v++)
-        for (const [a, b] of cells.get(u * 100000 + v) ?? []) {
+        for (const [a, b, from, to] of cells.get(u * 100000 + v) ?? []) {
           const p = b.x - a.x,
             q = b.z - a.z;
           const t = Math.min(
@@ -45,7 +50,8 @@ export function roadHeight(paths: Path[]): Height {
           const d = Math.hypot(x - a.x - p * t, z - a.z - q * t);
           if (d < best) {
             best = d;
-            y = a.y + (b.y - a.y) * t;
+            const w = ((x - a.x) * q - (z - a.z) * p) / (Math.hypot(p, q) || 1);
+            y = T.MathUtils.lerp(a.y + rise(from, w), b.y + rise(to, w), t);
           }
         }
     return y;
