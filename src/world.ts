@@ -9,7 +9,6 @@ import {
   onOtherRoad,
   inPolygon,
   offLine,
-  half,
   roadway,
 } from "./network";
 import {
@@ -19,7 +18,12 @@ import {
   type Profile,
   cornerSlab,
 } from "./elevation";
-import { poleFrame, cableSpan, pavement, asphaltMaterial } from "./roadside";
+import {
+  poleFrame,
+  cableSpan,
+  roadPavement,
+  asphaltMaterial,
+} from "./roadside";
 import { lakeside, grassTexture, windows } from "./coast";
 import { markings } from "./markings";
 import { scenery } from "./scenery";
@@ -72,7 +76,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     n = pts.length,
     at = (i) => pts[(i + n) % n];
   const asphalt = asphaltMaterial();
-  scene.add(new T.Mesh(pavement(pts, side), asphalt));
+  scene.add(new T.Mesh(roadPavement(ring), asphalt));
   const heights = new Uint16Array(ground);
   // The survey alone, for the bridge before all the roads are known.
   const survey = groundModel(
@@ -133,9 +137,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
         }),
       );
   });
-  scene.add(
-    new T.Mesh(pavement(under.pts, under.side, false, half(under)), asphalt),
-  );
+  scene.add(new T.Mesh(roadPavement(under), asphalt));
   // Nothing stands on a carriageway or a junction surface.
   const paved = roadway([...paths, under], [...areas, ...NORTH.fill]);
   const junction = (p) => centers.some((c, i) => flat(c, p) < [14, 12, 8][i]);

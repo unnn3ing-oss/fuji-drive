@@ -9,6 +9,7 @@ import {
   flat,
   girderDepth,
   railSegments,
+  roadEdge,
   inPolygon,
   WATER_Y,
   type Path,
@@ -17,8 +18,12 @@ import { numeral } from "./markings";
 
 const forward = new T.Vector3(0, 0, 1),
   up = new T.Vector3(0, 1, 0);
-const KERB = 3.75,
-  RAIL = 5.6;
+// Keep the photographed kerb lip and rail setback relative to the pavement
+// and deck boundaries provided by the road section.
+const kerbAt = (path: Path, i: number, sign: number) =>
+  roadEdge(path, i, sign) + sign * 0.05;
+const railAt = (path: Path, i: number, sign: number) =>
+  roadEdge(path, i, sign, true) - sign * 0.1;
 
 function pixels(
   w: number,
@@ -150,7 +155,8 @@ export function furnish(
     surfaces = [areas[2], areas[3]];
   const moved = [-1, 1].map((sign) =>
     pts.map((p, i) => {
-      let w = KERB;
+      const kerb = Math.abs(kerbAt(path, i, sign));
+      let w = kerb;
       if (flat(p, junctions[1]) < 90 || flat(p, junctions[0]) < 100)
         while (
           w < 16 &&
@@ -163,7 +169,7 @@ export function furnish(
           )
         )
           w += 0.1;
-      return w - KERB;
+      return w - kerb;
     }),
   );
   const out = (i: number, sign: number) => moved[sign < 0 ? 0 : 1][i];
@@ -172,31 +178,31 @@ export function furnish(
   const bare = (i: number, sign: number) =>
     sign > 0 && flat(pts[i], junctions[0]) < 135;
   for (const sign of [-1, 1]) {
-    const w = (v: number) => (i: number) => (v + out(i, sign)) * sign;
+    const kerb = (i: number) => kerbAt(path, i, sign) + sign * out(i, sign);
+    const deck = (i: number) =>
+      roadEdge(path, i, sign, true) + sign * out(i, sign);
+    const web = (i: number) => deck(i) - sign * 0.6;
     add(
       ribbon(
         path,
         (i) => clear(i) && !bare(i, sign),
-        [w(KERB), top(0.16)],
-        [w(5.7), top(0.16)],
+        [kerb, top(0.16)],
+        [deck, top(0.16)],
       ),
       paving,
     );
-    add(ribbon(path, clear, [w(KERB), top(0)], [w(KERB), top(0.16)]), stone);
-    add(ribbon(path, raised, [w(5.7), top(0.16)], [w(5.7), top(-0.45)]), stone);
+    add(ribbon(path, clear, [kerb, top(0)], [kerb, top(0.16)]), stone);
+    add(ribbon(path, raised, [deck, top(0.16)], [deck, top(-0.45)]), stone);
     // Girder web, set back under the slab: abutment walls where on land.
-    add(ribbon(path, raised, [w(5.1), top(-0.45)], [w(5.1), soffit]), steel);
-    add(
-      ribbon(path, raised, [w(5.7), top(-0.45)], [w(5.1), top(-0.45)]),
-      stone,
-    );
+    add(ribbon(path, raised, [web, top(-0.45)], [web, soffit]), steel);
+    add(ribbon(path, raised, [deck, top(-0.45)], [web, top(-0.45)]), stone);
   }
   add(
     ribbon(
       path,
       (i) => raised(i) && (wet(i) || open(i)),
-      [-5.1, soffit],
-      [5.1, soffit],
+      [(i) => roadEdge(path, i, -1, true) + 0.6, soffit],
+      [(i) => roadEdge(path, i, 1, true) - 0.6, soffit],
     ),
     steel,
   );
@@ -274,21 +280,25 @@ export function furnish(
       }
     }
     // Kerb collision: taller than the visible kerb so the car cannot mount it.
-    for (const w of [-KERB, KERB]) {
-      const sign = Math.sign(w),
-        // A little outside the kerb face, clear of the widened paving.
-        spare = bare(i, sign) ? 0.25 : 0,
-        p = offset(i, w + sign * (out(i, sign) + spare)),
-        q = offset(i + 1, w + sign * (out(i + 1, sign) + spare));
+    for (const sign of [-1, 1]) {
+      // A little outside the kerb face, clear of the widened paving.
+      const spare = bare(i, sign) ? 0.25 : 0,
+        p = offset(i, kerbAt(path, i, sign) + sign * (out(i, sign) + spare)),
+        q = offset(
+          i + 1,
+          kerbAt(path, i + 1, sign) + sign * (out(i + 1, sign) + spare),
+        );
       if (p.y - land[i] > 1) barriers.push(beam(p, q, 0.45, 0.001, 0.001, []));
     }
     // Girder stiffeners every third segment.
     if (i % 3 === 0 && raised(i) && wet(i))
-      for (const w of [-5.13, 5.13]) {
+      for (const sign of [-1, 1]) {
         const low = soffit(i);
         block(
           lists.web,
-          offset(i, w).setY((a.y - 0.45 + low) / 2),
+          offset(i, roadEdge(path, i, sign, true) - sign * 0.57).setY(
+            (a.y - 0.45 + low) / 2,
+          ),
           i,
           0.05,
           a.y - 0.45 - low,
@@ -315,7 +325,10 @@ export function furnish(
   function nearest(sign: number, a: T.Vector3) {
     let best = 0;
     pts.forEach((_, i) => {
-      if (flat(offset(i, sign * RAIL), a) < flat(offset(best, sign * RAIL), a))
+      if (
+        flat(offset(i, railAt(path, i, sign)), a) <
+        flat(offset(best, railAt(path, best, sign)), a)
+      )
         best = i;
     });
     return best;
@@ -330,7 +343,7 @@ export function furnish(
     const kept = new Set<number>();
     for (const [a, b] of railSegments(
       path,
-      sign * RAIL,
+      (i) => railAt(path, i, sign),
       others,
       junctions,
       radii,
@@ -367,8 +380,8 @@ export function furnish(
       ribbon(
         path,
         (i) => kept.has(i),
-        [sign * RAIL, top(0.3)],
-        [sign * RAIL, top(0.86)],
+        [(i) => railAt(path, i, sign), top(0.3)],
+        [(i) => railAt(path, i, sign), top(0.86)],
         0.22,
       ),
       balusters,
@@ -424,7 +437,7 @@ export function furnish(
     const inward = side[i].clone().multiplyScalar(-sign);
     lamps.push(
       new T.Matrix4().compose(
-        offset(i, sign * (RAIL - 0.35)),
+        offset(i, railAt(path, i, sign) - sign * 0.35),
         new T.Quaternion().setFromAxisAngle(
           up,
           Math.atan2(-inward.z, inward.x),
@@ -501,7 +514,7 @@ function southEnd(
   const concrete: T.BufferGeometry[] = [],
     dark: T.BufferGeometry[] = [];
   for (const sign of [-1, 1])
-    solid(concrete, end, sign * RAIL, 0.6, [0.7, 1.5, 1.3]);
+    solid(concrete, end, railAt(path, end, sign), 0.6, [0.7, 1.5, 1.3]);
   // The abutment the last span rests on.
   const foot = Math.min(land[end], pts[end].y - 4);
   const height = pts[end].y - 0.45 - foot;
@@ -618,7 +631,10 @@ function darkFence(
       const spot = (k: number) =>
         pts[k]
           .clone()
-          .addScaledVector(side[k], sign * (KERB + 0.2 + out(k, sign)));
+          .addScaledVector(
+            side[k],
+            kerbAt(path, k, sign) + sign * (0.2 + out(k, sign)),
+          );
       const a = spot(i),
         b = spot(i + 1);
       const way = b.clone().sub(a),

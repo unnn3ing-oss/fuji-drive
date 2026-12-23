@@ -2,10 +2,10 @@
 // in rules.ts.
 import * as T from "three/webgpu";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { flat, half, inPolygon, type Path } from "./network";
+import { flat, inPolygon, type Path } from "./network";
 import { LINES, roadPaint, snapLines } from "./roadpaint";
 import { northPaint } from "./northpaint";
-import { pavement } from "./roadside";
+import { roadPavement } from "./roadside";
 import { fromSouth, NORTH, northAt, SOUTH, type Point } from "./rules";
 
 type Height = (x: number, z: number) => number;
@@ -295,10 +295,7 @@ export function junctions(
   const slabs = junctionSurfaces(south, height);
   scene.add(new T.Mesh(mergeGeometries(slabs), material));
   for (const path of paths.slice(2)) {
-    const mesh = new T.Mesh(
-      pavement(path.pts, path.side, false, half(path)),
-      material,
-    );
+    const mesh = new T.Mesh(roadPavement(path), material);
     mesh.position.y = -0.003;
     scene.add(mesh);
   }

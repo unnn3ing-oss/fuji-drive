@@ -1,7 +1,7 @@
 import { nameplate } from "./furniture";
 import * as T from "three/webgpu";
 import { lift, deckCollider } from "./elevation";
-import { pavement } from "./roadside";
+import { roadPavement } from "./roadside";
 import { furnish } from "./bridgework";
 import { junctionAreas } from "./junction";
 import {
@@ -58,7 +58,7 @@ export function bridgeRoad(
   const { s, at } = raiseDeck(pts, abutments, true);
   const group = new T.Group();
   scene.add(group);
-  group.add(new T.Mesh(pavement(pts, side, false), material));
+  group.add(new T.Mesh(roadPavement(path), material));
   const barriers = furnish(group, path, {
     s,
     at,
@@ -91,11 +91,11 @@ export function installTraffic(scene, road, origin) {
     ...NORTH.fill,
   ]);
   const flow = trafficModel(
-    road,
+    road.paths[0],
     ringSignals,
     origin,
     { from: fork, to: join, direction: 1, pts: bypass.pts },
-    { at, bridge, stub: road.paths[3], fork, join, slip: ramp },
+    { at, bridge: bridge.path, stub: road.paths[3], fork, join, slip: ramp },
   );
   const lamps = [];
   const signalGroup = new T.Group();

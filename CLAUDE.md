@@ -61,6 +61,13 @@ CHROMIUM="$(node -p "require('playwright').chromium.executablePath()")" URL=http
 | src/photo.ts | PNG 下載和 IndexedDB。本機照片依網頁來源隔離，localhost 與 GitHub Pages 不共用。 |
 | src/bench.ts、src/comparison.ts | 獨立合成效能測試。Babylon.js 是比較用途，實際遊戲走 Three.js。 |
 
+## 日本道路規範與橫斷面（開發分支，Phase 1–2）
+
+- `src/road-data/` 儲存日本道路構造、標線、交通管制的規範資料與來源，以及現有河口湖道路的相容尺寸。規範值適用於各自的條件，不可直接認定為既有道路的法定種級或量測結果。標線尺寸尚待對照法規附圖。
+- `src/crosssection.ts` 定義沿中心線平面累計距離（公尺）的區段、車道、路側設施和來源。`standardCrossSection()` 產生選定種級的參考橫斷面； `makePath()` 預設仍使用遊戲現有尺寸，區段可依現地資料分段覆寫。
+- `src/network.ts` 的 `sectionAtPoint()`、`roadEdge()`、`pavementOffsets()`、`laneAtPoint()` 供道路鋪面、碰撞、AI 車流及玩家重置共用。正橫向偏移朝中心線前進方向的左側。橋面步道寬度也從橫斷面取得。車道連接、北端加寬、路口導流及實景配置仍使用專門模組。
+- Phase 3 將整合標線定位與公尺長度；Phase 5 再同步啟用橫坡、超高與車輛側傾。變更區段寬度時執行 `tools/check-standards.mjs`、`tools/check-network.mjs`、`tools/check-collision.mjs` 及完整 `npm test`。
+
 ## 驗收與部署
 
 1. 確認版本號同步更新 package.json、package-lock.json、index.html 和 test.mjs 的版本檢查。維持 Vite 相對基底，避免部署到 /fuji-drive/ 後找不到資料。

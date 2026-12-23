@@ -1,7 +1,9 @@
 import * as T from "three/webgpu";
+import { LEGACY_LANE_OFFSET } from "./crosssection";
+import { laneAtPoint, roadPoint, type Path } from "./network";
 import { NORTH_STOPS, northShift } from "./rules";
 
-export type Lane = { pts: T.Vector3[]; side: T.Vector3[] };
+export type Lane = Pick<Path, "pts" | "side"> & Partial<Path>;
 export function signalPhase(t: number, bridge = false) {
   const phase = (t + (bridge ? 16 : 0)) % 32;
   return phase < 12 ? "green" : phase < 15 ? "amber" : "red";
@@ -35,10 +37,11 @@ export function sampleLane(
     .sub(pts[a])
     .normalize()
     .multiplyScalar(direction);
-  const pos = pts[a]
-    .clone()
-    .lerp(pts[b], f)
-    .addScaledVector(side[a].clone().lerp(side[b], f), 1.62 * direction);
+  const offsetA =
+    laneAtPoint(path, a, direction) ?? LEGACY_LANE_OFFSET * direction;
+  const offsetB =
+    laneAtPoint(path, b, direction) ?? LEGACY_LANE_OFFSET * direction;
+  const pos = roadPoint(path, a, offsetA).lerp(roadPoint(path, b, offsetB), f);
   return { pos, forward };
 }
 // A one-way slip road replaces the ring for one direction. Positions blend
@@ -246,7 +249,11 @@ export function trafficModel(
   }
   if (branch) {
     const offset = (p: Lane, i: number, direction: number) =>
-      p.pts[i].clone().addScaledVector(p.side[i], 1.62 * direction);
+      roadPoint(
+        p,
+        i,
+        laneAtPoint(p, i, direction) ?? LEGACY_LANE_OFFSET * direction,
+      );
     // Metres from the north node; the southbound lane moves out near it.
     const node = branch.bridge.pts[0];
     const reach = (i: number) => branch.bridge.pts[i].distanceTo(node);

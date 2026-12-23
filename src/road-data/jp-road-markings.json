@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "jp-road-markings",
+  "sources": {
+    "ordinance": "https://laws.e-gov.go.jp/law/335M50004002003",
+    "police20260316": "https://www.npa.go.jp/laws/notification/koutuu/kisei/kisei20260316-2.pdf"
+  },
+  "markings": {
+    "centre": {
+      "nameJa": "車道中央線",
+      "category": "section-line",
+      "color": "white"
+    },
+    "lane": {
+      "nameJa": "車道境界線",
+      "category": "section-line",
+      "color": "white"
+    },
+    "edge": {
+      "nameJa": "車道外側線",
+      "category": "section-line",
+      "color": "white"
+    },
+    "noPassing": {
+      "nameJa": "追越しのための右側部分はみ出し通行禁止",
+      "category": "traffic-marking",
+      "color": "yellow"
+    },
+    "noLaneChange": {
+      "nameJa": "進路変更禁止",
+      "category": "traffic-marking",
+      "color": "yellow"
+    },
+    "stopLine": {
+      "nameJa": "停止線",
+      "category": "traffic-marking",
+      "color": "white"
+    },
+    "crossing": {
+      "nameJa": "横断歩道",
+      "category": "traffic-marking",
+      "color": "white"
+    },
+    "guide": { "nameJa": "導流線", "category": "guidance", "color": "white" }
+  },
+  "dimensionStatus": "Pending comparison with ordinance drawings. Existing LINES in roadpaint.ts retain their current estimated dimensions."
+}

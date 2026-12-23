@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "source": "Existing Fuji Drive v0.3.16 geometry (network.ts, roadpaint.ts, traffic.ts); widths are game values.",
+  "profiles": {
+    "default": { "pavedHalfWidthM": 3.7, "laneCenterOffsetM": 1.62 },
+    "slip-south": { "pavedHalfWidthM": 2.75 },
+    "lakeside": { "pavedHalfWidthM": 2.5 },
+    "bridge": { "sidewalkWidthM": 2 }
+  }
+}

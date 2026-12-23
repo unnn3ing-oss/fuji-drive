@@ -1,4 +1,4 @@
-import { nearestRoad, tolerance } from "./network";
+import { nearestRoad, tolerance, laneAtPoint, roadPoint } from "./network";
 import type { TouchInput } from "./touch";
 import {
   frame,
@@ -109,8 +109,11 @@ export async function vehicle(scene, road, id: ModelId) {
     if (!path.closed) i = Math.min(i, n - 3);
     const pos = (j) => path.pts[path.closed ? j % n : j];
     // Slip and stub roads are single lane or short: rejoin on the centreline.
-    const lane = path.id === "ring" || path.id === "bridge" ? 1.62 : 0;
-    const p = pos(i).clone().addScaledVector(path.side[i], lane);
+    const lane =
+      path.id === "ring" || path.id === "bridge"
+        ? (laneAtPoint(path, i, 1) ?? 0)
+        : 0;
+    const p = roadPoint(path, i, lane);
     p.y += 0.65;
     const d = pos(i + 2)
       .clone()

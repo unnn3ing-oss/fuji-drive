@@ -6,7 +6,9 @@ import {
   LAKE,
   WATER_Y,
   flat,
-  half,
+  roadEdge,
+  roadPoint,
+  pavementOffsets,
   deckAt,
   makePath,
   type Path,
@@ -341,25 +343,49 @@ export function groundModel(
 
 export type GroundModel = ReturnType<typeof groundModel>;
 
-// 7.4 m of road with a 2 m sidewalk on each side, after street photos.
-const DECK = 5.7;
-
 /** Collision surface of the bridge: road and both sidewalks in one ribbon. */
-export function deckCollider({ pts, side }: Path) {
+export function deckCollider(path: Path) {
+  const { pts } = path;
   const vertices: number[] = [],
     triangles: number[] = [];
   pts.forEach((p, i) => {
-    for (const w of [-DECK, DECK])
-      vertices.push(...p.clone().addScaledVector(side[i], w).toArray());
-    if (i) {
-      const k = i * 2;
-      triangles.push(k - 2, k, k - 1, k - 1, k, k + 1);
-    }
+    const offsets = [
+      roadEdge(path, i, -1, true),
+      ...pavementOffsets(path, i),
+      roadEdge(path, i, 1, true),
+    ];
+    for (const w of offsets) vertices.push(...roadPoint(path, i, w).toArray());
+    if (i)
+      connectRows(
+        vertices,
+        triangles,
+        (i - 1) * offsets.length,
+        i * offsets.length,
+        offsets.length,
+      );
   });
   return {
     vertices: new Float32Array(vertices),
     triangles: new Uint32Array(triangles),
   };
+}
+
+function connectRows(
+  vertices: number[],
+  triangles: number[],
+  a: number,
+  b: number,
+  count: number,
+) {
+  // A verge can taper to zero beside another road; omit its zero-width face.
+  const distinct = (i: number, j: number) =>
+    vertices[i * 3] !== vertices[j * 3] ||
+    vertices[i * 3 + 1] !== vertices[j * 3 + 1] ||
+    vertices[i * 3 + 2] !== vertices[j * 3 + 2];
+  for (let j = 0; j < count - 1; j++) {
+    if (distinct(a + j, a + j + 1)) triangles.push(a + j, b + j, a + j + 1);
+    if (distinct(b + j, b + j + 1)) triangles.push(a + j + 1, b + j, b + j + 1);
+  }
 }
 
 /**
@@ -404,7 +430,7 @@ function reaches(paths: Path[], others: Path[]) {
         // The other road lying under or over a place `w` out, with `margin`.
         const other = (w: number, margin: number) => {
           const q = p.clone().addScaledVector(path.side[k], w * sign);
-          for (const { a, b, path: road } of near) {
+          for (const { a, b, path: road, i } of near) {
             const x = b.x - a.x,
               z = b.z - a.z;
             const t = Math.min(
@@ -417,22 +443,31 @@ function reaches(paths: Path[], others: Path[]) {
             const d = Math.hypot(q.x - a.x - x * t, q.z - a.z - z * t);
             // The north approach is wider than the deck, for its turning lane.
             const [nx, nz] = northAt(0, 0);
+            const side = (q.x - a.x) * z - (q.z - a.z) * x >= 0 ? 1 : -1;
+            const bridge = road.id === "bridge";
+            const next = (i + 1) % road.pts.length;
             const wide =
-              road.id === "bridge"
-                ? DECK + northShift(Math.hypot(q.x - nx, q.z - nz)) * 1.15
-                : half(road);
+              Math.abs(
+                T.MathUtils.lerp(
+                  roadEdge(road, i, side, bridge),
+                  roadEdge(road, next, side, bridge),
+                  t,
+                ),
+              ) +
+              (bridge ? northShift(Math.hypot(q.x - nx, q.z - nz)) * 1.15 : 0);
             const y = a.y + (b.y - a.y) * t;
             if (d < wide + margin && Math.abs(y - p.y) > 0.04) return y;
           }
         };
-        let w = half(path);
+        const base = Math.abs(roadEdge(path, k, sign));
+        let w = base;
         while (w < 10 && other(w + step, 0.3) === undefined) w += step;
         let ramp: { w: number; y: number } | undefined;
         for (let u = w + step; w < 10 && u <= w + 4 && !ramp; u += step) {
           const y = other(u, 0);
           if (y !== undefined) ramp = { w: sign * u, y: y - 0.01 };
         }
-        return { w: sign * Math.min(w, 10), ramp };
+        return { w: sign * Math.max(base, Math.min(w, 10)), ramp };
       });
     }),
   );
@@ -504,16 +539,29 @@ export function roadColliders(
     triangles: number[] = [];
   const push = (p: T.Vector3) => vertices.push(p.x, p.y, p.z) / 3 - 1;
   const reach = reaches(paths, others);
-  for (const [k, { pts, side, closed }] of paths.entries()) {
+  for (const [k, path] of paths.entries()) {
+    const { pts, side, closed } = path;
     const base = vertices.length / 3;
+    const count = 2 + pavementOffsets(path, 0).length;
     pts.forEach((p, i) => {
-      for (const { w } of reach[k][i])
-        push(p.clone().addScaledVector(side[i], w));
+      for (const w of [
+        reach[k][i][0].w,
+        ...pavementOffsets(path, i),
+        reach[k][i][1].w,
+      ])
+        push(roadPoint(path, i, w));
+    });
+    // All rows must exist before connectRows checks for collapsed edges.
+    pts.forEach((_, i) => {
       const next = i + 1 < pts.length ? i + 1 : closed ? 0 : -1;
       if (next < 0) return;
-      const a = base + i * 2,
-        b = base + next * 2;
-      triangles.push(a, b, a + 1, a + 1, b, b + 1);
+      connectRows(
+        vertices,
+        triangles,
+        base + i * count,
+        base + next * count,
+        count,
+      );
     });
     // The sloped fillers, wound to face up like the strip.
     pts.forEach((p, i) => {
@@ -522,10 +570,11 @@ export function roadColliders(
       for (const s of [0, 1]) {
         const ramps = [i, next].map((j) => reach[k][j][s].ramp);
         if (!ramps[0] && !ramps[1]) continue;
-        const [a, b] = [i, next].map((j) => base + j * 2 + s);
+        const edge = s ? count - 1 : 0;
+        const [a, b] = [i, next].map((j) => base + j * count + edge);
         const [c, d] = [i, next].map((j, e) => {
           const ramp = ramps[e];
-          if (!ramp) return base + j * 2 + s;
+          if (!ramp) return base + j * count + edge;
           const q = pts[j].clone().addScaledVector(side[j], ramp.w);
           return push(q.setY(ramp.y));
         });
@@ -542,9 +591,11 @@ export function roadColliders(
     // It draws back from the deck where that lies at another height.
     const onDeck = (p: T.Vector3) =>
       others.some((road) =>
-        road.pts.some((q) => {
+        road.pts.some((q, i) => {
           const [nx, nz] = northAt(0, 0);
-          const wide = DECK + northShift(Math.hypot(q.x - nx, q.z - nz));
+          const wide =
+            Math.max(-roadEdge(road, i, -1, true), roadEdge(road, i, 1, true)) +
+            northShift(Math.hypot(q.x - nx, q.z - nz));
           return flat(p, q) < wide + 0.5 && Math.abs(q.y - node.y) > 0.12;
         }),
       );
