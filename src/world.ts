@@ -257,7 +257,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
   );
   const start = closest(vec(-384, 0, -321)),
     end = closest(vec(500, 0, -293)); // the west mouth of the tunnel
-  const coast = lakeside(scene, pts, side, start, end);
+  const coast = lakeside(scene, pts, side, start, end, ring.slopes);
   const gate = scenery(scene, paths, closest, inLake, model, profile.grid);
   const far = farHeight(new Uint16Array(dem));
   /** The ground as drawn: near the roads, the plain or the hills beyond. */

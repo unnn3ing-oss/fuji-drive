@@ -3,7 +3,7 @@ import * as T from "three/webgpu";
 import { lift, deckCollider } from "./elevation";
 import { roadPavement } from "./roadside";
 import { furnish } from "./bridgework";
-import { junctionAreas } from "./junction";
+import { junctionAreas, roadHeight } from "./junction";
 import {
   signalSite,
   roadway,
@@ -108,6 +108,7 @@ export function installTraffic(scene, road, origin) {
       slip: ramp,
     },
   );
+  const surface = roadHeight(road.paths);
   const lamps = [];
   const signalGroup = new T.Group();
   scene.add(signalGroup);
@@ -183,7 +184,13 @@ export function installTraffic(scene, road, origin) {
       });
     }
     const line = new T.Mesh(
-      new T.BoxGeometry(width, 0.012, LINES.stopLine.width),
+      // Cut into short pieces so it can follow the crown and banking.
+      new T.BoxGeometry(
+        width,
+        0.012,
+        LINES.stopLine.width,
+        Math.max(1, Math.ceil(width / 0.4)),
+      ),
       new T.MeshBasicMaterial({ color: 0xf4f4ee }),
     );
     // across is measured towards the driver's left from the centreline.
@@ -194,6 +201,15 @@ export function installTraffic(scene, road, origin) {
     );
     line.rotation.order = "YXZ";
     line.rotation.y = yaw;
+    line.name = "stop-line";
+    line.updateMatrix();
+    const corners = line.geometry.attributes.position,
+      corner = new T.Vector3();
+    for (let k = 0; k < corners.count; k++) {
+      const local = corners.getY(k);
+      corner.fromBufferAttribute(corners, k).applyMatrix4(line.matrix);
+      corners.setY(k, local + surface(corner.x, corner.z) - stop.y);
+    }
     const pair = new T.Group();
     // Nothing is painted where the street photos show no stop line.
     line.visible = width > 0;

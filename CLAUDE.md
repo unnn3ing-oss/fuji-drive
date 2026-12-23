@@ -71,6 +71,7 @@ CHROMIUM="$(node -p "require('playwright').chromium.executablePath()")" URL=http
 - Phase 4 已整合國道 137 號北段。從大橋北路口往東北量距，112–262 m 為全寬段，262–292 m 漸縮。鋪面、碰撞與外側線共用 `route137Section()`，尺寸沿用遊戲資料，未經現地量測。環線依平面里程判定車道，漸變區不算完整車道。AI 往富士吉田會在 292–262 m 間逐步移入左側附加車道，再接入支道；往大橋留在內側，對向維持原車道。
 
 - Phase 5 的 `src/crossfall.ts` 依環線平面曲率估算超高，採約 30 m 的弦段及前後各約 30 m 的加權平滑。直線採雙向 2% 橫坡，彎道逐步轉為向彎內傾斜，超高上限 4%。這是遊戲推估，沒有逐段實測。大橋採雙向橫坡，橋頭、路口與短連接道保持橫向水平。正偏移朝左，正超高抬升左緣。玩家重置後由 Rapier 四輪懸吊決定姿態，AI 車體與碰撞箱共用插值側傾角。
+- 併入 v0.5.0 時的取捨：南端路口保留車載掃描描出的幾何（rules.ts 的 SOUTH），規範尺寸不套用。橋面白色邊線走共用標線引擎，距南端節點 72 m 處截斷；橘色中央線仍是 bridgework.ts 的實例化網格 `centre-line`。貼著環線或橋面的新物件（停止線、護欄等）要加上橫坡高度（`rise()` 或 `roadHeight()`），test.mjs 會檢查停止線與湖側護欄。
 - 變更道路或標線時執行 `tools/check-standards.mjs`、`tools/check-network.mjs`、`tools/check-paint.mjs`、`tools/check-collision.mjs` 及完整 `npm test`。
 
 ## 驗收與部署

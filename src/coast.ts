@@ -1,4 +1,5 @@
 import * as T from "three/webgpu";
+import { rise, type Crossfall } from "./crossfall";
 
 function paint(
   w: number,
@@ -56,12 +57,18 @@ export function lakeside(
   side: T.Vector3[],
   start: number,
   end: number,
+  slopes?: Crossfall[],
 ) {
   const group = new T.Group();
   scene.add(group);
   const rails: T.Matrix4[] = [],
     barriers = [];
-  const shift = (i, w) => pts[i].clone().addScaledVector(side[i], w);
+  // Heights follow the banked road, like the ground the posts stand on.
+  const shift = (i, w) => {
+    const p = pts[i].clone().addScaledVector(side[i], w);
+    p.y += rise(slopes?.[i], w);
+    return p;
+  };
   const white = new T.MeshLambertMaterial({ color: 0xf3eee4 });
   const yaw = (i) =>
     Math.atan2(pts[i + 1].x - pts[i].x, pts[i + 1].z - pts[i].z);
@@ -129,6 +136,7 @@ export function lakeside(
   for (const list of [rails]) {
     const mesh = new T.InstancedMesh(new T.BoxGeometry(), white, list.length);
     list.forEach((m, i) => mesh.setMatrixAt(i, m));
+    mesh.name = "lake-rail";
     group.add(mesh);
   }
   return { barriers, group };
