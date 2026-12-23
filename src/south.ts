@@ -3,6 +3,7 @@
 // corners. Buildings follow OpenStreetMap footprints; the rest is placed after
 // street photos (2024-10) and is an estimate. The signals do not run a cycle.
 import * as T from "three/webgpu";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { builder, canvas, nameplate } from "./furniture";
 import { inPolygon } from "./network";
 import { laneArrow, roadSign, type Face } from "./markings";
@@ -135,28 +136,60 @@ export function southJunction(
       line([t - 0.5, w - reach], [t + 0.5, w + reach], 0.35);
     }
   }
-  // The approach from the bridge: two lanes, with their arrows.
-  line([-42, 3.9], [-17, 3.9], 0.15);
-  for (const [w, ways] of [
-    [2.2, "R"],
-    [5.8, "LS"],
-  ] as [number, string][])
-    for (const t of [-34, -55]) {
-      if (t < -45 && w > 3) continue;
-      add(
-        laneArrow(at([t, w]), along, ways).geometry.applyMatrix4(
-          new T.Matrix4().compose(
-            at([t, w], 0.035),
-            new T.Quaternion().setFromAxisAngle(
-              new T.Vector3(0, 1, 0),
-              Math.atan2(-along.x, -along.z),
-            ),
-            new T.Vector3(1, 1, 1),
-          ),
-        ),
-        white,
-      );
-    }
+  // The southbound approach (street photos): the left edge bows out, a lane
+  // for turning left parts from the one going on, and past the hatched island
+  // a third opens for turning right.
+  const edge = (points: Point[], width = 0.15) =>
+    points.slice(1).forEach((p, i) => line(points[i], p, width));
+  const [pocket, middle, kerb] = SOUTH.lanes;
+  edge([...SOUTH.hatches[0].slice(6), SOUTH.hatches[0][0]], 0.2);
+  edge(SOUTH.hatches[2].slice(0, 7), 0.2);
+  edge([...SOUTH.hatches[3], SOUTH.hatches[3][0]], 0.2);
+  for (let t = -46; t < -31; t += 4) line([t, middle], [t + 2, middle], 0.15);
+  line([-30, middle], [SOUTH.stopLine, middle], 0.15);
+  line([-26.5, pocket], [SOUTH.stopLine, pocket], 0.15);
+  const yaw = new T.Quaternion().setFromAxisAngle(
+    new T.Vector3(0, 1, 0),
+    Math.atan2(-along.x, -along.z),
+  );
+  for (const [t, w, ways] of [
+    [-39, (middle + kerb) / 2, "L"],
+    [-23, (middle + kerb) / 2, "L"],
+    [-39, (pocket + middle) / 2, "SR"],
+    [-23, (pocket + middle) / 2, "SR"],
+    [-23, pocket / 2 + 0.1, "R"],
+  ] as [number, number, string][])
+    add(
+      laneArrow(at([t, w]), along, ways).geometry.applyMatrix4(
+        new T.Matrix4().compose(at([t, w], 0.035), yaw, new T.Vector3(1, 1, 1)),
+      ),
+      white,
+    );
+  // Flexible posts along both of the long hatched zones: paint and posts only,
+  // nothing to hit.
+  const posts: T.BufferGeometry[] = [],
+    bands: T.BufferGeometry[] = [];
+  for (const row of SOUTH.posts)
+    row.slice(1).forEach((b, i) => {
+      const a = row[i];
+      const n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 3.5);
+      for (let k = 0; k < n; k++) {
+        const f = k / n;
+        const p = at([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]);
+        const block = (list: T.BufferGeometry[], w: number, h: number, y) =>
+          list.push(new T.BoxGeometry(w, h, w).translate(p.x, p.y + y, p.z));
+        block(posts, 0.1, 0.75, 0.38);
+        for (const y of [0.6, 0.7]) block(bands, 0.11, 0.045, y);
+      }
+    });
+  for (const [list, color] of [
+    [posts, 0x2b2f33],
+    [bands, 0xf4f4f4],
+  ] as [T.BufferGeometry[], number][]) {
+    const mesh = new T.Mesh(mergeGeometries(list), flat(color));
+    mesh.name = "flex-posts";
+    scene.add(mesh);
+  }
   // Zebra over the road towards the herb hall: bars along the road, side by
   // side across it.
   const [dx, dz] = [0.54, 0.84];
@@ -250,8 +283,9 @@ export function southJunction(
     [-108, 9.5],
     [-72, 8],
     [-55, 9],
-    [-40, 9.5],
-    [-28, 13],
+    [-46, 11],
+    [-36, 12.4],
+    [-28, 13.2],
     [-20, 15],
   ]);
 

@@ -261,6 +261,8 @@ export function furnish(
       const at = (k: number) => offset(k, w + (w > 0 ? shift(k) : 0));
       // Inside the north junction its own lines take over (northpaint.ts).
       if (flat(junctions[0], pts[i]) <= MOUTH) continue;
+      // The south junction's outline takes over from them (junction.ts).
+      if (flat(junctions[1], pts[i]) < 72) continue;
       beam(at(i), at(i + 1), 0.022, 0.15, 0.01, lists.paint);
     }
     // Solid orange centre line, stopping at the north junction's mouth. Each
@@ -277,7 +279,7 @@ export function furnish(
     // Flexible posts stand on it, outside the hatched ends.
     const north = flat(junctions[0], a);
     const widened = north < HATCH[1] - 1;
-    if (!widened) {
+    if (!widened && flat(junctions[1], a) > 70) {
       if (i % 3 === 0) {
         block(lists.post, a.clone().setY(a.y + 0.38), i, 0.1, 0.75, 0.1);
         for (const y of [0.6, 0.7])
@@ -516,8 +518,8 @@ function southEnd(
       ribbon(
         path,
         walk,
-        [4.55, (i) => pts[i].y + 0.165],
-        [4.85, (i) => pts[i].y + 0.165],
+        [(i) => 4.55 + out(i, 1), (i) => pts[i].y + 0.165],
+        [(i) => 4.85 + out(i, 1), (i) => pts[i].y + 0.165],
       ),
       lambert(0xd8b53a),
     ),
