@@ -1,4 +1,5 @@
 import { roadRoll } from "./crossfall";
+import { inSurvey, onSurvey, placeAt, sideNodes } from "./survey";
 // Japanese road markings and signs. Shapes are drawn from the standard forms;
 // positions come from rules.ts.
 import * as T from "three/webgpu";
@@ -379,17 +380,28 @@ export function markings(
   function post(face: Face, i: number, direction: number) {
     // Keep clear of the utility poles, which stand every twelfth point.
     if (Math.min(wrap(i) % 12, 12 - (wrap(i) % 12)) < 2) i += 3 * direction;
-    signs.push(roadSign(face, at(i, direction, 4.45), forward(i, direction)));
+    const row = path.survey?.rows[wrap(i)];
+    let p = at(i, direction, 4.45);
+    if (row && inSurvey(path, i)) {
+      // On the surveyed walk, behind the kerb wherever that swings out.
+      const place = placeAt(path, row.stretch, row.s),
+        nodes = sideNodes(path, place, direction > 0 ? "left" : "right");
+      p = onSurvey(path, place, nodes.kerb[0] + 0.4 * direction);
+    }
+    signs.push(roadSign(face, p, forward(i, direction)));
   }
 
   for (const c of crossings) {
     const d = forward(c, 1);
-    for (const w of crossingBarCenters(
-      roadEdge(path, c, -1) + 0.4,
-      roadEdge(path, c, 1) - 0.4,
-      crossingDimensions.barWidthM,
-      crossingDimensions.gapM,
-    ))
+    // A surveyed crossing is painted with the rest of its stretch.
+    for (const w of inSurvey(path, c)
+      ? []
+      : crossingBarCenters(
+          roadEdge(path, c, -1) + 0.4,
+          roadEdge(path, c, 1) - 0.4,
+          crossingDimensions.barWidthM,
+          crossingDimensions.gapM,
+        ))
       bar(
         roadPoint(path, c, w),
         d,
@@ -441,6 +453,8 @@ export function markings(
       for (let k = 4; k < way.length - 4; k += 200) {
         post(limit as Face, way[k], direction);
         const i = way[Math.min(k + 12, way.length - 1)];
+        // The scan shows no numerals in the surveyed stretches.
+        if (inSurvey(path, i)) continue;
         if (!numbers.has(limit)) numbers.set(limit, []);
         numbers
           .get(limit)!

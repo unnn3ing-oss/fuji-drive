@@ -1,6 +1,6 @@
 # Fuji Drive 開發交接
 
-先讀 [README](README.md) 和 [開發計畫](docs/ROADMAP.md)。本檔記錄 v0.5.0 的設計與限制，不需取得舊對話或原開發機即可接手。
+先讀 [README](README.md) 和 [開發計畫](docs/ROADMAP.md)。本檔記錄 v0.5.2 的設計與限制，不需取得舊對話或原開發機即可接手。
 
 ## 協作方式
 
@@ -55,6 +55,9 @@ CHROMIUM="$(node -p "require('playwright').chromium.executablePath()")" URL=http
 | tools/gsi.py | 把已下載的國土地理院向量圖磚（x-y.pbf）轉成遊戲座標，轉換方式同 world.py；本身不下載。不要用經緯度近似式換算。 |
 | src/route137.ts | 北端路口東北方的國道 137 號：第二車道、路面字、擋土牆、攤販、標誌架。位置依街景照片與航照估計。 |
 | src/roadpaint.ts | 日本道路標線幾何（虛實線、接合、導流帶、停止線、斑馬線、箭頭）。尺寸依二手資料，未對照標識令原圖；目前只有路口實線與引導線使用。 |
+| src/survey.ts、src/road-data/ring-survey.json | 依山梨縣車載掃描（MMS）重建的環湖路段，目前只有頂點 500–527（約 340 m）。s 為沿中心線的公尺數，w 為向左的公尺數；兩端各 15 m 漸變回推定道路。`riseAt` 同時供路面、碰撞、步行與地面使用，不要另寫高度。JSON 由 tools/survey_trace.py 產生，不要手改；看不到而推定的項目記在 evidence 與 seen。 |
+| src/sidewalks.ts | 該路段的側溝、緣石、人行道、植栽帶、岔路口與標線的形狀，材質在 world.ts。植栽帶的土面高度與被灌木遮住的緣石高度為推定。 |
+| tools/check-survey.mjs、tools/survey_sections.py | 改測量路段後必跑（已含在 npm test）。除了比對追描資料，也比對直接從點雲讀出的 30 個橫斷面（tools/survey-traces/old-r21-sections.json），可抓出追描錯誤。新增路段時要另外補橫斷面。原始點雲不進版控。資料檔目前打包進主程式（340 m 約 60 kB），擴到更多路段前要改成另外載入。 |
 | src/tunnels.ts | 隧道洞口座標。tools/elevation.py 有同一份清單，需同步修改。 |
 | src/network.ts、src/junction.ts、tools/network.py | 橋面標高、道路查詢與重置容許值、路口鋪面與導流線。network.py 只改寫 world.json 兩端路口，需傳入 OSM 區塊目錄。 |
 | src/bridge.ts、src/traffic.ts | 升高橋面、橋墩、護欄、號誌與雙向環湖車流。車流走車道圖（traffic.ts）：南向直行走左轉專用匝道，轉上大橋的車走路口；大橋往南走小匝道。車輛索引按環線每約 3 m 一點換算，變更取樣密度需一起修改速度與停車距離。橋面不可首尾相接。 |

@@ -1,4 +1,16 @@
 import { crossfalls, rise } from "./crossfall";
+import {
+  STRETCHES,
+  lengthOf,
+  nearSurvey,
+  onSurvey,
+  placeAt,
+  sideNodes,
+  stationsOf,
+  surveyRing,
+  surveySections,
+  surveySlopes,
+} from "./survey";
 import { fromSouth, northAt, northShift, SOUTH } from "./rules";
 // Road heights and the ground around them, from tools/elevation.py. No
 // rendering here, so Node can test it.
@@ -32,6 +44,8 @@ export type Profile = {
 export const toY = (altitude: number) => altitude - LAKE + WATER_Y;
 
 export const VERGE = 9; // level ground either side of a road centreline
+const WALKS = [10.4, 21]; // a surveyed profile ends, and the land takes over
+const SQUARE = 5.4; // across the smallest square of the ground
 const REACH = 600, // beyond this from any road the land fades to lake level
   PAD = 12, // a junction is level this far from its node, plus the verge
   FLOOR = -0.45; // the base plane far from the roads
@@ -59,6 +73,7 @@ export function roadNetwork(
     edges: { id: string; pts: number[][] }[];
   },
   profile: Profile,
+  stretches = STRETCHES, // none for the estimated road alone
 ) {
   const vec = ([x, z]: number[]) => new T.Vector3(x, 0, z);
   const curve = new T.CatmullRomCurve3(map.road.map(vec), true);
@@ -66,7 +81,17 @@ export function roadNetwork(
   const pts = curve.getSpacedPoints(Math.round(curve.getLength() / 3));
   pts.pop();
   lift(pts, profile.paths.ring, true);
+  // The estimated crossfall is that of the road before the survey, so that it
+  // stays the same right up to a surveyed stretch.
+  const estimated = makePath(
+    "ring",
+    pts.map((p) => p.clone()),
+    true,
+  );
+  const survey = surveyRing(pts, stretches);
   const ring = makePath("ring", pts, true);
+  ring.survey = survey;
+  ring.sections = surveySections(ring, survey);
   const links = map.edges.map((edge) => {
     const c = new T.CatmullRomCurve3(edge.pts.map(vec));
     const points = c.getSpacedPoints(Math.ceil(c.getLength() / 3));
@@ -88,7 +113,7 @@ export function roadNetwork(
     0,
   );
   ring.northStation = ring.stations[north];
-  ring.slopes = crossfalls(ring, centers);
+  ring.slopes = surveySlopes(crossfalls(estimated, centers), survey);
   return { curve, ring, links, centers };
 }
 
@@ -335,6 +360,39 @@ export function groundModel(
         );
         return Math.hypot(x - ax - u * t, z - az - v * t) < 5;
       }));
+  /** The ring's surveyed cross profile at a place. */
+  const onRing = (x: number, z: number, reach: number) => {
+    const { point } = road(x, z, reach);
+    return point?.path.survey?.rows[point.i]
+      ? nearSurvey(point.path, x, z, point.i)
+      : undefined;
+  };
+  /**
+   * Under a surveyed road and its walks the ground keeps below everything
+   * drawn within a ground square's length, and rises to the land further out.
+   */
+  function besideWalks(x: number, z: number, land: number) {
+    const here = onRing(x, z, WALKS[1] + 1);
+    if (!here) return land;
+    const { path, i } = road(x, z, WALKS[1] + 1).point!;
+    const out = Math.abs(here.w),
+      { stretch } = here.place;
+    let low = here.y;
+    // The profile bends at its nodes, so its lowest places are among them.
+    for (let ds = -5; ds <= 5; ds++) {
+      const s = T.MathUtils.clamp(here.place.s + ds, 0, lengthOf(stretch)),
+        at = placeAt(path, stretch, s);
+      for (const name of ["left", "right"] as const)
+        for (const [w, y] of Object.values(sideNodes(path, at, name)))
+          if (Math.abs(w - here.w) < SQUARE)
+            low = Math.min(low, onSurvey(path, at, w, y).y);
+    }
+    return T.MathUtils.lerp(
+      low - 0.06,
+      land,
+      T.MathUtils.smoothstep(out, WALKS[0] + SQUARE, WALKS[1]),
+    );
+  }
   function height(x: number, z: number) {
     const near = nearest(x, z);
     let y: number;
@@ -362,6 +420,7 @@ export function groundModel(
     // Cut away the fill where that road goes under.
     const d = fromUnder(x, z);
     if (d < 14) y = Math.min(y, natural(x, z) + Math.max(0, d - 6) * 0.8);
+    y = besideWalks(x, z, y);
     const over = deck(x, z);
     if (over.point) y = Math.min(y, over.point.path.pts[over.point.i].y - 0.6);
     if (near && bySouth(x, z)) y = Math.min(y, near.y - 0.1);
@@ -372,6 +431,8 @@ export function groundModel(
   function surface(p: T.Vector3) {
     const on = bridge && deckAt(p, bridge);
     if (on !== undefined) return on;
+    const walk = onRing(p.x, p.z, WALKS[0] + 1);
+    if (walk && Math.abs(walk.w) <= WALKS[0]) return walk.y;
     const near = nearest(p.x, p.z, 40);
     return near && near.distance <= VERGE ? near.y : height(p.x, p.z);
   }
@@ -497,6 +558,10 @@ function reaches(paths: Path[], others: Path[]) {
           }
         };
         const base = Math.abs(roadEdge(path, k, sign));
+        // A surveyed road has its own surfaces beside it.
+        const row = path.survey?.rows[k];
+        if (row && row.s >= 0 && row.s <= lengthOf(row.stretch))
+          return { w: sign * base, ramp: undefined };
         let w = base;
         while (w < 10 && other(w + step, 0.3) === undefined) w += step;
         let ramp: { w: number; y: number } | undefined;
@@ -622,6 +687,58 @@ export function roadColliders(
       }
     });
   }
+  // Beside a surveyed road its gutters, kerbs, walks and mouths, as drawn.
+  for (const path of paths)
+    for (const { stretch } of path.survey?.runs ?? [])
+      for (const name of ["left", "right"] as const) {
+        const base = vertices.length / 3;
+        let count = 0;
+        const stations = stationsOf(stretch);
+        for (const s of stations) {
+          const place = placeAt(path, stretch, s);
+          const row = Object.values(sideNodes(path, place, name));
+          // From the right to the left, as in the strips.
+          if (name === "right") row.reverse();
+          for (const [w, y] of row) push(onSurvey(path, place, w, y));
+          count = row.length;
+        }
+        for (let k = 1; k < stations.length; k++)
+          connectRows(
+            vertices,
+            triangles,
+            base + (k - 1) * count,
+            base + k * count,
+            count,
+          );
+      }
+  // The level strips stop at the last points outside a survey. Carry them on
+  // to where the surveyed sides begin, at its very ends.
+  for (const [k, path] of paths.entries())
+    for (const { stretch } of path.survey?.runs ?? [])
+      for (const s of [0, lengthOf(stretch)]) {
+        const place = placeAt(path, stretch, s),
+          { i, j, t } = place;
+        const far = s ? j : i; // the point outside
+        for (const [e, sign] of [-1, 1].entries()) {
+          const limit = reach[k][far][e].w;
+          const outside = [roadEdge(path, far, sign), limit].map((w) =>
+            roadPoint(path, far, w),
+          );
+          const edge = T.MathUtils.lerp(
+            roadEdge(path, i, sign),
+            roadEdge(path, j, sign),
+            t,
+          );
+          const cut = [edge, limit].map((w) =>
+            roadPoint(path, i, w).lerp(roadPoint(path, j, w), t),
+          );
+          const base = vertices.length / 3;
+          // From the right to the left and onwards, as in the strips.
+          for (const row of s ? [cut, outside] : [outside, cut])
+            for (const p of sign < 0 ? row.reverse() : row) push(p);
+          connectRows(vertices, triangles, base, base + 2, 2);
+        }
+      }
   for (const node of nodes) {
     // Just under the road strips, to fill the corners between them.
     const centre = push(new T.Vector3(node.x, node.y - 0.01, node.z));

@@ -15,6 +15,7 @@ import {
   roadPoint,
   type Path,
 } from "./network";
+import { inSurvey, surveyedStop } from "./survey";
 import { trafficModel } from "./traffic";
 import { buildExterior } from "./vehicles";
 import { roadSign, laneArrow } from "./markings";
@@ -82,7 +83,9 @@ export function installTraffic(scene, road, origin) {
     n = road.pts.length;
   const ringSignals = road.paint.signals.map((index) => ({
     index,
-    setback: setback(index, road.paint.crossings, n),
+    setback: setback(index, road.paint.crossings, n).map(
+      (metres, k) => surveyedStop(road.paths[0], index, k ? -1 : 1) ?? metres,
+    ),
   }));
   const ramp = road.paths[2],
     bypass = road.paths[4];
@@ -225,8 +228,12 @@ export function installTraffic(scene, road, origin) {
     at,
     NORTH_STOPS,
     ringSignals,
-  ))
+  )) {
+    const row = road.paths[0].pts.indexOf(approach.from);
+    // A surveyed line is painted with the rest of its stretch.
+    if (row >= 0 && inSurvey(road.paths[0], row)) approach.width = 0;
     signal(approach);
+  }
   // Lane arrows on the approaches: ring index, travel direction, movements.
   // The ring leg is one way north with two lanes: an arrow in each.
   for (const [index, direction, ways, across] of [
