@@ -16,11 +16,9 @@ import {
 } from "./crosssection";
 import type { Survey } from "./survey";
 
-// Heights in metres above sea level, from the GSI elevation tiles.
+// Metres above sea level, from the GSI elevation tiles.
 export const LAKE = 830.5;
-export const ABUTMENTS = [837.75, 838.42];
 export const WATER_Y = -0.36;
-const FLAT = 20; // level run beside each junction before the ramp starts
 
 export type Path = {
   id: string;
@@ -65,20 +63,18 @@ export function makePath(id: string, pts: T.Vector3[], closed = false): Path {
     lengthM,
     sections: legacySections(id, lengthM),
   };
-  if (id === "bridge") path.slopes = crossfalls(path);
+  if (id === "bridge" || id === "stub-south") path.slopes = crossfalls(path);
   return path;
 }
 
-/** Raise the bridge path to the measured deck heights. */
-export function raiseDeck(
-  pts: T.Vector3[],
-  abutments: number[][],
-  measured = false, // the approaches already carry surveyed heights
-) {
+/**
+ * Lay the bridge deck, already lifted to the scanned heights, just over the
+ * roads it meets. Returns the distance along it and that of its abutments.
+ */
+export function raiseDeck(pts: T.Vector3[], abutments: number[][]) {
   const s = [0];
   for (let i = 1; i < pts.length; i++)
     s.push(s[i - 1] + flat(pts[i - 1], pts[i]));
-  const total = s[s.length - 1];
   const at = abutments.map(([x, z]) => {
     let best = 0;
     const p = new T.Vector3(x, 0, z);
@@ -87,27 +83,7 @@ export function raiseDeck(
     });
     return s[best];
   });
-  const [north, south] = ABUTMENTS.map((h) => h - LAKE + WATER_Y);
-  const ease = (t: number) => {
-    const u = Math.min(1, Math.max(0, t));
-    return u * u * (3 - 2 * u);
-  };
-  pts.forEach((p, i) => {
-    const d = s[i];
-    if (measured && (d < at[0] || d > at[1])) {
-      p.y += 0.012;
-      return;
-    }
-    p.y =
-      0.012 +
-      (d < at[0]
-        ? north * ease((d - FLAT) / (at[0] - FLAT))
-        : d > at[1]
-          ? south * ease((total - FLAT - d) / (total - FLAT - at[1]))
-          : north +
-            ((south - north) * (d - at[0])) / (at[1] - at[0]) +
-            CAMBER * Math.sin((Math.PI * (d - at[0])) / (at[1] - at[0])) ** 2);
-  });
+  for (const p of pts) p.y += 0.012;
   return { s, at };
 }
 
@@ -616,8 +592,6 @@ export function signalApproaches(
     ),
   ];
 }
-
-export const CAMBER = 1.8; // crest above the straight line between abutments
 
 /**
  * Girder depth along the deck: shallow at mid-span and the abutments, deep

@@ -498,7 +498,9 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
   for (let [x, z] of map.homes)
     if (
       safe(x, z) &&
-      !gate.covered(x, z) &&
+      // The mapped house at the south junction stands on level land above the
+      // ring, which falls away beside it: no hillside.
+      (!gate.covered(x, z) || flat(vec(x, 0, z), centers[1]) < 60) &&
       !southCovered(x, z) &&
       Math.abs(z) < 2600 &&
       !(x > -490 && x < -320 && z > -400 && z < -210)

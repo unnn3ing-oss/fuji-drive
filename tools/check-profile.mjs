@@ -34,7 +34,7 @@ const bridge = makePath(
   span.getSpacedPoints(Math.ceil(span.getLength() / 3)),
 );
 lift(bridge.pts, profile.paths.bridge);
-raiseDeck(bridge.pts, map.abutments, true);
+raiseDeck(bridge.pts, map.abutments);
 const paths = [ring, bridge, ...links];
 
 // The signed bank changes gradually, including over the closed seam.
@@ -65,6 +65,8 @@ for (const path of [ring, bridge]) {
       assert.ok(Math.abs(measured.leftSlope) < 8);
       assert.ok(Math.abs(measured.rightSlope) < 8);
     } else assert.ok(slope.crownPercent >= 0 && slope.crownPercent <= 2);
+    // The two ends of the bridge are no neighbours.
+    if (!path.closed && !j) continue;
     for (const w of [-3.7, 3.7]) {
       const delta = (k) => roadPoint(path, k, w).y - path.pts[k].y;
       if (!measured) assert.ok(Math.abs(delta(i)) <= 0.148001);
@@ -90,7 +92,17 @@ const ys = ring.pts.map((p) => p.y);
 const relief = Math.max(...ys) - Math.min(...ys);
 assert(relief > 5 && relief < 30, "relief " + relief);
 for (const path of paths) {
-  assert(steepest(path.pts, path.closed) < 0.075, "grade on " + path.id);
+  // The ring leaves the south junction at 7.8 % by the road scan, over 0.234 m
+  // between readings 3 m apart. Everywhere else the estimate keeps to 7 %.
+  const scanned = (p) => path === ring && flat(p, centers[1]) < 60;
+  path.pts.forEach((p, i) => {
+    if (!i && !path.closed) return;
+    const q = path.pts.at(i - 1);
+    assert(
+      Math.abs(p.y - q.y) / (flat(p, q) || 1) < (scanned(p) ? 0.082 : 0.075),
+      `grade on ${path.id} at ${i}`,
+    );
+  });
   assert(
     path.pts.every((p) => p.y > WATER_Y + 0.8),
     "under water: " + path.id,
