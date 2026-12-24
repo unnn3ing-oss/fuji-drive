@@ -1,11 +1,10 @@
 // Stretches of the ring laid out from the prefecture's road scan, by
-// tools/survey_trace.py. A place in a stretch is `s` metres along the painted
+// tools/survey_trace.py, and loaded with the map from public/ring-survey.json. A place in a stretch is `s` metres along the painted
 // centre line from its first vertex and `w` metres to the left of it. Over
 // `blendM` metres at both ends the survey fades into the estimated road, so
 // everything outside a stretch stays exactly as it was. No rendering here, so
 // Node can test it.
 import * as T from "three/webgpu";
-import data from "./road-data/ring-survey.json" with { type: "json" };
 import { rise, type Crossfall } from "./crossfall";
 import {
   LEGACY_HALF_WIDTH,
@@ -46,7 +45,6 @@ export type Stretch = {
   verges: number[][][];
   mouths: Mouth[];
 };
-export const STRETCHES = data.stretches as unknown as Stretch[];
 
 // Columns of a stretch's rows.
 const ROW = {
@@ -137,7 +135,7 @@ export function locate(stretch: Stretch, x: number, z: number) {
 }
 
 /** Move the ring's points onto the surveyed line and height, in place. */
-export function surveyRing(pts: T.Vector3[], stretches = STRETCHES): Survey {
+export function surveyRing(pts: T.Vector3[], stretches: Stretch[]): Survey {
   const rows: Survey["rows"] = pts.map(() => undefined);
   const runs: Survey["runs"] = [];
   for (const stretch of stretches) {

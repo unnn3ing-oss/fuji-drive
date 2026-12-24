@@ -32,7 +32,11 @@ const { SPECS, extent } = await import("../src/vehicles.ts");
 const read = (name) => JSON.parse(readFileSync("public/" + name));
 const map = read("world.json"),
   profile = read("profile.json");
-const { ring, links, centers } = roadNetwork(map, profile);
+const { ring, links, centers } = roadNetwork(
+  map,
+  profile,
+  read("ring-survey.json").stretches,
+);
 const span = new CatmullRomCurve3(
   map.bridge.map(([x, z]) => new Vector3(x, 0, z)),
 );

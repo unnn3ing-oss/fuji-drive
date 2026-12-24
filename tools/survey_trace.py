@@ -1,6 +1,6 @@
 """Turn a straightened scan and its hand trace into the game's survey data.
 
-Usage: python3 -I tools/survey_trace.py <strip.npz> <trace.json> src/road-data/ring-survey.json
+Usage: python3 -I tools/survey_trace.py <strip.npz> <trace.json> public/ring-survey.json
 
 The paint is found in the ground intensity within 0.35 m of the hand trace, the
 kerb in the height, and heights are medians of small patches. Places are then

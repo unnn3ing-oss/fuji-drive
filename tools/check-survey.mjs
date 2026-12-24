@@ -22,10 +22,10 @@ const read = (name) => JSON.parse(readFileSync(name));
 const map = read("public/world.json"),
   profile = read("public/profile.json"),
   // Read here as well, so that a fault in survey.ts cannot hide itself.
-  book = read("src/road-data/ring-survey.json");
+  book = read("public/ring-survey.json");
 const LINE = 0.3, // metres, for the centre line and the kerbs
   HEIGHT = 0.1;
-const { ring, links, centers } = roadNetwork(map, profile),
+const { ring, links, centers } = roadNetwork(map, profile, book.stretches),
   { ring: before } = roadNetwork(map, profile, []);
 const n = ring.pts.length;
 const SOURCES = new Set(["mms", "lp+ortho", "estimated"]);

@@ -36,7 +36,13 @@ import { hillFoot, northJunction } from "./north";
 import { route137, route137Layout } from "./route137";
 import { NO_PASSING, NORTH_STOPS, NORTH, LAKESIDE, span } from "./rules";
 import { pavers } from "./bridgework";
-import { edgeLineAt, inSurvey, placeAt, sideNodes } from "./survey";
+import {
+  edgeLineAt,
+  inSurvey,
+  placeAt,
+  sideNodes,
+  type Stretch,
+} from "./survey";
 import { sidewalkGeometry, surveyPaint, walkAreas } from "./sidewalks";
 import * as T from "three/webgpu";
 import { terrain, farHeight } from "./terrain";
@@ -50,7 +56,14 @@ export function box(parent, w, h, d, x, y, z, color) {
   parent.add(m);
   return m;
 }
-export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
+export function build(
+  scene,
+  map,
+  dem,
+  profile: Profile,
+  ground: ArrayBuffer,
+  stretches: Stretch[],
+) {
   scene.add(terrain(new Uint16Array(dem)));
   const lake = new T.Shape(map.lake.map(([x, z]) => new T.Vector2(x, -z)));
   const water = new T.Mesh(
@@ -79,7 +92,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
   land.position.y = -0.5;
   land.userData.far = true;
   scene.add(land);
-  const { curve, ring, links, centers } = roadNetwork(map, profile);
+  const { curve, ring, links, centers } = roadNetwork(map, profile, stretches);
   const { pts, side } = ring,
     n = pts.length,
     at = (i) => pts[(i + n) % n];

@@ -1,6 +1,5 @@
 import { crossfalls, rise } from "./crossfall";
 import {
-  STRETCHES,
   lengthOf,
   nearSurvey,
   onSurvey,
@@ -10,6 +9,7 @@ import {
   surveyRing,
   surveySections,
   surveySlopes,
+  type Stretch,
 } from "./survey";
 import { fromSouth, northAt, northShift, SOUTH } from "./rules";
 // Road heights and the ground around them, from tools/elevation.py. No
@@ -73,7 +73,7 @@ export function roadNetwork(
     edges: { id: string; pts: number[][] }[];
   },
   profile: Profile,
-  stretches = STRETCHES, // none for the estimated road alone
+  stretches: Stretch[], // none for the estimated road alone
 ) {
   const vec = ([x, z]: number[]) => new T.Vector3(x, 0, z);
   const curve = new T.CatmullRomCurve3(map.road.map(vec), true);
