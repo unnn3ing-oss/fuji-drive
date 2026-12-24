@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
-import { CatmullRomCurve3, Vector3 } from "three/webgpu";
+import { CatmullRomCurve3, Raycaster, Scene, Vector3 } from "three/webgpu";
 // The sources import each other without extensions, as the bundler allows.
 registerHooks({
   resolve: (name, context, next) =>
@@ -282,6 +282,87 @@ const deck = bridge.pts.reduce((a, b) =>
   Math.hypot(b.x - ux, b.z - uz) < Math.hypot(a.x - ux, a.z - uz) ? b : a,
 );
 assert(deck.y - cut.height(ux, uz) > 4, "headroom under the south span");
+
+// Portals and linings meet the banked road: nothing stands in the opening, and
+// no daylight shows under a wall. The scenery itself is built, textures aside.
+globalThis.document = {
+  createElement: () => ({
+    getContext: () => ({
+      createImageData: (w, h) => ({ data: new Uint8Array(w * h * 4) }),
+      putImageData() {},
+    }),
+  }),
+};
+const { scenery } = await import("../src/scenery.ts");
+const { group } = scenery(
+  new Scene(),
+  paths,
+  (p) => closest([p.x, p.z]),
+  () => false,
+  model,
+  grid,
+);
+group.updateMatrixWorld(true);
+const solid = group.children.filter((o) => !o.isInstancedMesh);
+/** Distance to the first surface along a level ray, if within reach. */
+function hit(from, towards, reach) {
+  const ray = new Raycaster(from, towards.clone().normalize(), 0, reach);
+  const meshes = solid.flatMap((o) => (o.isMesh ? [o] : o.children));
+  return ray.intersectObjects(
+    meshes.filter((o) => o.isMesh && !o.isInstancedMesh),
+    false,
+  )[0]?.distance;
+}
+const faults = [];
+TUNNELS.forEach((portals, t) => {
+  const [a, b] = portals.map(closest).sort((m, n) => m - n);
+  for (const [i, inward] of [
+    [a, 1],
+    [b, -1],
+  ]) {
+    const way = ring.side[i].clone().cross(new Vector3(0, 1, 0));
+    if (way.dot(ring.pts[i + inward].clone().sub(ring.pts[i])) < 0)
+      way.negate();
+    const across = (w, y) =>
+      ring.pts[i]
+        .clone()
+        .addScaledVector(ring.side[i], w)
+        .setY(y)
+        .addScaledVector(way, -0.5);
+    for (let w = -4.6; w <= 4.61; w += 0.2)
+      for (const up of [0.01, 0.1, 1, 2]) {
+        const y = roadPoint(ring, i, w).y + up;
+        if (hit(across(w, y), way, 1) !== undefined)
+          faults.push(`tunnel ${t} row ${i}: blocked at ${w.toFixed(1)}`);
+      }
+    for (const s of [-1, 1])
+      for (let w = 4.8; w <= 8.4; w += 0.4) {
+        const q = across(s * w, 0);
+        const y =
+          w < 5.5
+            ? roadPoint(ring, i, s * w).y - 0.03
+            : model.height(q.x, q.z) + 0.01;
+        const d = hit(q.setY(y), way, 0.51);
+        if (d === undefined)
+          faults.push(`tunnel ${t} row ${i}: gap under wall at ${s * w}`);
+      }
+  }
+  for (let i = a; i <= b; i++)
+    for (const s of [-1, 1]) {
+      // Off the row itself, where a ray could slip along a seam.
+      const from = roadPoint(ring, i, s * 4.4)
+        .lerp(roadPoint(ring, i === b ? i - 1 : i + 1, s * 4.4), 0.1)
+        .add(new Vector3(0, -0.03, 0));
+      if (hit(from, ring.side[i].clone().multiplyScalar(s), 0.6) === undefined)
+        faults.push(`tunnel ${t} row ${i}: gap under lining, side ${s}`);
+    }
+});
+assert.equal(
+  faults.length,
+  0,
+  `${faults.length} portal faults in ${new Set(faults.map((f) => f.split(":")[0])).size} rows, e.g. ` +
+    faults.filter((_, k) => k % 40 === 0).join("; "),
+);
 
 console.log("profile ok", {
   relief: +relief.toFixed(1),
