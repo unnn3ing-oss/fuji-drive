@@ -360,18 +360,16 @@ export function walkAreas(path: Path): number[][][] {
   const out: number[][][] = [];
   for (const { stretch } of path.survey?.runs ?? []) {
     const edge = (name: SideName) =>
-      stationsOf(stretch)
-        .filter((s) => s % 3 === 0 || s === lengthOf(stretch))
-        .map((s) => {
-          const place = placeAt(path, stretch, s);
-          const { x, z } = onSurvey(
-            path,
-            place,
-            sideNodes(path, place, name).outer[0],
-            0,
-          );
-          return [x, z];
-        });
+      stationsOf(stretch).map((s) => {
+        const place = placeAt(path, stretch, s);
+        const { x, z } = onSurvey(
+          path,
+          place,
+          sideNodes(path, place, name).outer[0],
+          0,
+        );
+        return [x, z];
+      });
     out.push([...edge("left"), ...edge("right").reverse()]);
     for (const m of stretch.mouths)
       out.push(

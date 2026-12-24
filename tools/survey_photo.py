@@ -184,10 +184,24 @@ def points_near(s, w, ds, dw):
     return np.stack([q[:, 0] - u, q[:, 1] - v, q[:, 2]], 1), "lp"
 
 
+def lip(s, w, sign):
+    """Height of the kerb's top where the road scan shows it: the airborne points
+    miss a kerb that stands above the walk behind it."""
+    q, kind = points_near(s, w + sign * 0.1, 0.4, 0.3)
+    if kind != "mms":
+        return np.nan
+    c = np.floor(q[:, 1] / CELL)
+    y = q[:, 2] - centre_y(s) - grade(s) * q[:, 0]
+    return max(np.median(y[c == k]) for k in np.unique(c) if (c == k).sum() > 4)
+
+
 fine = np.arange(START, TOTAL + 0.5, 1.0)
 levels, kinds = [], []
-for s in fine:
+# Only the road between its lines, not what rises beside a narrow one.
+inside = [np.minimum(2.9, abs(curve(trace["road"][k], fine)) - 0.1) for k in ("leftLine", "rightLine")]
+for j, s in enumerate(fine):
     q, kind = points_near(s, 0, 3, 2.9)
+    q = q[(q[:, 1] < inside[0][j]) & (q[:, 1] > -inside[1][j])]
     m = np.stack([np.ones(len(q)), q[:, 0], np.maximum(q[:, 1], 0), np.minimum(q[:, 1], 0)], 1)
     ok = abs(q[:, 2] - np.median(q[:, 2])) < 0.5
     for _ in range(5):
@@ -308,7 +322,15 @@ for side, sign in (("left", 1), ("right", -1)):
     gutter = settle(gutter, plane[side] * kerb)
     # The kerb's face shows only as a step in the airborne points: a mean of
     # some metres, never more than a whole kerb.
-    rise = settle(found["top"] - gutter, np.zeros(len(stations)), 3)
+    rise = found["top"] - gutter
+    seen = np.array([np.nan if o else lip(s, w, sign) for s, w, o in zip(stations, kerb, free)]) - gutter
+    seen[(seen < 0.04) | (seen > 0.24)] = np.nan
+    shown = ~np.isnan(seen)
+    # Beside a walk the airborne points give the walk, not the kerb. Where the
+    # road scan shows it, at both ends, it stands a full kerb above the gutter.
+    beside = np.array([within(walks, s) for s in stations])
+    rise = np.where(beside, np.fmax(rise, trace["kerbM"]), rise)
+    rise = settle(np.where(shown, seen, rise), np.zeros(len(stations)), 1.5 if shown.mean() > 0.9 else 2)
     rise = np.clip(rise, 0, 0.2)
     if t.get("lift") is not None:  # by hand, where shrubs or rails hide it
         for a, b, y in t["lift"]:
@@ -331,7 +353,7 @@ for side, sign in (("left", 1), ("right", -1)):
             v[:-1] += over
             v[1:] -= over
     # Nor a cliff between neighbours a hand's breadth apart.
-    inner = np.clip(inner, top - 0.08, top + 0.08)
+    inner = np.clip(inner, top - 0.2, top + 0.08)
     sides[side] = {
         "columns": ["kerb", "gutter", "top", "inner", "back", "backHeight", "outer", "outerHeight", "farHeight", "seen"],
         "rows": np.column_stack([kerb.round(2), gutter.round(3), top.round(3), inner.round(3), back.round(2),
