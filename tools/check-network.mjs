@@ -72,6 +72,75 @@ const radius = (p, i) => {
 for (let i = 1; i < bridgeData.pts.length - 1; i++)
   assert(radius(bridgeData.pts, i) >= 8, "bridge turn at " + i);
 
+// Junction surfaces are far from most of what asks about them. A place outside
+// an outline's bounds is turned down without reading the outline, and the
+// answer is the one the outline itself gives, up to and on its edges.
+{
+  let reads = 0;
+  const counted = (outline) =>
+    outline.map((p) => ({
+      0: p[0],
+      1: p[1],
+      *[Symbol.iterator]() {
+        reads++;
+        yield* p;
+      },
+    }));
+  const outlines = [NORTH.pad, NORTH.gore, NORTH.widen, ...NORTH.fill];
+  const on = roadway([], outlines.map(counted));
+  const plain = (x, z, margin) =>
+    outlines.some(
+      (o) =>
+        inPolygon(x, z, o) ||
+        (margin > 0 &&
+          o.some(([a, b], i) => {
+            const [c, d] = o[(i + 1) % o.length],
+              u = c - a,
+              v = d - b;
+            const t = Math.min(
+              1,
+              Math.max(0, ((x - a) * u + (z - b) * v) / (u * u + v * v || 1)),
+            );
+            return Math.hypot(x - a - u * t, z - b - v * t) < margin;
+          })),
+    );
+  reads = 0;
+  assert.equal(on(north.x - 2000, north.z, 5), false);
+  assert.equal(reads, 0, "a far place reads the outlines");
+  let inside = 0,
+    asked = 0;
+  const same = (x, z, margin) => {
+    const want = plain(x, z, margin);
+    assert.equal(on(x, z, margin), want, `paving at ${x}, ${z}, ${margin}`);
+    asked++;
+    inside += +want;
+  };
+  for (const o of outlines) {
+    const xs = o.map((p) => p[0]),
+      zs = o.map((p) => p[1]);
+    const [x0, x1, z0, z1] = [
+      Math.min(...xs),
+      Math.max(...xs),
+      Math.min(...zs),
+      Math.max(...zs),
+    ];
+    for (const margin of [-0.5, 0, 0.6, 4]) {
+      for (let i = -4; i <= 44; i++)
+        for (let j = -4; j <= 44; j++)
+          same(x0 + ((x1 - x0) * i) / 40, z0 + ((z1 - z0) * j) / 40, margin);
+      // Just inside and just outside the margin round every corner.
+      for (const [x, z] of o)
+        for (const d of [-1.001, -0.999, 0, 0.999, 1.001])
+          for (const [u, v] of [
+            [d, 0],
+            [0, d],
+          ])
+            same(x + u * margin, z + v * margin, margin);
+    }
+  }
+  assert(inside > 1000 && asked - inside > 1000);
+}
+
 // Stops keep their distance to the road
 const stops = [
   [-384, -321, 89.63],
