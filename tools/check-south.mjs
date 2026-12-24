@@ -92,10 +92,12 @@ for (const [id, places] of Object.entries(scan.paths)) {
       // Nothing lies beyond the last row of the stub.
       if (y === undefined && flat({ x: at[0], z: at[1] }, stub.pts.at(-1)) < 1)
         return;
+      // A hole is a failure of its own; NaN would let a later reading hide it.
+      if (y === undefined) return problems.push(`${id} no road at ${at}`);
       const error = Math.abs(y - toY(scan.base + reading / 100));
       if (across !== w) return (aside = Math.max(aside, error));
       count++;
-      if (!(error <= off)) [off, where] = [error, at];
+      if (error > off) [off, where] = [error, at];
     });
   }
   console.log(id, { places: count, off, aside, where });
