@@ -1,7 +1,8 @@
 """Rebuild the two bridge junctions in public/world.json from OSM.
 
 Usage: python3 tools/network.py <directory holding the OSM extracts>
-Only the north junction of the ring and the bridge path change.
+Only the north junction of the ring, the bend by the museum of art and the
+bridge path change.
 """
 import glob, json, math, sys, xml.etree.ElementTree as ET
 import pyproj
@@ -24,6 +25,17 @@ for file in glob.glob(sys.argv[1] + "/osm*"):
 LEG = [[1620.2, 548], [1623.3, 554.5], [1624.2, 560.5], [1624.0, 566.2], [1622.5, 571.5], [1619.0, 575.2], [1615.2, 578.0]]
 SLIP = [[1622.2, 543.6], [1628.2, 545.6], [1632.4, 550.3], [1634.8, 555.6], [1635.9, 561.6], [1634.6, 567.4], [1630.6, 572.6], [1624.2, 576.4], [1617, 579.6]]
 BYPASS = [[1654.8, 522.0], [1648.6, 540.0], [1644.6, 550.0], [1641.8, 557.0], [1640.6, 564.0], [1637.2, 569.3], [1631.2, 573.0], [1624.2, 576.4], [1617, 579.6]]
+# The S-bend of old Route 21 by the museum of art, from the museum's signal to
+# Route 137: OSM ways 92868930, 1071372766 and 877534456, both carriageways'
+# places where they are divided. Three points were put between to keep the count.
+MUSEUM = [
+    [1982.2, 132.0], [1988.5, 152.0], [1994.8, 172.0], [1997.7, 182.2], [1999.4, 189.8], [2000.0, 196.8], [1999.5, 202.1],
+    [1997.4, 208.2], [1993.8, 213.4], [1989.4, 217.8], [1983.7, 221.3], [1976.4, 224.4], [1963.2, 229.3], [1950.0, 234.2],
+    [1944.0, 236.9], [1937.7, 240.3], [1932.2, 244.7], [1927.7, 248.8], [1923.0, 254.5], [1920.8, 260.2], [1919.9, 266.3],
+    [1920.0, 273.1], [1921.2, 281.7], [1919.8, 288.5], [1918.7, 294.1], [1916.1, 300.1], [1913.7, 305.2], [1911.2, 309.5],
+    [1907.1, 314.4], [1901.7, 319.6], [1889.6, 328.0], [1881.4, 332.5], [1874.2, 337.7], [1863.4, 341.1], [1852.6, 344.5],
+    [1835.2, 349.9], [1816.5, 356.0],
+]
 
 
 def way(i):
@@ -46,6 +58,10 @@ SOUTH_CURVE = [[1128.8, 1184.5], [1111.4, 1208.9], [1097.0, 1229.3], [1085.1, 12
 if SOUTH_CURVE[0] not in bridge:
     bridge = bridge[:-1] + SOUTH_CURVE + [south]
 road[road.index(north) + 1 : road.index(slip_end)] = LEG
+a, b = road.index(MUSEUM[0]), road.index(MUSEUM[-1])
+if road[a : b + 1] != MUSEUM:
+    assert b - a + 1 == len(MUSEUM), "the counts below hang on it"
+    road[a : b + 1] = MUSEUM
 bypass = way("109405226")
 bypass = bypass[: bypass.index([1657.3, 514.6]) + 1] + BYPASS + [slip_end]
 

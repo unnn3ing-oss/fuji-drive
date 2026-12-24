@@ -30,7 +30,10 @@ lake = linemerge(
 print(lake.bounds, lake.is_ring)
 g = nx.Graph()
 homes = []
-for t, ns in ways.values():
+# The museum of art's drive cuts off the S-bend of old Route 21 and is not a
+# public road. tools/network.py keeps the bend's own line.
+DRIVES = {"1073263844"}
+for id, (t, ns) in ways.items():
     if "building" in t and all(n in nodes for n in ns):
         p = Polygon([nodes[n] for n in ns]).centroid
         homes.append([round(p.x), round(p.y)])
@@ -47,6 +50,7 @@ for t, ns in ways.values():
             "service",
         ]
         or t.get("access") == "private"
+        or id in DRIVES
     ):
         continue
     for a, b in zip(ns, ns[1:]):
