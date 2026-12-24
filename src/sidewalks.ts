@@ -5,7 +5,7 @@
 // carries the car, the walker and the ground below.
 import * as T from "three/webgpu";
 import type { Path } from "./network";
-import { LINES, WHITE, roadPaint } from "./roadpaint";
+import { LINES, WHITE, YELLOW, roadPaint } from "./roadpaint";
 import type { Point } from "./rules";
 import {
   edgeLineAt,
@@ -84,8 +84,16 @@ function mouthPoint(
   const w = lerp(outer[0], end[0], out) - (m.side === "left" ? under : -under);
   return { p: onSurvey(path, place, w), u: s, v: w };
 }
-const mouthSteps = (m: Mouth) =>
-  Math.ceil(Math.max(1, m.near[1] - m.near[0], m.far[1] - m.far[0]));
+/** Parts of the way along a mouth: every metre, and every row of the walk. */
+function mouthSteps({ near: [a, b], far: [c, d] }: Mouth) {
+  const askew = Math.max(Math.abs(c - a), Math.abs(d - b)) > 3;
+  const n = Math.ceil(Math.max(1, b - a, d - c) * (askew ? 2 : 1));
+  const out = Array.from({ length: n + 1 }, (_, i) => i / n);
+  for (let s = Math.ceil(a); s < b; s++) out.push((s - a) / (b - a));
+  return out
+    .sort((p, q) => p - q)
+    .filter((t, i, all) => !i || t - all[i - 1] > 1e-6);
+}
 
 /** With an index, as the colliders expect. */
 function indexed(g: T.BufferGeometry) {
@@ -158,20 +166,28 @@ export function sidewalkGeometry(path: Path) {
           list: ReturnType<typeof sheet>,
           from: keyof SideNodes,
           to: keyof SideNodes,
-        ) => lay(list, left, a.at[from], b.at[from], b.at[to], a.at[to]);
+        ) => {
+          // Grass continues the pattern of the land around it.
+          const [p, q, r, o] = [a.at[from], b.at[from], b.at[to], a.at[to]].map(
+            (v) => (list === parts.bed ? { ...v, u: v.p.x, v: v.p.z } : v),
+          );
+          lay(list, left, p, q, r, o);
+        };
         const walk = within(side.walks, s);
         // Where the kerb swings away into another road there is no gutter.
         const wide = Math.abs(a.nodes.foot[0] - a.nodes.edge[0]) > 0.3;
         // Past the kerb's end the side road's own asphalt runs through.
-        const open = s > side.kerbEnd;
+        const open = within(side.open, s),
+          grass = within(side.grass, s);
         strip(wide || open ? parts.asphalt : parts.gutter, "edge", "foot");
         if (!open) {
           lay(parts.gutter, left, a.lip, b.lip, b.fold, a.fold);
           lay(parts.gutter, left, a.fold, b.fold, b.rim, a.rim);
         }
         strip(parts.kerb, "foot", "top");
-        const floor =
-          !walk || open
+        const floor = grass
+          ? parts.bed
+          : !walk || open
             ? parts.asphalt
             : within(side.decks, s) || within(side.grey, s)
               ? parts.grey
@@ -226,21 +242,19 @@ export function sidewalkGeometry(path: Path) {
     });
     for (const m of [...stretch.mouths, ...lawns]) {
       const list = "grass" in m ? parts.bed : parts.asphalt;
-      const steps = mouthSteps(m),
+      const along = mouthSteps(m),
+        steps = along.length - 1,
         left = m.side === "left",
-        OUT = 4;
-      const grid = Array.from({ length: steps + 1 }, (_, i) =>
-        Array.from({ length: OUT + 1 }, (_, j) => {
+        // More rows where it runs off askew, to stay on the land's shape.
+        skew = Math.max(...[0, 1].map((k) => Math.abs(m.far[k] - m.near[k]))),
+        count = Math.min(12, Math.max(4, Math.ceil(skew * 1.5))),
+        rows = [0, ...Array.from({ length: count + 1 }, (_, j) => j / count)],
+        OUT = rows.length - 1;
+      const grid = along.map((t) =>
+        rows.map((out, j) => {
           // The near edge tucks under the walk's, whose corners lie elsewhere.
-          const v = mouthPoint(
-            path,
-            stretch,
-            m,
-            i / steps,
-            j / OUT,
-            j ? 0 : 0.15,
-          );
-          if (!j) v.p.y -= 0.008;
+          const v = mouthPoint(path, stretch, m, t, out, j ? 0 : 0.15);
+          if (j < 2) v.p.y -= 0.008;
           // Continues the pattern of the land around it.
           return "grass" in m ? { p: v.p, u: v.p.x, v: v.p.z } : v;
         }),
@@ -283,7 +297,7 @@ export function sidewalkGeometry(path: Path) {
         for (let k = 0; k < n; k++)
           rim.push({ s: lerp(s, u, k / n), w: lerp(w, v, k / n) });
       });
-      const points = rim.map(({ s, w }) => {
+      const raised = ([s, w]: number[]) => {
         const place = placeAt(path, stretch, s),
           name = w > 0 ? "left" : "right";
         const { kerb, inner, back } = sideNodes(path, place, name);
@@ -299,18 +313,30 @@ export function sidewalkGeometry(path: Path) {
           v: w,
         });
         return { top: at(high), foot: at(low - 0.05) };
-      });
-      const flat = rim.map(({ s, w }) => new T.Vector2(s, w));
-      const clockwise = T.ShapeUtils.isClockWise(flat);
-      for (const [a, b, c] of T.ShapeUtils.triangulateShape(flat, [])) {
-        // Offsets grow to the left, stations ahead: anticlockwise faces up.
-        const [p, q, r] = [a, b, c].map((k) => points[k].top);
-        const up =
-          (q.p.z - p.p.z) * (r.p.x - p.p.x) -
-            (q.p.x - p.p.x) * (r.p.z - p.p.z) >
-          0;
-        if (up) parts.bed.face(p, q, r);
-        else parts.bed.face(p, r, q);
+      };
+      const points = rim.map(({ s, w }) => raised([s, w]));
+      const clockwise = T.ShapeUtils.isClockWise(
+        rim.map(({ s, w }) => new T.Vector2(s, w)),
+      );
+      // Metre by metre, so that a long bed follows the road up and down.
+      const [low, high] = [Math.min, Math.max].map((f) =>
+        f(...rim.map((r) => r.s)),
+      );
+      for (let from = Math.floor(low); from < high; from++) {
+        const piece = slice(outline, 0, from, from + 1);
+        if (piece.length < 3) continue;
+        const flat = piece.map(([s, w]) => new T.Vector2(s, w)),
+          tops = piece.map((q) => raised(q).top);
+        for (const [a, b, c] of T.ShapeUtils.triangulateShape(flat, [])) {
+          // Offsets grow to the left, stations ahead: anticlockwise faces up.
+          const [p, q, r] = [a, b, c].map((k) => tops[k]);
+          const up =
+            (q.p.z - p.p.z) * (r.p.x - p.p.x) -
+              (q.p.x - p.p.x) * (r.p.z - p.p.z) >
+            0;
+          if (up) parts.bed.face(p, q, r);
+          else parts.bed.face(p, r, q);
+        }
       }
       points.forEach((a, i) => {
         const b = points[(i + 1) % points.length];
@@ -364,6 +390,33 @@ export function walkAreas(path: Path): number[][][] {
 }
 
 const PALE_BLUE = 0x9ccbe0;
+// Coloured paving, tints matched by eye to the aerial photo.
+const PAVING: Record<string, number> = { red: 0x8d6058, blue: 0x9fbccb };
+/** The part of a polygon of [s, w] between two values of one of them. */
+function slice(polygon: number[][], axis: number, from: number, to: number) {
+  for (const [at, sign] of [
+    [from, 1],
+    [to, -1],
+  ])
+    polygon = polygon.flatMap((a, i) => {
+      const b = polygon[(i + 1) % polygon.length],
+        u = (a[axis] - at) * sign,
+        v = (b[axis] - at) * sign;
+      const cross = a.map((c, k) => lerp(c, b[k], u / (u - v)));
+      return [...(u >= 0 ? [a] : []), ...(u >= 0 !== v >= 0 ? [cross] : [])];
+    });
+  return polygon;
+}
+/** Points no more than a metre apart, for paint to follow the road. */
+const fine = (points: number[][]) =>
+  points.flatMap((a, i) => {
+    if (!i) return [a];
+    const b = points[i - 1],
+      n = Math.max(1, Math.ceil(Math.hypot(a[0] - b[0], a[1] - b[1])));
+    return Array.from({ length: n }, (_, k) =>
+      a.map((v, c) => lerp(b[c], v, (k + 1) / n)),
+    );
+  });
 /** The paint of the surveyed stretches, dash by dash as measured. */
 export function surveyPaint(path: Path) {
   // Every place drawn is in a stretch, on the road or beside it.
@@ -372,7 +425,8 @@ export function surveyPaint(path: Path) {
     if (!near) throw new Error(`paint off the surveyed road at ${x},${z}`);
     return near.y;
   };
-  const paint = roadPaint(height, 0.023);
+  const paint = roadPaint(height, 0.023),
+    paving = roadPaint(height, 0.014);
   for (const { stretch } of path.survey?.runs ?? []) {
     const { paint: data } = stretch,
       total = lengthOf(stretch);
@@ -416,12 +470,57 @@ export function surveyPaint(path: Path) {
     for (const shape of [...data.hatch, ...data.marks])
       paint.polygon(shape.map(at), WHITE);
     for (const { barM, bars } of data.zebras)
-      for (const bar of bars) paint.line(bar.map(at), { width: barM });
+      for (const bar of bars) paint.line(fine(bar).map(at), { width: barM });
+    for (const { points, widthM, color } of data.lines)
+      paint.line(fine(points).map(at), {
+        width: widthM,
+        color: color === "yellow" ? YELLOW : WHITE,
+      });
+    for (const { at: tail, to, ways } of data.arrows) {
+      const [p, q] = [at(tail), at(to)];
+      paint.arrow(p, [q[0] - p[0], q[1] - p[1]], ways);
+    }
+    for (const { points, color } of data.areas) {
+      const [low, high] = [Math.min, Math.max].map((f) =>
+        f(...points.map((p) => p[0])),
+      );
+      for (let s = Math.floor(low); s < high; s++)
+        for (const [from, to] of [
+          [-11, 0],
+          [0, 11],
+        ]) {
+          const piece = slice(slice(points, 0, s, s + 1), 1, from, to);
+          paving.polygon(piece.map(at), PAVING[color]);
+        }
+    }
     for (const [a, b] of data.stopLines) paint.stopLine(at(a), at(b));
     for (const [s, w] of data.diamonds) {
       const [p, q] = [at([s - 1, w]), at([s + 1, w])];
       paint.diamond(at([s, w]), [q[0] - p[0], q[1] - p[1]]);
     }
   }
-  return paint.geometry();
+  return { paint: paint.geometry(), paving: paving.geometry() };
+}
+
+/** The characters painted on the surveyed stretches, one square each. */
+export function surveyLetters(path: Path) {
+  return (path.survey?.runs ?? []).flatMap(({ stretch }) =>
+    stretch.paint.texts.flatMap(({ text, at, direction, sizeM }) => {
+      const pitch = sizeM[1] / text.length;
+      return [...text].map((char, k) => {
+        const s = at[0] + direction * ((text.length - 1) / 2 - k) * pitch;
+        // Seen by the driver: top left, top right, bottom left, bottom right.
+        const corners = [1, -1].flatMap((up) =>
+          [1, -1].map((left) =>
+            onSurvey(
+              path,
+              placeAt(path, stretch, s + (direction * up * pitch * 0.85) / 2),
+              at[1] + (direction * left * sizeM[0]) / 2,
+            ),
+          ),
+        );
+        return { char, corners };
+      });
+    }),
+  );
 }

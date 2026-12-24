@@ -16,6 +16,7 @@ const { roadEdge, roadPoint, sectionAtPoint, laneAtPoint } =
 const { roadPavement } = await import("../src/roadside.ts");
 const { onSurvey, placeAt, sideNodes } = await import("../src/survey.ts");
 const { sidewalkGeometry, surveyPaint } = await import("../src/sidewalks.ts");
+const { route137Layout } = await import("../src/route137.ts");
 const { groundGeometry } = await import("../src/ground.ts");
 
 const read = (name) => JSON.parse(readFileSync(name));
@@ -28,6 +29,11 @@ const LINE = 0.3, // metres, for the centre line and the kerbs
 const { ring, links, centers } = roadNetwork(map, profile, book.stretches),
   { ring: before } = roadNetwork(map, profile, []);
 const n = ring.pts.length;
+// The stretches hold just these vertices of `road`, and no more.
+assert.deepEqual(
+  book.stretches.map((s) => s.vertices),
+  [[500, 577]],
+);
 const SOURCES = new Set(["mms", "lp+ortho", "estimated"]);
 for (const stretch of book.stretches) {
   assert(stretch.evidence.length && stretch.unseen, "labelled: " + stretch.id);
@@ -59,7 +65,23 @@ for (let i = 0; i < n; i++) {
   assert.equal(a, b, "cross section at " + i);
   assert.deepEqual(ring.slopes[i], before.slopes[i], "crossfall at " + i);
 }
-assert(outside > n - 125, "only the pilot stretch is surveyed");
+const covered = book.stretches.reduce((sum, s) => sum + s.rows.at(-1)[9], 0);
+assert(outside > n - covered / 3 - 11, "only the stretches are surveyed");
+/** The first piece of a stretch was traced to a painted centre line. */
+const pilot = (stretch, s) => s <= stretch.pieces[0].s[1];
+/** Values of a stretch's rows at s. */
+function row(stretch, s) {
+  const { rows, columns } = stretch;
+  const i = Math.max(
+      1,
+      rows.findIndex((r) => r[9] >= s),
+    ),
+    [a, b] = [rows[i - 1], rows[i]],
+    t = (s - a[9]) / (b[9] - a[9]);
+  return Object.fromEntries(
+    columns.map((name, k) => [name, a[k] + (b[k] - a[k]) * t]),
+  );
+}
 
 // The drawn paving: height at a place, from its triangles.
 const mesh = roadPavement(ring),
@@ -141,6 +163,27 @@ for (const stretch of book.stretches) {
   for (let i = 0; i < n; i++) {
     const at = ring.survey.rows[i];
     if (at?.stretch.id !== stretch.id || at.k < 1) continue;
+    // Traffic keeps to the middle of the traced through lanes.
+    const v = row(stretch, at.s);
+    for (const [direction, name] of [
+      [1, "left"],
+      [-1, "right"],
+    ]) {
+      const middle = (v[name + "In"] + v[name + "Out"]) / 2,
+        wide = Math.abs(v[name + "Out"] - v[name + "In"]);
+      const lane = laneAtPoint(
+        ring,
+        i,
+        direction,
+        direction > 0 ? "forward" : "backward",
+      );
+      assert(Math.abs(lane - middle) < 0.01, `lane at ${at.s}: ${lane}`);
+      const rough = stretch.provisional.some(
+        ({ s }) => at.s > s[0] - 1 && at.s < s[1] + 1,
+      );
+      assert(wide > (rough ? 1.9 : 2.2), `lane ${wide} wide at ${at.s}`);
+    }
+    if (!pilot(stretch, at.s)) continue;
     const [forward, backward] = sectionAtPoint(ring, i).lanes;
     assert(Math.abs(laneAtPoint(ring, i, 1) - forward.widthM / 2) < 1e-9);
     assert(Math.abs(laneAtPoint(ring, i, -1) + backward.widthM / 2) < 1e-9);
@@ -164,12 +207,48 @@ for (let i = 0; i < n; i++) {
   if (!ring.survey.rows[i] || !ring.survey.rows[(i + 1) % n]) continue;
   const j = (i + 1) % n;
   const [a, b, c] = [ring.pts[i - 1], ring.pts[i], ring.pts[j]];
-  assert(Math.abs(c.y - 2 * b.y + a.y) < 0.03, "kink in height at " + i);
   const bend = (c.x - b.x) * (b.z - a.z) - (c.z - b.z) * (b.x - a.x);
-  assert(Math.abs(bend) / 9 < 0.09, "kink in the line at " + i);
+  // A bend as traced is no kink: compare them per metre of road.
+  const { stretch, s, k } = ring.survey.rows[i];
+  const measured = k === 1 && !pilot(stretch, s);
+  const around = [-3, 0, 3].map((d) => row(stretch, s + d));
+  const crest = c.y - 2 * b.y + a.y,
+    [p, q, r] = around.map((v) => v.altitude);
+  assert(
+    Math.abs(crest) < 0.03 ||
+      (measured &&
+        Math.abs(crest) < 0.045 &&
+        Math.abs(crest - p + 2 * q - r) < 0.01),
+    `kink in height at ${i}: ${crest}, measured ${p - 2 * q + r}`,
+  );
+  const curved = ([p, q, r]) => {
+    const [u, v] = [
+      Math.hypot(q.x - p.x, q.z - p.z),
+      Math.hypot(r.x - q.x, r.z - q.z),
+    ];
+    const turn = (r.x - q.x) * (q.z - p.z) - (r.z - q.z) * (q.x - p.x);
+    return (2 * turn) / (u * v * (u + v));
+  };
+  const traced = measured ? curved(around) : 0;
+  assert(
+    Math.abs(bend) / 9 < 0.09 ||
+      (traced && Math.abs(curved([a, b, c]) - traced) < 0.006),
+    `kink in the line at ${i}: ${curved([a, b, c])}, traced ${traced}`,
+  );
   for (const sign of [-1, 1]) {
     const step = roadEdge(ring, j, sign) - roadEdge(ring, i, sign);
-    assert(Math.abs(step) < 0.15, `step in the edge at ${i}: ${step}`);
+    // Where the road widens as traced the edge follows it.
+    const name = sign > 0 ? "leftKerb" : "rightKerb",
+      next = ring.survey.rows[j];
+    const widened =
+      k === 1 && next.k === 1 && !pilot(stretch, s)
+        ? row(stretch, next.s)[name] - row(stretch, s)[name]
+        : 0;
+    assert(
+      Math.abs(step) < 0.15 ||
+        (Math.abs(step) < 0.65 && Math.abs(step - widened) < 0.02),
+      `step in the edge at ${i}: ${step}, traced ${widened}`,
+    );
     const e = roadPoint(ring, i, roadEdge(ring, i, sign)),
       f = roadPoint(ring, j, roadEdge(ring, j, sign));
     assert(Math.abs(f.y - e.y) < 0.25, `step in height at ${i}`);
@@ -235,12 +314,15 @@ for (const [name, g] of Object.entries(walks))
     g.attributes.position.array.every(Number.isFinite),
     "not a number in " + name,
   );
+// Route 137's second lane takes over where the survey ends.
+const wider = route137Layout(ring, centers[0]).slab();
 const drawn = overhead([
   ...near(soup(mesh)),
+  ...near(soup(wider)),
   ...Object.entries(walks).flatMap(([, g]) => soup(g)),
 ]);
-const paint = overhead(soup(surveyPaint(ring)));
-const surface = roadColliders([ring, ...links], centers, [walks.bed]);
+const paint = overhead(soup(surveyPaint(ring).paint));
+const surface = roadColliders([ring, ...links], centers, [walks.bed, wider]);
 const solid = overhead(
   near(
     [...surface.triangles].flatMap((i) => [
@@ -261,7 +343,7 @@ const { tiles } = groundGeometry(model, profile.grid, []);
 const land = overhead(near(tiles.flatMap((t) => t.land)));
 
 for (const stretch of book.stretches) {
-  const total = stretch.rows.at(-1).at(-1),
+  const total = stretch.rows.at(-1)[stretch.columns.indexOf("s")],
     [from, to] = stretch.exactM;
   let holes = 0,
     buried = -Infinity,
@@ -279,11 +361,21 @@ for (const stretch of book.stretches) {
         continue;
       }
       buried = Math.max(buried, (land(x, z) ?? -9) - top);
-      apart = Math.max(apart, Math.abs((solid(x, z) ?? -9) - top));
+      const under = solid(x, z) ?? solid(x + 0.01, z) ?? solid(x, z + 0.01);
+      apart = Math.max(apart, Math.abs((under ?? -9) - top));
       if (last !== undefined) step = Math.max(step, Math.abs(top - last));
       last = top;
       // The walker's feet, except on the beds, which stand above the walk.
-      assert(top - y < 0.45 && y - top < 0.06, `surface at ${s}, ${w}`);
+      // Round a corner a kerb's face runs askew between two metres, and may be
+      // met a hand's breadth earlier or later.
+      const fits = [0, -0.1, 0.1, -0.4, 0.4].some((d) => {
+        const { y } =
+          Math.abs(d) > 0.1
+            ? onSurvey(ring, placeAt(ring, stretch, s + d), w)
+            : onSurvey(ring, place, w + d);
+        return top - y < 0.45 && y - top < 0.06;
+      });
+      assert(fits, `surface at ${s}, ${w}: ${top - y}`);
     }
   }
   assert.equal(holes, 0, stretch.id + ": holes beside the road");
@@ -335,7 +427,7 @@ for (const stretch of book.stretches) {
 
   // The centre line's dashes lie where the scan has them.
   let wrong = 0;
-  for (let s = from; s < to; s += 0.1) {
+  for (let s = from; s < stretch.pieces[0].s[1] - 18; s += 0.1) {
     const { x, z } = onSurvey(ring, placeAt(ring, stretch, s), 0);
     const spans = stretch.paint.centre;
     if (spans.some((e) => e.some((v) => Math.abs(v - s) < 0.1))) continue;
@@ -347,6 +439,47 @@ for (const stretch of book.stretches) {
     if (!zebra && painted !== spans.some(([a, b]) => s > a && s < b)) wrong++;
   }
   assert.equal(wrong, 0, stretch.id + ": dashes out of place");
+  // Every other traced line is painted all along, and so are the bars.
+  const shown = ([s, w]) => {
+    const { x, z } = onSurvey(ring, placeAt(ring, stretch, s), w);
+    return paint(x, z) !== undefined;
+  };
+  let painted = 0;
+  const strokes = [
+    ...stretch.paint.lines.map((l) => l.points),
+    ...stretch.paint.zebras.flatMap((z) => z.bars),
+    ...stretch.paint.stopLines,
+  ];
+  for (const points of strokes)
+    points.slice(1).forEach((b, i) => {
+      const a = points[i];
+      if (Math.max(a[0], b[0]) > to) return;
+      for (const t of [0.25, 0.5, 0.75]) {
+        painted++;
+        const p = [0, 1].map((k) => a[k] + (b[k] - a[k]) * t);
+        assert(shown(p), `${stretch.id}: no paint at ${p}`);
+      }
+    });
+  // Between the dashes of the centre line there is none.
+  const dashes = stretch.paint.lines
+    .filter((l) => l.points.every(([, w]) => Math.abs(w) < 0.3))
+    .map(({ points }) => [points[0][0], points.at(-1)[0]])
+    .sort((a, b) => a[0] - b[0]);
+  let gaps = 0;
+  dashes.slice(1).forEach(([next], i) => {
+    const [, end] = dashes[i];
+    if (next - end < 3 || next - end > 7) return;
+    // Nor is a gap for a zebra one between dashes.
+    const zebra = stretch.paint.zebras.some(({ bars }) =>
+      bars.some((b) => b[0][0] < next && b[1][0] > end),
+    );
+    if (zebra) return;
+    gaps++;
+    for (let s = end + 0.15; s < next - 0.15; s += 0.2)
+      for (const w of [-0.1, 0, 0.1])
+        assert(!shown([s, w]), `${stretch.id}: paint in the gap at ${s}`);
+  });
+  assert(gaps > 12, `${stretch.id}: ${gaps} gaps between dashes`);
   Object.assign(report[stretch.id], {
     kerbTop: +kerb.toFixed(3),
     walkHeight: +Math.max(walk, rise).toFixed(3),
@@ -473,7 +606,10 @@ for (const stretch of book.stretches) {
   // The planting comes right up to the back of the kerb, as in the scan.
   const beds = overhead(soup(walks.bed));
   for (const outline of stretch.verges) {
-    const front = outline.filter(([, w]) => w > -4).map((p) => p[0]);
+    const middle = outline.reduce((sum, [, w]) => sum + w, 0) / outline.length;
+    const front = outline
+      .filter(([s, w]) => (pilot(stretch, s) ? w > -4 : w > middle))
+      .map((p) => p[0]);
     for (let s = Math.min(...front) + 0.5; s < Math.max(...front); s += 0.5) {
       const place = placeAt(ring, stretch, s),
         [kerb] = sideNodes(ring, place, "right").kerb;
@@ -486,9 +622,12 @@ for (const stretch of book.stretches) {
   for (const outline of stretch.verges) {
     const long = outline.map((p) => p[0]);
     for (let s = Math.min(...long) + 1; s < Math.max(...long) - 1; s += 0.5) {
-      const place = placeAt(ring, stretch, s);
+      const place = placeAt(ring, stretch, s),
+        near = pilot(stretch, s)
+          ? 3.3
+          : 0.1 - sideNodes(ring, place, "right").foot[0];
       const heights = [];
-      for (let w = 3.3; w < 5.2; w += 0.03) {
+      for (let w = near; w < near + (near === 3.3 ? 1.9 : 1.3); w += 0.03) {
         const { x, z } = onSurvey(ring, place, -w);
         heights.push(drawn(x, z));
       }
@@ -520,7 +659,7 @@ const old = overhead(
     ),
   ),
 );
-let gaps = 0;
+let bare = 0;
 for (const { from, to } of ring.survey.runs)
   for (const [a, b] of [
     [from - 2, from + 5],
@@ -531,9 +670,9 @@ for (const { from, to } of ring.survey.runs)
         for (let w = -9.9; w <= 9.9; w += 0.15) {
           const p = roadPoint(ring, i, w).lerp(roadPoint(ring, i + 1, w), t);
           if (old(p.x, p.z) !== undefined && solid(p.x, p.z) === undefined)
-            gaps++;
+            bare++;
         }
-if (gaps) faults.push(`${gaps} places without ground at the ends`);
+if (bare) faults.push(`${bare} places without ground at the ends`);
 assert.equal(faults.length, 0, "against the scan:\n" + faults.join("\n"));
 report.scan = Object.fromEntries(
   Object.entries(against).map(([k, v]) => [k, +v.toFixed(3)]),

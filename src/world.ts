@@ -33,7 +33,7 @@ import { markings } from "./markings";
 import { scenery } from "./scenery";
 import { southJunction, southCovered } from "./south";
 import { hillFoot, northJunction } from "./north";
-import { route137, route137Layout } from "./route137";
+import { glyphs, route137, route137Layout } from "./route137";
 import { NO_PASSING, NORTH_STOPS, NORTH, LAKESIDE, span } from "./rules";
 import { pavers } from "./bridgework";
 import {
@@ -43,7 +43,12 @@ import {
   sideNodes,
   type Stretch,
 } from "./survey";
-import { sidewalkGeometry, surveyPaint, walkAreas } from "./sidewalks";
+import {
+  sidewalkGeometry,
+  surveyLetters,
+  surveyPaint,
+  walkAreas,
+} from "./sidewalks";
 import * as T from "three/webgpu";
 import { terrain, farHeight } from "./terrain";
 export const vec = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
@@ -222,9 +227,12 @@ export function build(
     [walks.grey, tinted(0.55, 0.83, 1.1)],
     [walks.asphalt, asphalt],
     [walks.bed, new T.MeshBasicMaterial({ map: grass })],
-    [surveyPaint(ring), new T.MeshBasicMaterial({ vertexColors: true })],
+    ...Object.values(surveyPaint(ring)).map(
+      (g) => [g, new T.MeshBasicMaterial({ vertexColors: true })] as const,
+    ),
   ] as const)
     scene.add(new T.Mesh(geometry, material));
+  scene.add(roadLetters(surveyLetters(ring)));
   const besideWalk = roadway([], walkAreas(ring));
   const paint = markings(scene, ring, closest);
   // Centre line: white dashes, solid yellow where passing across is banned.
@@ -702,4 +710,32 @@ export function build(
     water,
     curve,
   };
+}
+
+/** Painted characters laid on the surveyed road. */
+function roadLetters(letters: ReturnType<typeof surveyLetters>) {
+  const chars = [...new Set(letters.map((l) => l.char))];
+  const position: number[] = [],
+    uv: number[] = [];
+  for (const { char, corners } of letters)
+    for (const k of [0, 2, 1, 1, 2, 3]) {
+      const { x, y, z } = corners[k];
+      position.push(x, y + 0.03, z);
+      uv.push((chars.indexOf(char) + (k % 2)) / chars.length, k < 2 ? 1 : 0);
+    }
+  const g = new T.BufferGeometry();
+  g.setAttribute("position", new T.Float32BufferAttribute(position, 3));
+  g.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
+  g.computeVertexNormals();
+  return new T.Mesh(
+    g,
+    new T.MeshBasicMaterial({
+      map: glyphs(chars.length ? chars : [" "]),
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
+    }),
+  );
 }

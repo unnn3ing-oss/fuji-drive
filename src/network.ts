@@ -210,10 +210,11 @@ export const STOP_LINE = 12; // metres before the junction node
 
 /** Cross section at a plan-distance station, including the closed-ring seam. */
 export function crossSectionAt(path: Path, s: number) {
-  const base = sectionAt(path.sections, s, path.closed)?.crossSection;
-  if (!base) return undefined;
+  const row = sectionAt(path.sections, s, path.closed);
+  if (!row) return undefined;
+  const base = row.crossSection;
   const section =
-    path.northStation === undefined
+    path.northStation === undefined || row.surveyed
       ? base
       : northApproach(base, northDistance(path, s));
   if (!path.slopes) return section;

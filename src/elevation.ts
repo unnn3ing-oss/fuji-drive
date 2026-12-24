@@ -91,6 +91,12 @@ export function roadNetwork(
   const survey = surveyRing(pts, stretches);
   const ring = makePath("ring", pts, true);
   ring.survey = survey;
+  const node = vec([map.nodes[0].x, map.nodes[0].z]);
+  const north = pts.reduce(
+    (best, p, i) => (flat(p, node) < flat(pts[best], node) ? i : best),
+    0,
+  );
+  ring.northStation = ring.stations[north];
   ring.sections = surveySections(ring, survey);
   const links = map.edges.map((edge) => {
     const c = new T.CatmullRomCurve3(edge.pts.map(vec));
@@ -107,12 +113,6 @@ export function roadNetwork(
         : pts.reduce((a, b) => (flat(b, c) < flat(a, c) ? b : a)).y;
     return c;
   });
-  const north = pts.reduce(
-    (best, p, i) =>
-      flat(p, centers[0]) < flat(pts[best], centers[0]) ? i : best,
-    0,
-  );
-  ring.northStation = ring.stations[north];
   ring.slopes = surveySlopes(crossfalls(estimated, centers), survey);
   return { curve, ring, links, centers };
 }

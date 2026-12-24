@@ -1,6 +1,8 @@
-// Stretches of the ring laid out from the prefecture's road scan, by
-// tools/survey_trace.py, and loaded with the map from public/ring-survey.json. A place in a stretch is `s` metres along the painted
-// centre line from its first vertex and `w` metres to the left of it. Over
+// Stretches of the ring laid out from the prefecture's road scan, its airborne
+// scan and its aerial photos, by tools/survey_trace.py and survey_photo.py, and
+// loaded with the map from public/ring-survey.json. A place in a stretch is `s`
+// metres along its reference line from its first vertex, which is the painted
+// centre line where there is one, and `w` metres to the left of it. Over
 // `blendM` metres at both ends the survey fades into the estimated road, so
 // everything outside a stretch stays exactly as it was. No rendering here, so
 // Node can test it.
@@ -10,24 +12,39 @@ import {
   LEGACY_HALF_WIDTH,
   type CrossSection,
   type Evidence,
+  type LaneSpec,
   type RoadSection,
+  northApproach,
 } from "./crosssection";
-import { LAKE, WATER_Y, roadEdge, type Path } from "./network";
+import { LAKE, WATER_Y, northDistance, roadEdge, type Path } from "./network";
 
 export type SideName = "left" | "right";
 export type Side = {
   rows: number[][]; // every metre, in the order of `columns`
-  kerbEnd: number; // the kerb stops there, at the mouth of a side road
+  open: number[][]; // without a kerb, at the mouths of side roads
   walks: number[][];
+  grass: number[][]; // no walk behind the edge of the road
   decks: number[][]; // paved in grey, on the small bridges
   grey: number[][];
 };
 export type Mouth = { side: SideName; near: number[]; far: number[] };
+/** One painted line; without a colour it is white. */
+export type PaintedLine = {
+  widthM: number;
+  color?: string;
+  points: number[][];
+};
+export type RoadText = {
+  text: string; // its first character lies farthest from the driver
+  at: number[]; // the middle
+  direction: number; // of the traffic that reads it, along the ring or against
+  sizeM: number[]; // across and along
+};
 export type Stretch = {
   id: string;
-  blendM: number;
+  blendM: number[]; // metres of the join at the start and at the end
   exactM: number[]; // where the survey counts in full
-  evidence: Evidence[];
+  evidence: (Evidence & { s?: number[] })[];
   rows: number[][]; // in the order of ROW
   paint: {
     centre: number[][];
@@ -40,7 +57,18 @@ export type Stretch = {
     stopLines: number[][][];
     diamonds: number[][];
     marks: number[][][];
+    lines: PaintedLine[];
+    arrows: { at: number[]; to: number[]; ways: string }[];
+    areas: { color: string; points: number[][] }[]; // coloured paving
+    texts: RoadText[];
   };
+  /** Lanes outside the through lane to drive in; others are for turning. */
+  outerLanes: (Pick<LaneSpec, "id" | "type"> & {
+    side: SideName;
+    s: number[];
+  })[];
+  /** What the game needs there for now and the real road does not have. */
+  provisional: { field: string; s: number[]; why: string }[];
   sides: Record<SideName, Side>;
   verges: number[][][];
   mouths: Mouth[];
@@ -58,6 +86,10 @@ const ROW = {
   rightLine: 7,
   rightKerb: 8,
   s: 9,
+  leftIn: 10, // the southbound through lane, between these
+  leftOut: 11,
+  rightIn: 12, // and the northbound one
+  rightOut: 13,
 };
 const EDGE_LINE = LEGACY_HALF_WIDTH - 0.4; // of the estimated road
 
@@ -145,7 +177,11 @@ export function surveyRing(pts: T.Vector3[], stretches: Stretch[]): Survey {
       const { s, w, nx, nz } = locate(stretch, p.x, p.z);
       // Two points past each end, so a place on it lies between points.
       if (Math.abs(w) > 6 || s < -7 || s > total + 7) return;
-      const k = smoothstep(Math.min(s, total - s), 0, stretch.blendM);
+      const [start, end] = stretch.blendM;
+      const k = Math.min(
+        smoothstep(s, 0, start),
+        smoothstep(total - s, 0, end),
+      );
       p.x -= nx * w * k;
       p.z -= nz * w * k;
       const y = surveyed(stretch, s).altitude - LAKE + WATER_Y;
@@ -204,8 +240,14 @@ export function surveySections(path: Path, survey: Survey): RoadSection[] {
         id: `${stretch.id}:${i}`,
         startS,
         endS: from,
-        crossSection: blended(base.crossSection, row),
-        evidence: stretch.evidence,
+        crossSection: blended(
+          northApproach(base.crossSection, northDistance(path, startS)),
+          row,
+        ),
+        evidence: stretch.evidence.filter(
+          ({ s }) => !s || (row.s >= s[0] && row.s <= s[1]),
+        ),
+        surveyed: true,
       });
     }
   }
@@ -215,22 +257,45 @@ export function surveySections(path: Path, survey: Survey): RoadSection[] {
 
 function blended(base: CrossSection, { stretch, s, k }: SurveyRow) {
   const v = surveyed(stretch, s);
-  const [forward, backward] = base.lanes;
-  const lane = (old: number, line: number) => lerp(old, Math.abs(line), k);
-  const left = lane(forward.widthM, v.leftLine),
-    right = lane(backward.widthM, v.rightLine);
-  const pavedLeftM = lane(base.pavedLeftM, v.leftKerb),
-    pavedRightM = lane(base.pavedRightM, v.rightKerb);
+  const old = (id: string) => base.lanes.find((l) => l.id === id)?.widthM ?? 0;
+  const mix = (estimate: number, line: number) =>
+    lerp(estimate, Math.abs(line), k);
+  const outer = (side: SideName) =>
+    stretch.outerLanes.find(
+      (l) => l.side === side && s >= l.s[0] && s <= l.s[1],
+    ) ?? { id: side + "-outer", type: "turn" as const };
+  // Outwards from the reference line on either side.
+  const [left, right] = (["left", "right"] as const).map((side) => {
+    const lane = side === "left" ? "forward" : "backward",
+      name = outer(side),
+      through = old(lane);
+    const at = [
+      mix(0, v[`${side}In`]),
+      mix(through, v[`${side}Out`]),
+      mix(through + old(name.id), v[`${side}Line`]),
+    ];
+    const lanes: LaneSpec[] = [
+      { id: side + "-inner", type: "turn" as const, widthM: at[0] },
+      { id: lane, type: "driving" as const, widthM: at[1] - at[0] },
+      { id: name.id, type: name.type, widthM: at[2] - at[1] },
+    ].map((l) => ({ ...l, direction: lane }));
+    const paved = mix(
+      side === "left" ? base.pavedLeftM : base.pavedRightM,
+      v[`${side}Kerb`],
+    );
+    return {
+      paved,
+      lanes: lanes.filter((l) => l.widthM > 1e-3),
+      margin: [{ type: "paved-margin" as const, widthM: paved - at[2] }],
+    };
+  });
   return {
     ...base,
-    pavedLeftM,
-    pavedRightM,
-    lanes: [
-      { ...forward, widthM: left },
-      { ...backward, widthM: right },
-    ],
-    leftSide: [{ type: "paved-margin" as const, widthM: pavedLeftM - left }],
-    rightSide: [{ type: "paved-margin" as const, widthM: pavedRightM - right }],
+    pavedLeftM: left.paved,
+    pavedRightM: right.paved,
+    lanes: [...left.lanes.reverse(), ...right.lanes],
+    leftSide: left.margin,
+    rightSide: right.margin,
   };
 }
 

@@ -24,6 +24,7 @@ export function sampleLane(
   index: number,
   direction: number,
   detour?: Detour,
+  laneId?: string,
 ) {
   const { pts, side } = path,
     n = pts.length;
@@ -43,9 +44,9 @@ export function sampleLane(
     .normalize()
     .multiplyScalar(direction);
   const offsetA =
-    laneAtPoint(path, a, direction) ?? LEGACY_LANE_OFFSET * direction;
+    laneAtPoint(path, a, direction, laneId) ?? LEGACY_LANE_OFFSET * direction;
   const offsetB =
-    laneAtPoint(path, b, direction) ?? LEGACY_LANE_OFFSET * direction;
+    laneAtPoint(path, b, direction, laneId) ?? LEGACY_LANE_OFFSET * direction;
   const pos = roadPoint(path, a, offsetA).lerp(roadPoint(path, b, offsetB), f);
   return { pos, forward };
 }
@@ -205,6 +206,7 @@ export function trafficModel(
     direction: number,
     // null: keep to the ring. (undefined would fall back to the detour.)
     via: Detour | null | undefined = detour,
+    laneId?: string,
   ) => {
     const pts = Array.from(
       { length: count + 1 },
@@ -214,6 +216,7 @@ export function trafficModel(
           wrap(start + k * direction),
           direction,
           via ?? undefined,
+          laneId,
         ).pos,
     );
     const l = lane(id, pts, spacing);
@@ -238,15 +241,25 @@ export function trafficModel(
           distance(split) < profile.wideToM + profile.taperM
         )
           split = wrap(split - 1);
-      main = ringLane("ringF", join, wrap(split - join), 1);
+      // It keeps to the inner lane where a second one was surveyed.
+      main = ringLane(
+        "ringF",
+        join,
+        wrap(split - join),
+        1,
+        detour,
+        path.sections && "forward",
+      );
       const through = ringLane("throughF", split, wrap(join - split), 1);
       const into = ringLane("inF", split, wrap(at - CUT - split), 1, null);
       if (split !== fork) {
-        const outer = laneAtPoint(path, fork, 1, "fujiyoshida")!;
         for (let k = 0; k < into.pts.length; k++) {
           const i = wrap(split + k);
           const d = distance(i);
-          const inner = laneAtPoint(path, i, 1, "forward")!;
+          const inner = laneAtPoint(path, i, 1, "forward")!,
+            outer =
+              laneAtPoint(path, i, 1, "fujiyoshida") ??
+              laneAtPoint(path, fork, 1, "fujiyoshida")!;
           into.pts[k] = roadPoint(path, i, inner);
           // Ease onto the surveyed bypass after it leaves the reference
           // line. Never follow its centreline back across the divider.
