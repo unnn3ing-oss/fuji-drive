@@ -113,7 +113,10 @@ export function sidewalkGeometry(path: Path) {
     });
     // A skirt starts just below its edge, not to show through at the seam.
     const sunk = (v: Vertex) => drop(v, 0.01);
-    /** A surface facing up, whichever side of the road it is on. */
+    /**
+     * A surface facing up, whichever side of the road it is on, split along
+     * the same diagonal as the colliders.
+     */
     const lay = (
       list: ReturnType<typeof sheet>,
       left: boolean,
@@ -121,7 +124,7 @@ export function sidewalkGeometry(path: Path) {
       b: Vertex,
       c: Vertex,
       d: Vertex,
-    ) => (left ? list.quad(a, b, c, d) : list.quad(d, c, b, a));
+    ) => (left ? list.quad(b, c, d, a) : list.quad(c, b, a, d));
 
     for (const name of SIDES) {
       const side = stretch.sides[name],
@@ -282,9 +285,12 @@ export function sidewalkGeometry(path: Path) {
       });
       const points = rim.map(({ s, w }) => {
         const place = placeAt(path, stretch, s),
-          name = w > 0 ? "left" : "right",
-          across = w + place.shift;
+          name = w > 0 ? "left" : "right";
         const { kerb, inner, back } = sideNodes(path, place, name);
+        // The planting comes right up to the kerb; the traced edge lay a
+        // little off it.
+        let across = w + place.shift;
+        if (Math.abs(across - kerb[0]) < 0.4) across = kerb[0];
         const low = riseAt(path, place, across),
           high = 0.03 + Math.max(low, kerb[1], inner[1], back[1]);
         const at = (y: number) => ({

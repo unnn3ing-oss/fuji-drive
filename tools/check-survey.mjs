@@ -14,7 +14,7 @@ const { roadNetwork, toY, groundModel, roadColliders } =
 const { roadEdge, roadPoint, sectionAtPoint, laneAtPoint } =
   await import("../src/network.ts");
 const { roadPavement } = await import("../src/roadside.ts");
-const { onSurvey, placeAt } = await import("../src/survey.ts");
+const { onSurvey, placeAt, sideNodes } = await import("../src/survey.ts");
 const { sidewalkGeometry, surveyPaint } = await import("../src/sidewalks.ts");
 const { groundGeometry } = await import("../src/ground.ts");
 
@@ -365,7 +365,7 @@ for (const stretch of book.stretches) {
 const scan = read("tools/survey-traces/old-r21-sections.json");
 const kerbSoup = overhead(soup(walks.kerb));
 const faults = [];
-const against = { profile: 0, face: 0, lift: 0, groove: 0 };
+const against = { altitude: 0, profile: 0, face: 0, lift: 0, groove: 0 };
 const say = (key, value, most, text) => {
   against[key] = Math.max(against[key], value);
   if (!(value <= most)) faults.push(`${text}: ${value.toFixed(3)}`);
@@ -379,6 +379,8 @@ for (const { s, at, left, kerbs, shrubs, open, base, cm } of scan.sections) {
   // Beyond exactM the road fades into the estimate, and takes the heights of
   // its edges along; only the kerbs' places and faces count there.
   const joined = s > book.stretches[0].exactM[1];
+  if (!joined)
+    say("altitude", Math.abs(middle - level), 0.1, `road's altitude at ${s}`);
   for (const [w, lift] of kerbs) {
     // Heights 0.05 m apart: the face is the steepest 0.1 m near the reading.
     if (Math.abs(w) > 10.2) continue; // the profile ends
@@ -468,6 +470,18 @@ for (const { s, at, left, kerbs, shrubs, open, base, cm } of scan.sections) {
   }
 }
 for (const stretch of book.stretches) {
+  // The planting comes right up to the back of the kerb, as in the scan.
+  const beds = overhead(soup(walks.bed));
+  for (const outline of stretch.verges) {
+    const front = outline.filter(([, w]) => w > -4).map((p) => p[0]);
+    for (let s = Math.min(...front) + 0.5; s < Math.max(...front); s += 0.5) {
+      const place = placeAt(ring, stretch, s),
+        [kerb] = sideNodes(ring, place, "right").kerb;
+      const { x, z } = onSurvey(ring, place, kerb - 0.03);
+      if (beds(x, z) === undefined)
+        faults.push(`bare strip beside the bed at ${s.toFixed(1)}`);
+    }
+  }
   // No ditch between a kerb and its planted bed: the scan has none.
   for (const outline of stretch.verges) {
     const long = outline.map((p) => p[0]);

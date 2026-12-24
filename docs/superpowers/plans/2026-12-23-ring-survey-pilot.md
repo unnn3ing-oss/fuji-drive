@@ -55,7 +55,7 @@ Decisions:
 
 ### 6. After the independent review
 
-- [x] `tools/survey_sections.py` reads 27 cross sections straight from the point cloud into `tools/survey-traces/old-r21-sections.json`, apart from the tracing. `check-survey.mjs` compares the drawn road with them: place and height of the kerb faces, the bare surface, no kerb across the side roads, no groove beside the beds.
+- [x] `tools/survey_sections.py` reads 30 cross sections straight from the point cloud into `tools/survey-traces/old-r21-sections.json`, apart from the tracing. `check-survey.mjs` compares the drawn road with them: place and height of the kerb faces, the bare surface, no kerb across the side roads, no groove beside the beds.
 - [x] The kerb round both east corners is traced at its foot. It ends at the side roads (left s 332.0, right s 335.0).
 - [x] Behind the kerb in a planted bed the soil is level with the kerb. Kerb tops over 0.21 m beside a bed are leaves: the step of the neighbours is used. Both are estimates, marked by the missing bits of `seen`.
 - [x] The colliders meet at both ends of the stretch, and `check-collision.mjs` drives both lanes through it.

@@ -237,25 +237,32 @@ for side, sign in (("left", 1), ("right", -1)):
                 hit = [m for m in mouths if m["side"] == side and m["far"][0] <= s <= m["far"][1]]
                 if not hit:
                     continue
-            near = flare[j] and name in ("top", "inner")
+            if flare[j] and name == "top":
+                # Along the kerb, so that a short raised piece keeps its height.
+                u = s + np.arange(-0.2, 0.21, 0.1)
+                e = np.interp(u, *f.T) + sign * 0.09 * askew[j]
+                v[j] = np.nanmedian([patch(HEIGHT, a, b, 0.05, 0.05) for a, b in zip(u, e)]) - centre_y[j]
+                continue
+            near = flare[j] and name == "inner"
             v[j] = patch(HEIGHT, s, x, reach[j] if near else 0.45, 0.05 if near else 0.08) - centre_y[j]
         v[(v < gutter - 0.35) | (v > gutter + 0.45)] = np.nan
         if name == "top":
             v[(v > gutter + SHRUB) & bed] = np.nan
         for _ in range(2):  # people, posts and shrubs stand above their neighbours
             m = np.array([np.nanmedian(v[max(0, j - 3) : j + 4]) for j in range(len(v))])
-            v[abs(v - m) > 0.12] = np.nan
+            v[(abs(v - m) > 0.12) & ~(flare & (name == "top"))] = np.nan
         seen_side.append(~np.isnan(v))
         # Between the mouths the far edge is level with the walk, from 3 m off.
         far_from_mouths = np.array([np.isnan(v[max(0, j - 3) : j + 4]).all() for j in range(len(v))])
         if name == "top":  # where hidden, the step stays that of its neighbours
             v = gutter + fill(stations, v - gutter)
-            v[1:-1] = np.where(flare[1:-1], np.median([v[:-2], v[1:-1], v[2:]], 0), v[1:-1])
             v[stations > kerb_end] = gutter[stations > kerb_end]
         if name == "inner":  # soil behind the kerb, taken as level with it
             v[bed] = nodes[0][bed]
         nodes.append(smooth(fill(stations, v), 0.5, SIDE) if name != "far"
                      else fill(stations, np.where(far_from_mouths, nodes[-1], v)))
+        if name == "top":  # round the corners short pieces of kerb stand up
+            nodes[-1] = np.where(flare, v, nodes[-1])
     sides[side] = {
         "columns": ["kerb", "gutter", "top", "inner", "back", "backHeight", "outer", "outerHeight", "farHeight", "seen"],
         "rows": np.column_stack([edge.round(2), gutter.round(3), np.maximum(nodes[0], gutter).round(3),
