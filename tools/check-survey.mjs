@@ -495,7 +495,11 @@ for (const stretch of book.stretches) {
 }
 // Cross sections read from the scan on their own (tools/survey_sections.py),
 // so that a wrong trace is caught too. Heights are above the road's centre.
-const scan = read("tools/survey-traces/old-r21-sections.json");
+const scan = {
+  sections: ["old-r21-sections", "museum-kerbs"].flatMap(
+    (name) => read(`tools/survey-traces/${name}.json`).sections,
+  ),
+};
 const kerbSoup = overhead(soup(walks.kerb));
 const faults = [];
 const against = { altitude: 0, profile: 0, face: 0, lift: 0, groove: 0 };
@@ -602,6 +606,45 @@ for (const { s, at, left, kerbs, shrubs, open, base, cm } of scan.sections) {
     }
   }
 }
+// The same where only the airborne scan and the aerial photo show the road
+// (tools/survey_sections_air.py). Its points lie further apart and scatter more.
+const air = read("tools/survey-traces/museum-sections.json");
+const line = overhead(soup(surveyPaint(ring).paint));
+Object.assign(against, { airLevel: 0, airShape: 0, airLine: 0 });
+const offsets = [];
+for (const { s, at, left, lines, base, cm } of air.sections) {
+  const place = (w) => [at[0] + left[0] * w, at[1] + left[1] * w];
+  const off = [];
+  for (let k = 0; k < cm.length; k++) {
+    const w = (k + 0.5) / 2 - 12;
+    if (Math.abs(w) > 2.6 || cm[k] === null) continue;
+    off.push(drawn(...place(w)) - toY(base + cm[k] / 100));
+  }
+  assert(off.length > 6, `too few airborne points at ${s}`);
+  const level = off.reduce((a, b) => a + b) / off.length;
+  offsets.push(level);
+  for (const o of off)
+    say("airShape", Math.abs(o - level), 0.08, `road's shape at ${s}`);
+  for (const w of lines) {
+    let best = 9;
+    for (let d = 0; d < 0.6 && best === 9; d += 0.02)
+      for (const sign of [-1, 1])
+        if (line(...place(w + sign * d)) !== undefined) best = d;
+    // Half a line's width is within it.
+    say("airLine", best, 0.15, `line at ${s}, ${w}`);
+  }
+}
+// The airborne heights lie a few centimetres above the road scan's all along.
+const usual = offsets.toSorted((a, b) => a - b)[offsets.length >> 1];
+assert(Math.abs(usual) < 0.06, "airborne heights off by " + usual);
+offsets.forEach((o, k) =>
+  say(
+    "airLevel",
+    Math.abs(o - usual),
+    0.06,
+    `road's altitude at ${air.sections[k].s}`,
+  ),
+);
 for (const stretch of book.stretches) {
   // The planting comes right up to the back of the kerb, as in the scan.
   const beds = overhead(soup(walks.bed));

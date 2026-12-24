@@ -368,6 +368,12 @@ const routes = {
     from(L.ringB, 30),
   ),
   "ring southbound bypass": route(into(L.throughF, 40), from(L.ringF, 40)),
+  // Where Route 137 parts into two lanes south-west, at the survey's end.
+  "ring south to the bridge lane": route(into(L.ringF, 30), from(L.inF, 45)),
+  "ring south to the bypass lane": route(
+    into(L.ringF, 30),
+    from(L.throughF, 45),
+  ),
   // Through the surveyed stretches in both lanes, joins included.
   ...Object.fromEntries(
     ring.survey.runs.flatMap(({ stretch, from: a, to: b }) =>
@@ -446,7 +452,10 @@ function drive(pts, speed) {
     low = 0,
     impact = 0,
     last = 0;
-  for (let step = 0; step < 60 * 180; step++) {
+  // Three minutes, or longer where the road takes longer.
+  const metres = pts.slice(1).reduce((sum, p, k) => sum + flat(p, pts[k]), 0),
+    limit = 60 * Math.max(180, (1.5 * metres) / speed);
+  for (let step = 0; step < limit; step++) {
     const pos = new Vector3().copy(body.translation());
     while (
       i < pts.length - 1 &&
