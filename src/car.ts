@@ -19,11 +19,18 @@ import {
 import R from "@dimforge/rapier3d-compat";
 import * as T from "three/webgpu";
 import { vec } from "./world";
-import { buildExterior, extent, SPECS, type ModelId } from "./vehicles";
+import {
+  buildExterior,
+  extent,
+  HEADLAMPS,
+  SPECS,
+  type ModelId,
+} from "./vehicles";
+import { mount, shelter, type LampField } from "./lamps";
 import { chassis, dynamics } from "./dynamics";
 // Distance from the body origin down to the road, beyond the wheel radius.
 const RIDE = 0.3;
-export async function vehicle(scene, road, id: ModelId) {
+export async function vehicle(scene, road, id: ModelId, field: LampField) {
   const spec = SPECS[id],
     { front, rear } = extent(id);
   await R.init();
@@ -96,10 +103,19 @@ export async function vehicle(scene, road, id: ModelId) {
   wheel.position.set(0, 0, 0);
   cabin.add(column);
   column.add(wheel);
-  const headlight = new T.SpotLight(0xfff2d6, 0, 90, 0.55, 0.6, 1.3);
-  headlight.position.set(0, 0.2, front - 0.1);
-  headlight.target.position.set(0, -0.55, -20);
-  car.add(headlight, headlight.target);
+  shelter(cabin);
+  const headlight = field.install({
+    pattern: "lowBeam",
+    group: "own",
+    spread: HEADLAMPS[id].x,
+  });
+  const lampSeat = vec(
+    0,
+    HEADLAMPS[id].y - (spec.wheelRadius + RIDE),
+    front - 0.05,
+  );
+  /** Bring the beam along after the car has moved. */
+  const aimLamps = () => mount(headlight, car, lampSeat);
   const movers = road.flow.cars.map((ai) => {
     const actor = world.createRigidBody(
       R.RigidBodyDesc.kinematicPositionBased().setTranslation(
@@ -182,7 +198,7 @@ export async function vehicle(scene, road, id: ModelId) {
       lights,
       minutes,
     );
-    headlight.intensity = lights ? 650 : 0;
+    headlight.on = lights;
     const blink = t % 900 < 450;
     exterior.indicatorLeft.emissive.set(indicator < 0 && blink ? 0xff8000 : 0);
     exterior.indicatorRight.emissive.set(indicator > 0 && blink ? 0xff8000 : 0);
@@ -311,5 +327,8 @@ export async function vehicle(scene, road, id: ModelId) {
       if (trail.length > 40) trail.shift();
     }
   }
-  return { rearViews, accessories, car, shell, cabin, step, speed, reset };
+  return {
+    ...{ rearViews, accessories, aimLamps, car, shell, cabin },
+    ...{ step, speed, reset },
+  };
 }

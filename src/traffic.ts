@@ -100,6 +100,9 @@ export type TrafficLane = {
   next: TrafficLane[];
   ring?: { start: number; direction: number };
   turn?: number; // degrees from the approach heading, right positive
+  // Turn signals, -1 left and 1 right, between two places in metres along the
+  // lane. One before the start is shown on the lane that leads here.
+  signals?: { from: number; to: number; side: -1 | 1 }[];
   // Oncoming movement this one crosses: its approach and the lane it takes.
   yieldTo?: { approach: TrafficLane; movement: TrafficLane };
 };
@@ -154,6 +157,19 @@ function locate(l: TrafficLane, s: number) {
   };
 }
 const length = (l: TrafficLane) => l.at[l.at.length - 1];
+
+// Metres before a turn or a change of lane at which drivers signal.
+const NOTICE = 30;
+/** The turn signal a car shows: -1 left, 1 right, 0 none. */
+export function turnSignal({
+  lane,
+  plan,
+  s,
+}: Pick<Car, "lane" | "plan" | "s">) {
+  const shown = (l: TrafficLane, at: number) =>
+    l.signals?.find(({ from, to }) => at >= from && at <= to)?.side;
+  return shown(lane, s) ?? shown(plan, s - length(lane)) ?? 0;
+}
 
 /** A curve from the end of one lane into another, tangent to both. */
 function connector(id: string, from: TrafficLane, to: TrafficLane) {
@@ -428,6 +444,30 @@ export function trafficModel(
     for (const movement of lanes.ringB.next)
       if (heading(lanes.ringB, movement) > 45)
         movement.yieldTo = { approach: into, movement: onF };
+
+    // Turns at the junction, from the change of heading.
+    for (const approach of [lanes.ringB, into, northS, northR])
+      for (const movement of approach.next) {
+        const turn = heading(approach, movement);
+        if (Math.abs(turn) < 45) continue;
+        const side = turn > 0 ? 1 : -1;
+        movement.signals = [{ from: -NOTICE, to: length(movement), side }];
+      }
+    // Into the waiting lane for the right turn, and on until it is made.
+    northR.signals = [{ from: -NOTICE, to: length(northR), side: 1 }];
+    // The turn ends on the ramp, which joins the slip road from its right.
+    ramp.signals = [
+      { from: 0, to: length(ramp) - NOTICE, side: 1 },
+      { from: length(ramp) - NOTICE, to: length(ramp), side: -1 },
+    ];
+    bend.signals = [{ from: 0, to: length(bend), side: -1 }];
+    // Out to the left-hand lane, then off the ring by the slip road.
+    const through = lanes.throughF;
+    const leave = wrap(branch.fork - through.ring!.start) * spacing;
+    through.signals = [
+      { from: -NOTICE, to: ROUTE137_NORTH.taperM, side: -1 },
+      { from: leave - NOTICE, to: leave + 12, side: -1 },
+    ];
   }
 
   // Sample after the destination-specific lane changes have been applied.

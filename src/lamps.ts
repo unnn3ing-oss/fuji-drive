@@ -1,0 +1,247 @@
+/**
+ * Lamps that light the scene at night. A lamp is only a place, a direction and
+ * the name of a pattern. One light node adds up the few lamps in use inside
+ * every lit material, so a lamp costs neither a light object nor a cone.
+ *
+ * To add a kind of lamp, add a pattern to PATTERNS; to add a lamp, call
+ * LampField.install(). Angles and strengths are estimates, not photometric data.
+ */
+import * as T from "three/webgpu";
+import {
+  Fn,
+  If,
+  Loop,
+  float,
+  max,
+  mix,
+  normalWorld,
+  positionWorld,
+  renderGroup,
+  smoothstep,
+  uniform,
+  uniformArray,
+  vec3,
+} from "three/tsl";
+
+/**
+ * Japanese low beam, as tangents of the angle from straight ahead. The cut-off
+ * is level on the right, towards oncoming traffic, and climbs 15 degrees on
+ * the left. Above it only the stray light of the lens is left.
+ */
+export const LOW_BEAM = {
+  dip: 0.01,
+  climb: Math.tan((15 * Math.PI) / 180),
+  /** Half the depth of the soft edge. */
+  edge: 0.006,
+  /** Light above the cut-off, as a share of the brightest. */
+  stray: 0.025,
+  /** Half-width of the beam. */
+  width: 0.6,
+};
+type Shape = (across: any, up: any, ahead: any) => any;
+type PatternInfo = {
+  /** Metres at which the light has faded to nothing. */
+  reach: number;
+  power: number;
+  color: number;
+  /** Share of full brightness towards a point, in the lamp's own axes. */
+  shape: Shape;
+};
+export const PATTERNS = {
+  lowBeam: {
+    reach: 90,
+    power: 1400,
+    color: 0xfff2d6,
+    shape: (across, up, ahead) => {
+      const u = across.div(ahead),
+        v = up.div(ahead);
+      // Metres below the cut-off, one metre out.
+      const under = max(u.negate(), 0)
+        .mul(LOW_BEAM.climb)
+        .sub(LOW_BEAM.dip)
+        .sub(v)
+        .toVar();
+      // Brightest just under the cut-off, so the road is lit evenly.
+      const drop = max(under, 0).div(0.05),
+        spot = float(0.12).add(float(0.88).div(drop.mul(drop).add(1)));
+      const wide = u.div(LOW_BEAM.width),
+        side = float(1).div(wide.mul(wide).add(1));
+      const lit = smoothstep(-LOW_BEAM.edge, LOW_BEAM.edge, under);
+      return mix(float(LOW_BEAM.stray), spot, lit).mul(side).mul(side);
+    },
+  },
+  /** Street and tunnel lamps: a soft cone round `forward`. */
+  downlight: {
+    reach: 30,
+    power: 60,
+    color: 0xffffff,
+    shape: (across, up, ahead) =>
+      smoothstep(
+        0.25,
+        0.8,
+        ahead.div(across.mul(across).add(up.mul(up), ahead.mul(ahead)).sqrt()),
+      ),
+  },
+} satisfies Record<string, PatternInfo>;
+export type Pattern = keyof typeof PATTERNS;
+const KINDS = Object.keys(PATTERNS) as Pattern[];
+
+export type Group = "own" | "traffic" | "fixed";
+/** Lamps of each group that light the scene at once; the nearest ones do. */
+export const BUDGETS: Record<Group, number> = { own: 1, traffic: 4, fixed: 8 };
+const MOST = Object.values(BUDGETS).reduce((a, b) => a + b);
+/** Metres over which a lamp fades before it gives way to a nearer one. */
+const FADE = 8;
+
+export type Lamp = {
+  pattern: Pattern;
+  group: Group;
+  on: boolean;
+  position: T.Vector3;
+  forward: T.Vector3;
+  right: T.Vector3;
+  /** Half the width of a lamp drawn out sideways: a car's pair is one lamp. */
+  spread: number;
+};
+
+/** Fix a lamp to an object whose front faces -Z, at a place in its own axes. */
+export function mount(lamp: Lamp, object: T.Object3D, place: T.Vector3) {
+  object.updateWorldMatrix(true, false);
+  lamp.position.copy(place).applyMatrix4(object.matrixWorld);
+  lamp.forward.set(0, 0, -1).transformDirection(object.matrixWorld);
+  lamp.right.set(1, 0, 0).transformDirection(object.matrixWorld);
+}
+
+/** Every lamp of the scene, as one light. Lit materials pick it up by itself. */
+export class LampField extends T.Light {
+  lamps = new Set<Lamp>();
+  budgets = { ...BUDGETS };
+  active = uniform(0, "int").setGroup(renderGroup);
+  // Four rows a lamp: place and spread, forward and pattern, right, and
+  // colour and reach.
+  rows = Array.from({ length: MOST * 4 }, () => new T.Vector4());
+  data = (uniformArray(this.rows, "vec4") as any).setGroup(renderGroup);
+
+  install(lamp: Pick<Lamp, "pattern" | "group"> & Partial<Lamp>): Lamp {
+    const whole = {
+      on: true,
+      position: new T.Vector3(),
+      forward:
+        lamp.pattern === "downlight"
+          ? new T.Vector3(0, -1, 0)
+          : new T.Vector3(0, 0, -1),
+      right: new T.Vector3(1, 0, 0),
+      spread: 0,
+      ...lamp,
+    };
+    this.lamps.add(whole);
+    return whole;
+  }
+  /** The lamps to light, seen from `view`, each with its brightness. */
+  choose(view: T.Vector3) {
+    const out: { lamp: Lamp; weight: number }[] = [];
+    for (const group of Object.keys(this.budgets) as Group[]) {
+      const near: { lamp: Lamp; d: number }[] = [];
+      for (const lamp of this.lamps)
+        if (lamp.on && lamp.group === group)
+          near.push({ lamp, d: lamp.position.distanceTo(view) });
+      near.sort((a, b) => a.d - b.d);
+      const most = Math.min(this.budgets[group], BUDGETS[group]);
+      // At the distance of the first one left out, a lamp is dark.
+      const limit = near[most]?.d ?? Infinity;
+      for (const { lamp, d } of near.slice(0, most)) {
+        const weight = Math.min(1, (limit - d) / FADE);
+        if (weight > 0) out.push({ lamp, weight });
+      }
+    }
+    return out;
+  }
+  update(view: T.Vector3) {
+    const lit = this.choose(view);
+    lit.forEach(({ lamp, weight }, i) => {
+      const { power, color, reach } = PATTERNS[lamp.pattern];
+      const [place, aim, across, light] = this.rows.slice(i * 4, i * 4 + 4);
+      const { x, y, z } = lamp.position;
+      place!.set(x, y, z, lamp.spread);
+      const f = lamp.forward,
+        r = lamp.right;
+      aim!.set(f.x, f.y, f.z, KINDS.indexOf(lamp.pattern));
+      across!.set(r.x, r.y, r.z, 0);
+      tint.set(color).multiplyScalar(power * weight);
+      light!.set(tint.r, tint.g, tint.b, reach);
+    });
+    this.active.value = lit.length;
+  }
+}
+const tint = new T.Color();
+
+/** Light falling on a surface from all lamps in use. */
+const lampLight = (field: LampField) =>
+  Fn(([p, n]: any) => {
+    const sum = vec3(0).toVar();
+    Loop(field.active, ({ i }: any) => {
+      const row = (k: number) => field.data.element(i.mul(4).add(k));
+      const place = row(0).toVar(),
+        light = row(3).toVar();
+      const to = p.sub(place.xyz).toVar();
+      const far = to.dot(to).toVar();
+      If(far.lessThan(light.w.mul(light.w)), () => {
+        const aim = row(1).toVar();
+        const ahead = to.dot(aim.xyz).toVar();
+        const facing = n.dot(to).negate().toVar();
+        // Behind the lamp, or a face turned away from it: nothing to add.
+        If(ahead.greaterThan(0.05).and(facing.greaterThan(0)), () => {
+          const right = row(2).xyz.toVar();
+          const across = to.dot(right).toVar();
+          const side = across
+            .sub(across.clamp(place.w.negate(), place.w))
+            .toVar();
+          const up = to.dot(right.cross(aim.xyz));
+          const share = float(0).toVar();
+          KINDS.forEach((kind, k) =>
+            If(aim.w.equal(k), () => {
+              share.assign(PATTERNS[kind].shape(side, up, ahead));
+            }),
+          );
+          // Softer than the square of the distance: the eye adapts, the
+          // picture does not. Of the exponent, 1/2 makes `facing` a cosine.
+          const window = far.div(light.w.mul(light.w)).oneMinus();
+          sum.addAssign(
+            light.xyz
+              .mul(share)
+              .mul(facing)
+              .mul(far.max(0.25).pow(-1.15))
+              .mul(window),
+          );
+        });
+      });
+    });
+    return sum;
+  });
+
+class LampNode extends T.AnalyticLightNode<LampField> {
+  static get type() {
+    return "LampNode";
+  }
+  setup(builder: any): any {
+    if (builder.material.userData.sheltered) return;
+    const { irradiance } = builder.context;
+    irradiance.addAssign(
+      (lampLight(this.light!) as any)(positionWorld, normalWorld),
+    );
+  }
+}
+(T.Light as any).registerNode.call(LampField, LampNode);
+
+/** Keep the lamps outside off everything under `root`, such as a car's cabin. */
+export function shelter(root: T.Object3D) {
+  root.traverse((o) => {
+    const { material } = o as T.Mesh;
+    if (!material) return;
+    for (const m of [material].flat()) {
+      m.userData.sheltered = true;
+      // Not shared with the shader of an alike material outside.
+      m.customProgramCacheKey = () => "sheltered";
+    }
+  });
+}

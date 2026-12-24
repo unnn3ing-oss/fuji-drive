@@ -16,8 +16,16 @@ import {
   type Path,
 } from "./network";
 import { inSurvey, surveyedStop } from "./survey";
-import { trafficModel } from "./traffic";
-import { buildExterior } from "./vehicles";
+import { trafficModel, turnSignal } from "./traffic";
+import { mount, type LampField } from "./lamps";
+import {
+  buildExterior,
+  extent,
+  HEADLAMPS,
+  headlampFaces,
+  SPECS,
+  type ModelId,
+} from "./vehicles";
 import { roadSign, laneArrow } from "./markings";
 import { LINES } from "./roadpaint";
 import {
@@ -75,7 +83,7 @@ export function bridgeRoad(
   return { pts, side, path, group, barriers, collider };
 }
 
-export function installTraffic(scene, road, origin) {
+export function installTraffic(scene, road, origin, field: LampField) {
   const bridge = road.bridge;
   // Only the north junction has a signal; see the OSM control tags.
   const [north, , slipEnd] = road.junctions;
@@ -318,15 +326,49 @@ export function installTraffic(scene, road, origin) {
     );
   }
   const cars = flow.cars.map((car, i) => {
-    const { group, rearLamps } = buildExterior(car.model, {
-      detail: "low",
-      paint: [undefined, 0xf0eada, 0x2b3036, 0x8d9296, 0x7d2b22][i % 5],
-    });
+    const { group, rearLamps, indicatorLeft, indicatorRight } = buildExterior(
+      car.model,
+      {
+        detail: "low",
+        paint: [undefined, 0xf0eada, 0x2b3036, 0x8d9296, 0x7d2b22][i % 5],
+      },
+    );
     group.name = "vehicle";
+    group.rotation.order = "YXZ";
     scene.add(group);
-    return { mesh: group, rearLamps, car };
+    const { x, y } = HEADLAMPS[car.model];
+    return {
+      mesh: group,
+      rearLamps,
+      indicatorLeft,
+      indicatorRight,
+      car,
+      beam: field.install({ pattern: "lowBeam", group: "traffic", spread: x }),
+      seat: new T.Vector3(0, y, extent(car.model).front - 0.05),
+    };
   });
-  function update(view) {
+  // Lit headlamp faces, one mesh for all cars of a model.
+  const lit = new T.Group();
+  lit.name = "vehicle";
+  scene.add(lit);
+  const glass = new T.MeshBasicMaterial({
+    color: new T.Color(0xfff2d6).multiplyScalar(1.3),
+    toneMapped: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -3,
+  });
+  const headlamps = new Map(
+    (Object.keys(SPECS) as ModelId[]).map((id) => {
+      const mesh = new T.InstancedMesh(headlampFaces(id), glass, cars.length);
+      mesh.frustumCulled = false;
+      mesh.visible = false;
+      lit.add(mesh);
+      return [id, mesh] as const;
+    }),
+  );
+  /** `t` in milliseconds, for the turn signals; `dark` lights the lamps. */
+  function update(view, t = 0, dark = false) {
     bridge.group.visible =
       view.distanceToSquared(bridge.pts[Math.floor(bridge.pts.length / 2)]) <
       2500 ** 2;
@@ -339,17 +381,37 @@ export function installTraffic(scene, road, origin) {
       lamp.material.color.set(
         flow.phase(onBridge) === phase ? color : 0x252e33,
       );
-    for (const { mesh, rearLamps, car } of cars) {
+    for (const mesh of headlamps.values()) mesh.count = 0;
+    // Lit lamps must outshine the lens and body in the player's headlights.
+    const bright = dark ? 3 : 1;
+    for (const [i, each] of cars.entries()) {
+      const { mesh, rearLamps, car, beam } = each;
       mesh.visible = view.distanceToSquared(car.pos) < 380 ** 2;
+      beam.on = mesh.visible && dark;
       if (!mesh.visible) continue;
       mesh.position.copy(car.pos);
       const f = car.forward;
-      mesh.rotation.order = "YXZ";
       mesh.rotation.y = Math.atan2(-f.x, -f.z);
       mesh.rotation.x = Math.atan2(f.y, Math.hypot(f.x, f.z));
       mesh.rotation.z = car.roll;
-      rearLamps.emissive.set(car.speed < 4 ? 0xff1a10 : 0x330000);
+      const braking = car.speed < 4;
+      rearLamps.emissive.set(braking ? 0xff1a10 : dark ? 0xa00000 : 0x330000);
+      rearLamps.emissiveIntensity = braking ? bright : 1;
+      // Each car blinks in its own time.
+      const side = (t + i * 173) % 900 < 450 ? turnSignal(car) : 0;
+      each.indicatorLeft.emissive.set(side < 0 ? 0xff8000 : 0);
+      each.indicatorRight.emissive.set(side > 0 ? 0xff8000 : 0);
+      each.indicatorLeft.emissiveIntensity = bright;
+      each.indicatorRight.emissiveIntensity = bright;
+      if (!dark) continue;
+      mount(beam, mesh, each.seat);
+      const faces = headlamps.get(car.model)!;
+      faces.setMatrixAt(faces.count++, mesh.matrixWorld);
+    }
+    for (const mesh of headlamps.values()) {
+      mesh.visible = mesh.count > 0;
+      mesh.instanceMatrix.needsUpdate = true;
     }
   }
-  return { flow, update };
+  return { flow, update, cars };
 }

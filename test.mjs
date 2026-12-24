@@ -1,6 +1,7 @@
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 import { sweep } from "./tools/sweep.mjs";
+import { beamOnWall } from "./tools/night.mjs";
 const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM || "/usr/bin/chromium",
   args: [
@@ -199,6 +200,17 @@ try {
       [],
       `${blocking.length} on the road`,
     );
+    // The low beam: a cut-off that climbs on the left, on walls and cars alike.
+    const beam = await page.evaluate(beamOnWall);
+    console.log("low beam", beam);
+    assert.ok(beam.right.ratio >= 5, "no cut-off on the right");
+    assert.ok(beam.left.ratio >= 5, "no cut-off on the left");
+    assert.ok(Math.abs(beam.right.height + 0.3) < 0.1, "right cut-off height");
+    assert.ok(beam.left.height - beam.right.height > 0.5, "no climb");
+    assert.ok(beam.above > 0, "no stray light above the cut-off");
+    assert.ok(beam.car.ratio >= 5, "no cut-off on the oncoming car");
+    assert.equal(beam.sheltered, 0, "lamps outside light the cabin");
+    assert.equal(beam.cabin, true, "a cabin material is not sheltered");
     assert.match(await page.locator("header").innerText(), /v0\.5\.2/);
     await page.screenshot({ path: "/tmp/drive.png" });
     assert.equal(await page.locator("#car option").count(), 4);

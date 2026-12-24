@@ -1,6 +1,7 @@
 import { installTraffic } from "./bridge";
 import { cloudLayer } from "./coast";
 import { daylight, nightfall } from "./night";
+import { BUDGETS, LampField } from "./lamps";
 import { sunAt } from "./sun";
 import { starLayer } from "./stars";
 import {
@@ -83,7 +84,14 @@ async function start() {
   await stage(0.6, "建立道路、地形與景物…");
   const road: any = build(scene, map, dem, profile, ground);
   await stage(0.9, "配置車流…");
-  const traffic = installTraffic(scene, road, road.closest(vec(-384, 0, -321)));
+  const lamps = new LampField();
+  scene.add(lamps);
+  const traffic = installTraffic(
+    scene,
+    road,
+    road.closest(vec(-384, 0, -321)),
+    lamps,
+  );
   road.flow = traffic.flow;
   const picker = $("#car") as HTMLSelectElement;
   let chosen = param.get("car");
@@ -121,7 +129,7 @@ async function start() {
     resume,
   );
   nightfall(scene);
-  const v = await vehicle(scene, road, picker.value as ModelId);
+  const v = await vehicle(scene, road, picker.value as ModelId, lamps);
   const normalWater = road.water.material,
     shiny = new T.MeshBasicNodeMaterial();
   const reflection = reflector({ resolutionScale: 0.4, bounces: false });
@@ -312,10 +320,15 @@ async function start() {
   jump(spot === stops.length ? -1 : spot);
   // For the browser test, which sweeps the scene for things on the road.
   if (param.has("check"))
-    (window as any).__check = { T, scene, camera, road, v, traffic };
+    (window as any).__check = {
+      ...{ T, scene, camera, road, v, traffic },
+      ...{ lamps, renderer },
+    };
   function size() {
     cap = [900, 720, 900, 1080, 1440][$("#quality").selectedIndex];
     range = cap * 1.4;
+    lamps.budgets.traffic =
+      $("#quality").value === "Economy" ? 2 : BUDGETS.traffic;
     const h = Math.round(Math.min(innerHeight * devicePixelRatio, cap) * scale);
     camera.aspect = innerWidth / innerHeight;
     renderer.setSize(Math.round(h * camera.aspect), h, false);
@@ -640,7 +653,9 @@ async function start() {
     clouds.position.copy(camera.position);
     clouds.rotation.y = t * 0.000002;
     if (frame % 12 === 0) tiles = road.update(camera.position, range);
-    traffic.update(camera.position);
+    traffic.update(camera.position, t, dark);
+    v.aimLamps();
+    lamps.update(camera.position);
     camera.visible = false;
     if (seated && (mirrorIndex < 3 || t - lastMirror >= 21)) {
       lastMirror = t;
