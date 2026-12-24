@@ -8,3 +8,4 @@
 * world.json 與程式內北端路口、國道 137 的部分道路緣座標 參考国土地理院ベクトルタイル提供実験 https://github.com/gsi-cyberjapan/experimental_bvmap ，座標轉換後取用路口分隔島與道路緣的位置。
 * 程式內河口湖大橋南端路口的標線、路面範圍與分隔桿位置 出典：山梨県「山梨県点群データ（航空LP・MMS）」https://www.geospatial.jp/ckan/dataset/yamanashi-pointcloud-2024 （CC BY 4.0）の MMS 点群（メッシュ 08LE8519）を加工して作成。
 * ring-survey.json 的道路中心線、路緣、標線、高程、橫坡、人行道與開口（環湖道路頂點 500–527，舊國道 21 號） 出典：山梨県「山梨県点群データ（航空LP・MMS）」https://www.geospatial.jp/ckan/dataset/yamanashi-pointcloud-2024 （CC BY 4.0）の MMS 点群（メッシュ 08LE7660、08LE7661）を加工して作成。
+* ring-survey.json 的道路線、路緣、標線、高程、橫坡、人行道與開口（環湖道路頂點 527–577，河口湖美術館前到國道 137 號） 出典：山梨県「山梨県点群データ（航空LP・MMS）」https://www.geospatial.jp/ckan/dataset/yamanashi-pointcloud-2024 （CC BY 4.0）の MMS 点群、航空 LP 点群、オルソ画像（メッシュ 08LE7661、08LE7671、08LE7681）を加工して作成。tools/survey-traces 的 museum、museum-sections、museum-kerbs 亦同。
