@@ -104,6 +104,8 @@ const EASE = 8;
 // Points up the north-east arm at which both ways into it have become one: past
 // the hatched wedge and the median's nose.
 const MERGE = 9;
+// Radians a lane turns in a metre at most: a circle of about 6 m.
+const SHARPEST = 0.12;
 
 // `gate` names the group a stop line at a bridge junction belongs to: a green
 // there also waits for the cars of the group it crosses to have left. A `sign`
@@ -121,6 +123,9 @@ export type TrafficLane = {
   pts: T.Vector3[];
   at: number[]; // metres along the lane for each point
   rolls?: number[];
+  // The directions in which it leaves and reaches its neighbours.
+  start?: T.Vector3;
+  finish?: T.Vector3;
   stops: Stop[];
   next: TrafficLane[];
   ring?: { start: number; direction: number };
@@ -164,6 +169,8 @@ function lane(id: string, pts: T.Vector3[], unit?: number): TrafficLane {
     at.push(at[i - 1] + (unit ?? pts[i].distanceTo(pts[i - 1])));
   return { id, pts, at, stops: [], next: [] };
 }
+const gapOf = (a: T.Vector3, b: T.Vector3) =>
+  Math.hypot(b.x - a.x, b.z - a.z) || 1e-6;
 function locate(l: TrafficLane, s: number) {
   let lo = 0,
     hi = l.at.length - 2;
@@ -175,6 +182,11 @@ function locate(l: TrafficLane, s: number) {
   const { pts, at } = l;
   const [z, a, b, c] = [-1, 0, 1, 2].map((k) => pts[lo + k]);
   const span = at[lo + 1] - at[lo] || 1;
+  // At a join it goes on in the direction shared with the neighbouring lane.
+  const chord = gapOf(a, b);
+  const joint = (way?: T.Vector3) => way?.clone().multiplyScalar(chord);
+  const first = z ? undefined : joint(l.start),
+    final = c ? undefined : joint(l.finish);
   const f = Math.min(1, (s - at[lo]) / span);
   const roll = l.rolls ? T.MathUtils.lerp(l.rolls[lo], l.rolls[lo + 1], f) : 0;
   // A smooth curve through the points on the map; straight between heights.
@@ -183,8 +195,12 @@ function locate(l: TrafficLane, s: number) {
     forward = b.clone().sub(a);
   for (const k of ["x", "z"] as const) {
     const own = b[k] - a[k];
-    const u = z ? ((b[k] - z[k]) * span) / (at[lo + 1] - at[lo - 1]) : own,
-      v = c ? ((c[k] - a[k]) * span) / (at[lo + 2] - at[lo]) : own;
+    const u = z
+        ? ((b[k] - z[k]) * chord) / (gapOf(z, a) + chord)
+        : (first?.[k] ?? own),
+      v = c
+        ? ((c[k] - a[k]) * chord) / (chord + gapOf(b, c))
+        : (final?.[k] ?? own);
     pos[k] =
       a[k] * g * g * (1 + 2 * f) +
       u * f * g * g +
@@ -196,6 +212,64 @@ function locate(l: TrafficLane, s: number) {
 }
 /** Where a car `s` metres along a lane is, and which way it faces. */
 export const placeOn = locate;
+/** Eases bends no car could steer round, such as the corners of OSM's line. */
+function relax({ pts }: TrafficLane) {
+  for (let round = 0; round < 400; round++) {
+    let sharp = false;
+    for (let i = 1; i < pts.length - 1; i++) {
+      const [a, p, b] = [pts[i - 1], pts[i], pts[i + 1]];
+      const [u, v, x, y] = [p.x - a.x, p.z - a.z, b.x - p.x, b.z - p.z];
+      const turn = Math.abs(Math.atan2(u * y - v * x, u * x + v * y));
+      if (turn <= (SHARPEST * (Math.hypot(u, v) + Math.hypot(x, y))) / 2)
+        continue;
+      sharp = true;
+      p.x += ((a.x + b.x) / 2 - p.x) * 0.2;
+      p.z += ((a.z + b.z) / 2 - p.z) * 0.2;
+    }
+    if (!sharp) break;
+  }
+}
+
+/** Metres along a lane to the place on it nearest to p. */
+function metresTo({ pts, at }: TrafficLane, p: T.Vector3) {
+  let best = Infinity,
+    s = 0;
+  pts.slice(1).forEach((b, i) => {
+    const a = pts[i],
+      [u, v] = [b.x - a.x, b.z - a.z];
+    const t = T.MathUtils.clamp(
+      ((p.x - a.x) * u + (p.z - a.z) * v) / (u * u + v * v || 1),
+      0,
+      1,
+    );
+    const d = Math.hypot(p.x - a.x - u * t, p.z - a.z - v * t);
+    if (d < best) [best, s] = [d, at[i] + (at[i + 1] - at[i]) * t];
+  });
+  return s;
+}
+
+/** Gives lanes that meet one direction where they do. */
+function join(lanes: TrafficLane[]) {
+  const meet = (a: TrafficLane, b: TrafficLane) =>
+    flat(a.pts[a.pts.length - 1], b.pts[0]) < 0.5;
+  for (const first of lanes) {
+    // Every lane that ends or starts at this one's end.
+    const outs = first.next.filter((l) => meet(first, l));
+    if (!outs.length || first.finish) continue;
+    const ins = lanes.filter((l) =>
+      l.next.some((m) => outs.includes(m) && meet(l, m)),
+    );
+    const way = new T.Vector3();
+    const add = (a: T.Vector3, b: T.Vector3, share: number) =>
+      way.addScaledVector(b.clone().sub(a).setY(0).normalize(), share);
+    for (const { pts } of ins)
+      add(pts[pts.length - 2], pts[pts.length - 1], 1 / ins.length);
+    for (const { pts } of outs) add(pts[0], pts[1], 1 / outs.length);
+    way.normalize();
+    for (const l of ins) l.finish = way;
+    for (const l of outs) l.start = way;
+  }
+}
 const length = (l: TrafficLane) => l.at[l.at.length - 1];
 
 /** A curve from the end of one lane into another, tangent to both. */
@@ -462,7 +536,14 @@ export function trafficModel(
       ]);
       const right = shaped("throughB", [
         end.clone(),
-        ...laid(stretchOf([...legRight, ...legToNorthEast.slice(1)])).slice(1),
+        // Short of the ring lane's start, which the traced line runs past.
+        ...laid(
+          stretchOf(
+            [...legRight, ...legToNorthEast.slice(1)],
+            undefined,
+            main.pts[0],
+          ),
+        ).slice(1, -4),
       ]);
       const across = connector("throughB", right, main);
       right.pts.push(...laid(across.pts.slice(1, -1)), across.pts[16]);
@@ -649,6 +730,21 @@ export function trafficModel(
     lanes.throughB.yieldTo = { approach: into, movement: onF };
     lanes.throughB.yieldAt = lanes.throughB.stops[0].s;
   }
+
+  for (const l of Object.values(lanes)) {
+    // Its stop lines stay where they are painted.
+    const lines = l.stops.map(({ s }) => locate(l, s).pos);
+    relax(l);
+    if (l.ring) continue;
+    l.at = lane(l.id, l.pts).at;
+    l.stops.forEach((stop, i) => {
+      const s = metresTo(l, lines[i]);
+      if (l.box?.from === stop.s) l.box.from = s;
+      if (l.yieldAt === stop.s) l.yieldAt = s;
+      stop.s = s;
+    });
+  }
+  join(Object.values(lanes));
 
   // Cars lean as the road under them does.
   if (path.slopes) {

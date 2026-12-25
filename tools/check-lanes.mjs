@@ -242,7 +242,8 @@ function meets([a, b, half], [x, z], [u, v]) {
 
 // OSM draws a few corners of the ring as bends of 3 to 6 m radius, tighter than
 // any car can steer (about 4.5 m to its outer wheel). What a car overhangs
-// there says nothing about its lane; those places are listed, not judged.
+// there says nothing about its lane; within 15 m of them, where the lane is
+// eased round, its paint is listed, not judged. How it turns is judged anywhere.
 const heading = (i) => {
   const [a, b] = [
     ring.pts[((i % n) + n) % n],
@@ -259,8 +260,11 @@ const corners = ring.pts.filter((_, i) => {
 });
 const excused = [];
 const faults = [];
-const fault = (lane, what, p) => {
-  if (corners.some((c) => Math.hypot(c.x - p[0], c.z - p[1]) < 9)) {
+const fault = (lane, what, p, anywhere) => {
+  if (
+    !anywhere &&
+    corners.some((c) => Math.hypot(c.x - p[0], c.z - p[1]) < 15)
+  ) {
     if (!excused.some((q) => Math.hypot(q[0] - p[0], q[1] - p[1]) < 25))
       excused.push(p.map(Math.round));
     return;
@@ -336,6 +340,39 @@ for (const [id, pts] of lanes) {
       const w = (x - road.pts[k].x) * side.x + (z - road.pts[k].z) * side.z;
       if (w * Math.sign(along) < HALF)
         fault(id, "over the middle of the " + road.id, p);
+    }
+  }
+}
+// No lane turns harder than a car can steer (about 3.8 m to its middle), and
+// one goes on where and as the last one ended: a car never flips or jumps.
+const MOST = 15, // degrees per metre
+  JOINT = 4; // degrees, from one lane to the next
+const degrees = ([a, b], [c, d]) =>
+  (Math.abs(Math.atan2(a * d - b * c, a * c + b * d)) * 180) / Math.PI;
+if (!given) {
+  const facing = (l, s) => {
+    const { pos, forward } = placeOn(l, s);
+    return { p: [pos.x, pos.z], way: [forward.x, forward.z] };
+  };
+  for (const l of Object.values(flow.lanes)) {
+    const end = l.at.at(-1);
+    let last = facing(l, 0);
+    for (let s = 0.25; s <= end; s += 0.25) {
+      const now = facing(l, s);
+      const moved = Math.hypot(now.p[0] - last.p[0], now.p[1] - last.p[1]);
+      const turn = degrees(last.way, now.way) / Math.max(moved, 0.1);
+      if (turn > MOST) fault(l.id, "turns too sharply", now.p, true);
+      last = now;
+    }
+    last = facing(l, end);
+    for (const next of l.next) {
+      // Off the map's edge south of the bridge cars vanish and come back.
+      if (l.id === "south" && next.id === "north") continue;
+      const now = facing(next, 0);
+      const turn = degrees(last.way, now.way),
+        jump = Math.hypot(now.p[0] - last.p[0], now.p[1] - last.p[1]);
+      if (turn > JOINT || jump > 0.1)
+        fault(`${l.id} to ${next.id}`, "joins with a jerk", now.p, true);
     }
   }
 }
@@ -444,10 +481,22 @@ const reach = flow.cars.map((c) => {
   return (rear - front) / 2;
 });
 for (let step = 0; step < 60 * 900; step++) {
-  const before = flow.cars.map((c) => [c.lane, c.s]);
+  const before = flow.cars.map((c) => [
+    c.lane,
+    c.s,
+    [c.pos.x, c.pos.z],
+    [c.forward.x, c.forward.z],
+  ]);
   flow.advance(1 / 60, []);
   flow.cars.forEach((c, i) => {
-    const [l, s] = before[i];
+    const [l, s, [x, z], way] = before[i];
+    const moved = Math.hypot(c.pos.x - x, c.pos.z - z);
+    if (
+      step &&
+      moved < 2 &&
+      degrees(way, [c.forward.x, c.forward.z]) > MOST * moved + JOINT
+    )
+      fault(c.lane.id, "a car swings round", [x, z], true);
     if (c.lane !== l) {
       slowest[i] = Infinity;
       return;
