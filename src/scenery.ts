@@ -11,7 +11,10 @@ import type { Path } from "./network";
 
 const INNER = 4.7, // half width of the bore
   WALL = 2.4,
-  CROWN = 5.6;
+  CROWN = 5.6,
+  // Walls run down into the ground: the road's crossfall drops one edge by up
+  // to about 0.3 m below its centre line, so nothing may end at that height.
+  FOOT = -1;
 
 // Weathered concrete cast to look like coursed stone, one tile per 2 m.
 function blocks() {
@@ -38,12 +41,12 @@ function blocks() {
 
 /** Arch outline from the right foot over the crown to the left foot. */
 function arch(half: number, wall: number, crown: number) {
-  const out: [number, number][] = [[half, 0]];
+  const out: [number, number][] = [[half, FOOT]];
   for (let k = 0; k <= 12; k++) {
     const a = (Math.PI * k) / 12;
     out.push([half * Math.cos(a), wall + (crown - wall) * Math.sin(a)]);
   }
-  out.push([-half, 0]);
+  out.push([-half, FOOT]);
   return out;
 }
 
@@ -218,38 +221,30 @@ export function scenery(
     add(loft(range.map((i) => section(i, arch(INNER, WALL, CROWN)))), lining);
     add(loft(range.map((i) => section(i, cover(i)))), green);
     for (const i of [ends[0], ends[1]]) {
-      // Concrete face with the arch cut out, then the green end of the spur.
-      const face = new T.Shape(
-        [
-          [8.5, -0.3],
-          [8.5, 7],
-          [-8.5, 7],
-          [-8.5, -0.3],
-        ].map(([x, y]) => new T.Vector2(x, y)),
-      );
-      face.holes.push(
-        new T.Path(
-          arch(INNER, WALL, CROWN).map(([x, y]) => new T.Vector2(x, y)),
-        ),
-      );
       const mound = cover(i);
       // Down to below the lowest ground beside the portal.
-      const foot = Math.min(-1, ...mound.map(([, y]) => y)) - 0.5;
-      const end = new T.Shape(
-        [...mound, [44, foot], [-44, foot]].map(
-          ([x, y]) => new T.Vector2(x, y),
-        ),
-      );
-      end.holes.push(
-        new T.Path(
-          [
-            [8.4, -0.2],
-            [8.4, 6.9],
-            [-8.4, 6.9],
-            [-8.4, -0.2],
-          ].map(([x, y]) => new T.Vector2(x, y)),
-        ),
-      );
+      const foot = Math.min(FOOT, ...mound.map(([, y]) => y)) - 0.5;
+      // Both stand astride the road, open at the bottom: a sill across it
+      // would show wherever the road leans below its centre line.
+      const outline = (points: [number, number][]) =>
+        new T.Shape(points.map(([x, y]) => new T.Vector2(x, y)));
+      // Concrete face round the arch, then the green end of the spur.
+      const face = outline([
+        [-8.5, FOOT],
+        [-8.5, 7],
+        [8.5, 7],
+        [8.5, FOOT],
+        ...arch(INNER, WALL, CROWN),
+      ]);
+      const end = outline([
+        ...mound,
+        [44, foot],
+        [8.4, foot],
+        [8.4, 6.9],
+        [-8.4, 6.9],
+        [-8.4, foot],
+        [-44, foot],
+      ]);
       const turn = new T.Matrix4().makeBasis(
         side[wrap(i)],
         new T.Vector3(0, 1, 0),
@@ -286,53 +281,6 @@ export function scenery(
     bores.push(range);
     flush();
   }
-
-  // Lakeside walk and brown railing from the junction to the north-east.
-  const node = index([1615.8, 539.8]);
-  const rails: T.Matrix4[] = [];
-  const lakeward =
-    inLake(at(node - 30, 40, 0).x, at(node - 30, 40, 0).z) ||
-    !inLake(at(node - 30, -40, 0).x, at(node - 30, -40, 0).z)
-      ? 1
-      : -1;
-  const walk: T.Vector3[][] = [];
-  for (let i = node - 75; i <= node - 7; i++) {
-    walk.push([at(i, lakeward * 3.8, 0.02), at(i, lakeward * 5.8, 0.02)]);
-    const a = at(i, lakeward * 5.9, 0),
-      b = at(i + 1, lakeward * 5.9, 0);
-    const angle = Math.atan2(b.x - a.x, b.z - a.z),
-      length = a.distanceTo(b) + 0.05;
-    for (const y of [1.05, 0.62])
-      rails.push(
-        new T.Matrix4()
-          .makeRotationY(angle)
-          .scale(new T.Vector3(0.09, 0.09, length))
-          .setPosition(
-            a
-              .clone()
-              .lerp(b, 0.5)
-              .setY(a.y + y),
-          ),
-      );
-    for (const t of [0, 0.5])
-      rails.push(
-        new T.Matrix4()
-          .makeRotationY(angle)
-          .scale(new T.Vector3(t ? 0.06 : 0.13, 1.1, t ? 0.06 : 0.13))
-          .setPosition(
-            a
-              .clone()
-              .lerp(b, t)
-              .setY(a.y + 0.55),
-          ),
-      );
-    wall(i, lakeward * 5.9);
-  }
-  add(loft(walk), paving);
-  flush();
-  const posts = new T.InstancedMesh(new T.BoxGeometry(), brown, rails.length);
-  rails.forEach((m, i) => posts.setMatrixAt(i, m));
-  group.add(posts);
 
   /** Keep poles, trees and houses out of the hill. */
   const raised = (x: number, z: number) => {

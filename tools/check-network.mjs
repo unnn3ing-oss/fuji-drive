@@ -35,9 +35,9 @@ const {
   clearOfRoads,
   STOP_LINE,
   flat,
-  ABUTMENTS,
   LAKE,
 } = await import("../src/network.ts");
+const { lift } = await import("../src/elevation.ts");
 const { trafficModel, sampleLane } = await import("../src/traffic.ts");
 const { SIGNALS, CROSSINGS, NORTH, NORTH_STOPS, SOUTH, setback } =
   await import("../src/rules.ts");
@@ -92,7 +92,8 @@ for (let i = 1; i < bridgeData.pts.length - 1; i++)
         yield* p;
       },
     }));
-  const outlines = [NORTH.pad, NORTH.gore, NORTH.widen, ...NORTH.fill];
+  const { junctionAreas } = await import("../src/junction.ts");
+  const outlines = junctionAreas(south);
   const on = roadway([], outlines.map(counted));
   const plain = (x, z, margin) =>
     outlines.some(
@@ -196,12 +197,20 @@ for (const [x, z, d] of stops) {
   assert(Math.abs(now - d) < 1, `stop ${x},${z}: ${now}`);
 }
 
-// Deck heights
+// Deck heights: the abutments and the crest as the road scan has them
+// (tools/survey-traces/south-heights.json); check-south.mjs has every point.
+const ABUTMENTS = [837.74, 840.85],
+  CREST = 845.86;
+const profile = JSON.parse(readFileSync("public/profile.json", "utf8"));
 const bridge = makePath("bridge", bridgeData.pts);
+lift(bridge.pts, profile.paths.bridge);
 const { s, at } = raiseDeck(bridge.pts, world.abutments);
 const top = (h) => h - LAKE - 0.36 + 0.012;
-assert(Math.abs(bridge.pts[0].y - 0.012) < 1e-6);
-assert(Math.abs(bridge.pts.at(-1).y - 0.012) < 1e-6);
+for (const [p, h] of [
+  [bridge.pts[0], profile.paths.bridge[0]],
+  [bridge.pts.at(-1), profile.south],
+])
+  assert(Math.abs(p.y - top(h)) < 0.006);
 world.abutments.forEach((a, k) => {
   const i = s.indexOf(at[k]);
   assert(Math.abs(bridge.pts[i].y - top(ABUTMENTS[k])) < 0.1);
@@ -228,6 +237,8 @@ assert(
   girderDepth(at[0], supports) < 1.8 && girderDepth(at[1], supports) < 1.8,
 );
 assert(mid.y > top((ABUTMENTS[0] + ABUTMENTS[1]) / 2) + 1, "deck crests");
+const crest = Math.max(...bridge.pts.map((p) => p.y));
+assert(Math.abs(crest - top(CREST)) < 0.1, "deck crest at " + crest);
 
 // Reset tolerance
 const ring = makePath("ring", ringData.pts, true);
@@ -316,7 +327,7 @@ for (const from of [
   );
   assert.equal(approaches.length, 3 + 2 * SIGNALS.length);
   for (const [k, a] of approaches.entries()) {
-    const paved = roadway(roads, [NORTH.pad, NORTH.gore]);
+    const paved = roadway(roads, [NORTH.paving]);
     const site = signalSite(a.from, a.node, roads, a.heading, (x, z) =>
       paved(x, z, 0.6),
     );
@@ -435,6 +446,15 @@ const { throughF, inF, ringF } = full.lanes;
 for (const approach of [throughF, inF]) {
   assert.ok(approach.pts[0].distanceTo(ringF.pts.at(-1)) < 1e-6);
 }
+const offSegment = (p, [a, b], [c, d]) => {
+  const u = c - a,
+    v = d - b;
+  const t = Math.min(
+    1,
+    Math.max(0, ((p.x - a) * u + (p.z - b) * v) / (u * u + v * v)),
+  );
+  return Math.hypot(p.x - a - u * t, p.z - b - v * t);
+};
 let divided = 0;
 for (let k = 1; k < inF.pts.length; k++) {
   const i = (inF.ring.start + k) % ring.pts.length;
@@ -459,8 +479,15 @@ for (let k = 1; k < inF.pts.length; k++) {
   ]) {
     const point = approach.pts[k];
     assert.equal(nearestRoad(point, [...paths, bypass]).lane.id, id);
+    // Up to d 147 the scan shows the lanes themselves, and they lie up to 1 m
+    // off the estimated section; the cars keep to the painted ones.
+    const traced = NORTH.lanes[id === "forward" ? "toBridge" : "bypass"];
     assert.ok(
-      point.distanceTo(roadPoint(ring, i, laneAtPoint(ring, i, 1, id))) < 0.8,
+      point.distanceTo(roadPoint(ring, i, laneAtPoint(ring, i, 1, id))) < 0.8 ||
+        (d < 148 &&
+          traced.some(
+            (q, j) => j && offSegment(point, traced[j - 1], q) < 0.3,
+          )),
     );
   }
 }

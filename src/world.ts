@@ -20,7 +20,6 @@ import {
   roadColliders,
   roadNetwork,
   type Profile,
-  cornerSlab,
 } from "./elevation";
 import {
   poleFrame,
@@ -35,7 +34,7 @@ import { southJunction, southCovered } from "./south";
 import { hillFoot, northJunction } from "./north";
 import { route137, route137Layout } from "./route137";
 import { distant } from "./furniture";
-import { NO_PASSING, NORTH_STOPS, NORTH, LAKESIDE, span } from "./rules";
+import { NO_PASSING, NORTH, LAKESIDE, span } from "./rules";
 import { pavers } from "./bridgework";
 import { edgeLineAt, inSurvey, placeAt, sideNodes } from "./survey";
 import { sidewalkGeometry, surveyPaint, walkAreas } from "./sidewalks";
@@ -114,9 +113,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
   const meadow = new T.MeshBasicMaterial({ map: grassTexture() });
   // Route 137 beyond the north junction: its paving first, for what follows.
   const r137 = route137Layout(ring, centers[0]);
-  const slabs = junctions(scene, asphalt, meadow, paths, centers, [
-    r137.outline,
-  ]);
+  const slabs = junctions(scene, asphalt, meadow, paths, centers);
   const areas = [...junctionAreas(centers[1]), r137.outline];
   const model = groundModel(
     profile.grid,
@@ -148,7 +145,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
   });
   scene.add(new T.Mesh(roadPavement(under), asphalt));
   // Nothing stands on a carriageway or a junction surface.
-  const paved = roadway([...paths, under], [...areas, ...NORTH.fill]);
+  const paved = roadway([...paths, under], areas);
   const junction = (p) => centers.some((c, i) => flat(c, p) < [14, 12, 8][i]);
   const nearBridge = (p) =>
     [bridge.path, ...links].some((path) =>
@@ -182,14 +179,14 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
       ),
     );
   }
-  // Gravel shoulders, except round the north junction, where the only walk is
-  // on the lake side.
+  // Gravel shoulders, except through the north junction, whose sides are traced.
+  const spans = ringSpans(ring);
   strip(
     -5.5,
     5.5,
     -0.04,
     0x99978c,
-    (i) => flat(pts[i], centers[0]) > 75 && !inSurvey(ring, i),
+    (i) => !ringCovered(spans, 0, i) && !inSurvey(ring, i),
   );
   // Where the road was surveyed: its walks, kerbs, side roads and own paint.
   const walks = sidewalkGeometry(ring);
@@ -221,17 +218,9 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
       span(closest(vec(from[0], 0, from[1])), closest(vec(to[0], 0, to[1])), n),
     ),
   );
-  const node = closest(centers[0]),
-    leg = span(node, closest(centers[2]), n);
+  const leg = span(closest(centers[0]), closest(centers[2]), n);
   // One way north between the junction and the slip end: a lane line.
   for (const i of leg) banned.delete(i);
-  // Metres from the node along the ring within which lines stop.
-  const nearNode = (i) => {
-    const before = ((node - i + n * 1.5) % n) - n / 2;
-    return (
-      before * 3 <= NORTH_STOPS.northEast && before * 3 >= -NORTH_STOPS.leg
-    );
-  };
   // The surveyed paint takes over at the very start of its stretch.
   const unsurveyed = (i: number) =>
     !inSurvey(ring, i) &&
@@ -243,7 +232,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
   const clear = (i) =>
     !junction(pts[i]) &&
     !areas.some((o) => inPolygon(pts[i].x, pts[i].z, o)) &&
-    !nearNode(i) &&
+    !ringCovered(spans, 0, i) &&
     !r137.owns(pts[i]) &&
     unsurveyed(i) &&
     paint.crossings.every(
@@ -276,7 +265,6 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     upTo,
   );
   // Edge lines stop at junction outlines and where another road joins.
-  const spans = ringSpans(ring);
   for (let s of [-1, 1]) {
     const edge = (i: number) => edgeLineAt(ring, i, s);
     const open = pts.map((p, i) => {
@@ -335,7 +323,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     if (r137.keepClear(x, z, s * 0.4)) return;
     if (model.height(x, z) < -0.3) return; // under water
     if (paved(x, z, s * 0.36 + 0.3)) return; // the crown clears the road
-    if (besideWalk(x, z, 0.8)) {
+    if (besideWalk(x, z, 0.8) || inPolygon(x, z, NORTH.apron)) {
       random(); // the trees after this one stay as they are
       return;
     }
@@ -378,7 +366,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
         add(1, p.x, y + tall * 0.82, p.z, tall * 0.16, tall * 0.5, tall * 0.16);
       }
   // Woods on the hill behind the wall at the north end of the bridge.
-  const foot = hillFoot(ring, paths[4], paved);
+  const foot = hillFoot(paths);
   for (const f of foot)
     for (let k = 0; k < 8; k++) {
       const s = 3.5 + random() * 4.5;
@@ -392,6 +380,8 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
         add(6, x, y + s * 0.45, z, s * 0.55, s * 0.62, s * 0.55);
       else add(1, x, y + s * 0.8, z, s * 0.36, s * 1.6, s * 0.36);
     }
+  // However many trees that made, those placed after them stay where they are.
+  seed = 1548028200;
   const wire = [],
     utility = [];
   // Where walks were surveyed a pole stands behind them, and moves along to
@@ -499,7 +489,9 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
   for (let [x, z] of map.homes)
     if (
       safe(x, z) &&
-      !gate.covered(x, z) &&
+      // The mapped house at the south junction stands on level land above the
+      // ring, which falls away beside it: no hillside.
+      (!gate.covered(x, z) || flat(vec(x, 0, z), centers[1]) < 60) &&
       !southCovered(x, z) &&
       Math.abs(z) < 2600 &&
       !(x > -490 && x < -320 && z > -400 && z < -210)
@@ -619,14 +611,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     }
     return inside;
   }
-  const north = northJunction(
-    scene,
-    (p) => model.surface(p),
-    paved,
-    foot.filter((f) => !r137.walled(f.x, f.z)),
-    top,
-    ring.pts,
-  );
+  const north = northJunction(scene, (p) => model.surface(p), paths);
   const lakeRoad = route137(
     scene,
     (p) => model.surface(p),
@@ -652,6 +637,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
       ...lakeRoad.barriers,
     ],
     bridge,
+    lamps: corner.lamps, // the south junction's
     paint,
     paths,
     junctions: centers,
@@ -665,7 +651,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     surface: roadColliders(
       [ring, ...links],
       centers,
-      [...slabs, cornerSlab(bridge.path.pts, ring.pts), walks.bed],
+      [...slabs, walks.bed],
       [bridge.path],
     ),
     model,
