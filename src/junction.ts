@@ -7,6 +7,7 @@ import { flat, inPolygon, roadway, type Path } from "./network";
 import {
   LINES,
   WHITE,
+  WORN,
   YELLOW,
   roadPaint,
   snapLines,
@@ -429,7 +430,7 @@ export function junctions(
   }
   const paint = painter(height);
 
-  // The north junction's paint, as the scan shows it. The patches carry the
+  // The north junction's paint, as the scan shows it. The shapes are the
   // bars of the hatched zones, the arrows and the lettering.
   const north = northPaint(paths, centers[0]);
   const traced = roadPaint(over, 0.035);
@@ -437,18 +438,10 @@ export function junctions(
     traced.line(stroke, LINES.edge);
   for (const { outline } of north.zones)
     traced.line([...outline, outline[0]], LINES.edge);
-  for (const line of north.broken)
-    traced.line(line, { width: 0.15, dash: 1, gap: 1 });
   for (const piece of snapLines(north.orange, 0.01))
     traced.line(piece, LINES.noPassing);
-  for (const shape of north.shapes) {
-    const outlines = shape.filter(Array.isArray) as Point[][];
-    traced.polygon(
-      outlines[0],
-      outlines.length < shape.length ? YELLOW : WHITE,
-      outlines.slice(1),
-    );
-  }
+  for (const { outline, holes, orange, worn } of north.shapes)
+    traced.polygon(outline, orange ? YELLOW : worn ? WORN : WHITE, holes);
   traced.stopLine(NORTH.stops.slip[0], NORTH.stops.slip[1]);
 
   // Solid lines are gathered first, so that ends meeting each other or the

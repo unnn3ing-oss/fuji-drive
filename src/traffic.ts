@@ -104,8 +104,10 @@ const EASE = 8;
 // Points up the north-east arm at which both ways into it have become one: past
 // the hatched wedge and the median's nose.
 const MERGE = 9;
-// Radians a lane turns in a metre at most: a circle of about 6 m.
-const SHARPEST = 0.12;
+// Radians a lane turns in a metre at most, a circle of about 8 m. The ring's
+// points are 3 m apart, so it is held to a little less.
+const SHARPEST = 0.13,
+  RING_SHARPEST = 0.12;
 
 // `gate` names the group a stop line at a bridge junction belongs to: a green
 // there also waits for the cars of the group it crosses to have left. A `sign`
@@ -213,15 +215,15 @@ function locate(l: TrafficLane, s: number) {
 /** Where a car `s` metres along a lane is, and which way it faces. */
 export const placeOn = locate;
 /** Eases bends no car could steer round, such as the corners of OSM's line. */
-function relax({ pts }: TrafficLane) {
+function relax({ pts, ring }: TrafficLane) {
+  const most = ring ? RING_SHARPEST : SHARPEST;
   for (let round = 0; round < 400; round++) {
     let sharp = false;
     for (let i = 1; i < pts.length - 1; i++) {
       const [a, p, b] = [pts[i - 1], pts[i], pts[i + 1]];
       const [u, v, x, y] = [p.x - a.x, p.z - a.z, b.x - p.x, b.z - p.z];
       const turn = Math.abs(Math.atan2(u * y - v * x, u * x + v * y));
-      if (turn <= (SHARPEST * (Math.hypot(u, v) + Math.hypot(x, y))) / 2)
-        continue;
+      if (turn <= (most * (Math.hypot(u, v) + Math.hypot(x, y))) / 2) continue;
       sharp = true;
       p.x += ((a.x + b.x) / 2 - p.x) * 0.2;
       p.z += ((a.z + b.z) / 2 - p.z) * 0.2;

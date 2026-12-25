@@ -152,6 +152,52 @@ const WALK = walk.kerb.map((p) => {
   }
 }
 
+// 4b. One thing is painted in one place: no lettering or arrow of another mesh
+// on the shapes the scan shows. Up Route 137 too, as far as they go.
+{
+  const inked = trianglesIn(scene, [1500, 330, 1860, 670]).filter(
+    (tri) =>
+      flatness(tri) > 0.9 &&
+      tri.mesh.material.isMeshBasicMaterial &&
+      (isPaint(tri) || tri.mesh.material.transparent),
+  );
+  const ink = stack(inked);
+  // Lettering drawn as a sheet has the road to itself.
+  for (const { t, mesh } of inked) {
+    if (!mesh.material.transparent) continue;
+    let hits = 0;
+    const N = 12;
+    for (let i = 0; i <= N; i++)
+      for (let j = 0; i + j <= N; j++) {
+        const [x, z] = [0, 2].map(
+          (k) =>
+            t[0][k] + ((t[1][k] - t[0][k]) * i + (t[2][k] - t[0][k]) * j) / N,
+        );
+        hits += ink(x, z).some(({ tri }) => tri.mesh !== mesh);
+      }
+    if (hits > 2) fault("paint under lettering", [t[0][0], t[0][2]], `${hits}`);
+  }
+  const { inPolygon } = await import("../src/network.ts");
+  const { northPaint } = await import("../src/northpaint.ts");
+  for (const shape of northPaint(road.paths, road.junctions[0]).shapes) {
+    const outline = shape.outline ?? shape[0];
+    const [xs, zs] = [0, 1].map((c) => outline.map((p) => p[c]));
+    const meshes = new Map();
+    for (let x = Math.min(...xs); x < Math.max(...xs); x += 0.1)
+      for (let z = Math.min(...zs); z < Math.max(...zs); z += 0.1)
+        if (inPolygon(x, z, outline))
+          for (const { tri } of ink(x, z))
+            meshes.set(tri.mesh, (meshes.get(tri.mesh) ?? 0) + 1);
+    // Its own mesh, and up to 0.05 m² of a line it stands against. The edge
+    // line beyond the scanned one is an estimate up to 0.2 m out: there it may
+    // lie on half of a dash beside it.
+    const own = Math.max(0, ...meshes.values());
+    const more = [...meshes.values()].reduce((a, b) => a + b, 0) - own;
+    if (more > (shape.kind === "dash" ? 15 : 5))
+      fault("paint over paint", outline[0], `${more}`);
+  }
+}
+
 // 5. Lines bend one way at a time: no saw teeth.
 const { northPaint } = await import("../src/northpaint.ts");
 const { snapLines } = await import("../src/roadpaint.ts");

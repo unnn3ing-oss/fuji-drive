@@ -6,14 +6,21 @@ import SURVEY from "./road-data/north-junction.json" with { type: "json" };
 import type { Face } from "./markings";
 import type { Point } from "./rules";
 
+/** `worn`: only traces of it are left on the road. */
+export type PaintTag = {
+  kind: "arrow" | "letter" | "chevron" | "dash" | "bar" | "nose" | "piece";
+  orange?: 1;
+  worn?: 1;
+};
+export type PaintShape = PaintTag & { outline: Point[]; holes: Point[][] };
+
 const traced = SURVEY as unknown as {
   lines: Record<string, Point[]>;
-  broken: string[];
   orange: Record<string, Point[]>;
   stops: Record<"northEast" | "leg" | "slip", Point[]>;
   zones: Record<string, Point[]>;
-  /** Painted patches: outline, holes, and `{ orange: 1 }` for a coloured one. */
-  shapes: (Point[] | { orange: 1 })[][];
+  /** Painted shapes: outline, holes, then what it is (tools/north_paint.py). */
+  shapes: (Point[] | PaintTag)[][];
   guides: Point[][];
   lanes: Record<
     | "toNorthEast"

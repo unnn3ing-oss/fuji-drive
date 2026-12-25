@@ -2,9 +2,9 @@
 // tools/check-paint.mjs checks it. All of it is read from the road scan
 // (northdata.ts); past the scan's end the lines ease into the estimated ones.
 import type * as T from "three/webgpu";
-import { flat, inPolygon, type Path } from "./network";
+import { flat, type Path } from "./network";
 import { NORTH, type Point } from "./rules";
-import { TRACED } from "./northdata";
+import { TRACED, type PaintShape, type PaintTag } from "./northdata";
 import { ROUTE137_NORTH, route137Section } from "./crosssection";
 
 const gap = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -176,20 +176,20 @@ export function northPaint(paths: Path[], node: T.Vector3) {
     on(orange.bridge, bridge, deck, 0),
   ];
   const outline = lines.wedge;
-  const zones = Object.values(NORTH.zones);
-  const bars = NORTH.shapes.flatMap((shape) => {
-    const bar = shape.length === 1 ? barOf(shape[0] as Point[]) : undefined;
-    if (!bar) return [];
-    const [x, z] = [(bar[0][0] + bar[1][0]) / 2, (bar[0][1] + bar[1][1]) / 2];
-    return zones.some((o) => inPolygon(x, z, o)) ? [bar] : [];
+  const shapes = NORTH.shapes.map((parts): PaintShape => {
+    const rings = parts.filter(Array.isArray) as Point[][];
+    const tag = parts.find((part) => !Array.isArray(part)) as PaintTag;
+    return { ...tag, outline: rings[0], holes: rings.slice(1) };
+  });
+  const bars = shapes.flatMap(({ kind, outline }) => {
+    const bar = kind === "bar" ? barOf(outline) : undefined;
+    return bar ? [bar] : [];
   });
   return {
     /** White solid lines. */
     solid: Object.entries(drawn)
-      .filter(([id]) => id !== "wedge" && !NORTH.broken.includes(id))
+      .filter(([id]) => id !== "wedge")
       .map(([, line]) => cleared(line, coloured)),
-    /** White broken lines. */
-    broken: NORTH.broken.map((id) => drawn[id]),
     /** The two dashed lines of the right turn; their dashes are `shapes`. */
     guides: NORTH.guides,
     /** The outlined zone between the two streams. */
@@ -198,7 +198,7 @@ export function northPaint(paths: Path[], node: T.Vector3) {
     bars,
     /** Solid orange lines, as segments. */
     orange: coloured.flatMap(pieces),
-    /** Every other patch of paint: bars, chevrons, arrows, lettering, dashes. */
-    shapes: NORTH.shapes,
+    /** Everything else painted: bars, chevrons, arrows, lettering, dashes. */
+    shapes,
   };
 }

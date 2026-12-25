@@ -11,6 +11,8 @@ type Height = (x: number, z: number) => number;
 
 export const WHITE = 0xf1f0e8;
 export const YELLOW = 0xe89a2c;
+/** Paint of which only traces are left (estimate). */
+export const WORN = 0xa09f98;
 
 export type Style = {
   width: number;

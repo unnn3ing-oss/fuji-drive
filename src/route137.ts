@@ -38,6 +38,8 @@ const WALLS: [number, number, number, number][] = [
 ];
 /** Where the junction's own walk and lines, traced from the scan, end. */
 const JOIN = 165;
+/** Where the orange line between the two lanes can last be made out. */
+const ORANGE_TO = 190;
 /** The lake-side railing. */
 const RAIL = -6.2;
 /** The produce stall's gravel lot. */
@@ -617,14 +619,20 @@ export function route137(
     out.push(point(to, w(to)));
     return out;
   };
-  // From where the junction's own lines stop.
+  // From where the junction's own lines stop. The road scan shows the lines of
+  // this stretch within 0.2 m of these; between the lanes the orange line goes
+  // on, more and more worn, and white dashes are seen again from 233 m on.
   lines.line(
     along(JOIN, TO + 6, () => 0),
     LINES.noPassing,
   );
   // Between the two south-west bound lanes, and the hill-side edge line.
   lines.line(
-    along(JOIN, WIDE_TO - 1, () => ROUTE137_NORTH.dividerM),
+    along(JOIN, ORANGE_TO, () => ROUTE137_NORTH.dividerM),
+    LINES.noPassing,
+  );
+  lines.line(
+    along(ORANGE_TO + 3, WIDE_TO - 1, () => ROUTE137_NORTH.dividerM),
     LINES.laneShort,
   );
   lines.line(
@@ -651,10 +659,10 @@ export function route137(
   });
   const letter = (text: string, d: number, w: number, southWest: boolean) =>
     [...text].forEach((c, k) => {
-      const s = southWest ? d + k * 3.5 : d - k * 3.5;
+      const s = southWest ? d + k * 3.1 : d - k * 3.1;
       const way = frame(s).way.multiplyScalar(southWest ? -1 : 1);
       const p = place(s, w);
-      const g = new T.PlaneGeometry(1.7, 2.9);
+      const g = new T.PlaneGeometry(1.5, 2.4);
       const uv = g.getAttribute("uv");
       for (let i = 0; i < uv.count; i++)
         uv.setX(i, (chars.indexOf(c) + uv.getX(i)) / chars.length);
@@ -666,9 +674,11 @@ export function route137(
         vertices.setY(i, height(vertices.getX(i), vertices.getZ(i)) + 0.035);
       add(g, paintedText);
     });
-  // Towards the bridge: left lane to 富士吉田, right lane over the bridge.
-  letter("富士吉田", 160, 4.9, true);
-  letter("河口湖大橋", 158, 1.65, true);
+  // Towards the bridge: left lane to 富士吉田, right lane over the bridge. Faint
+  // in the scan at 273 to 286 m. The left lane is only 262 m long here, so its
+  // letters stand 21 m nearer the junction than the real ones.
+  letter("富士吉田", 252, 4.9, true);
+  letter("河口湖大橋", 273.6, 1.65, true);
   // Towards the fork, where the ring turns left.
   letter("大石方面", 288, -1.65, false);
 

@@ -11,14 +11,12 @@ import {
   makePath,
   raiseDeck,
   flat,
-  laneAtPoint,
-  roadPoint,
   type Path,
 } from "./network";
 import { inSurvey, surveyedStop } from "./survey";
 import { trafficModel } from "./traffic";
 import { buildExterior } from "./vehicles";
-import { roadSign, laneArrow } from "./markings";
+import { roadSign } from "./markings";
 import { LINES } from "./roadpaint";
 import {
   setback,
@@ -265,33 +263,6 @@ export function installTraffic(scene, road, origin) {
     // A surveyed line is painted with the rest of its stretch.
     if (row >= 0 && inSurvey(road.paths[0], row)) approach.width = 0;
     signal(approach, k);
-  }
-  // Lane arrows short of the scanned stretch, whose own are part of its paint:
-  // ring index, travel direction, movements.
-  for (const [index, direction, ways, across] of [
-    [fork - 7, 1, "S", 1.62],
-    [fork - 7, 1, "L", 1.62],
-  ] as const) {
-    const p = road.at(index),
-      way = road
-        .at(index + direction)
-        .clone()
-        .sub(p)
-        .normalize();
-    const row = ((index % n) + n) % n;
-    const sectionOffset = laneAtPoint(
-      road.paths[0],
-      row,
-      direction * Math.sign(across),
-      index === fork - 7 && ways === "S" ? "forward" : undefined,
-    );
-    scene.add(
-      laneArrow(
-        roadPoint(road.paths[0], row, sectionOffset ?? across * direction),
-        way,
-        ways,
-      ),
-    );
   }
   // Signs stand near the junctions and are hidden far from them.
   const signs = new T.Group();
