@@ -11,7 +11,8 @@ import {
   surveySections,
   surveySlopes,
 } from "./survey";
-import { fromSouth, northAt, northShift, SOUTH } from "./rules";
+import { northGround } from "./junction";
+import { fromSouth, SOUTH } from "./rules";
 // Road heights and the ground around them, from tools/elevation.py. No
 // rendering here, so Node can test it.
 import * as T from "three/webgpu";
@@ -103,8 +104,8 @@ export function roadNetwork(
     lift(points, profile.paths[edge.id]);
     return makePath(edge.id, points);
   });
-  // The north junction is level. The south one slopes as scanned, and its node
-  // is off the ring.
+  // The roads slope through both bridge junctions as scanned. The south one's
+  // node is off the ring.
   const centers = map.nodes.map((node, i) => {
     const c = vec([node.x, node.z]);
     c.y =
@@ -120,7 +121,35 @@ export function roadNetwork(
   );
   ring.northStation = ring.stations[north];
   ring.slopes = surveySlopes(crossfalls(estimated, centers), survey);
+  const bypass = links.find(({ id }) => id === "bypass");
+  if (bypass) leave(ring, bypass);
   return { curve, ring, links, centers };
+}
+
+/**
+ * The bypass leaves the ring where the scan ends and the ring's own height is
+ * half an estimate: over its first points it eases off the ring's surface.
+ */
+function leave(ring: Path, link: Path) {
+  const COUNT = 8;
+  link.pts.slice(0, COUNT).forEach((p, i) => {
+    const k = ring.pts.reduce(
+      (best, q, j) => (flat(q, p) < flat(ring.pts[best], p) ? j : best),
+      0,
+    );
+    const q = ring.pts[k],
+      slope = ring.slopes![k],
+      own = link.slopes![i];
+    const w = (p.x - q.x) * ring.side[k].x + (p.z - q.z) * ring.side[k].z,
+      t = T.MathUtils.smoothstep(i, 0, COUNT);
+    p.y = T.MathUtils.lerp(q.y + rise(slope, w), p.y, t);
+    // On its left the ring falls by its lean less its crown.
+    own.superelevationPercent = T.MathUtils.lerp(
+      slope.superelevationPercent - slope.crownPercent,
+      own.superelevationPercent,
+      t,
+    );
+  });
 }
 
 /** The nearest of a set of points, quick to ask for many nearby places. */
@@ -338,9 +367,7 @@ export function groundModel(
     for (const node of nodes) {
       const k = Math.max(0, Math.hypot(x - node.x, z - node.z) - PAD);
       if (k < d && Math.abs(node.y - y) < 1) {
-        d = k;
-        // The roads slope through the south junction.
-        if (node !== nodes[1]) y = node.y;
+        d = k; // the roads slope through it, so the height stays theirs
       }
     }
     return { distance: d, y };
@@ -367,6 +394,11 @@ export function groundModel(
         );
         return Math.hypot(x - ax - u * t, z - az - v * t) < 5;
       }));
+  // The north junction's paving and walk, where the bridge meets the ring.
+  const north =
+    bridge && paths[0].northStation !== undefined
+      ? northGround(paths)
+      : undefined;
   /** The ring's surveyed cross profile at a place. */
   const onRing = (x: number, z: number, reach: number) => {
     const { point } = road(x, z, reach);
@@ -431,11 +463,15 @@ export function groundModel(
     const over = deck(x, z);
     if (over.point) y = Math.min(y, over.point.path.pts[over.point.i].y - 0.6);
     if (near && bySouth(x, z)) y = Math.min(y, near.y - 0.1);
+    const laid = north?.under(x, z);
+    if (laid !== undefined) y = Math.min(y, laid - 0.3);
     return y;
   }
 
   /** What a walker stands on: the deck, the road or the ground. */
   function surface(p: T.Vector3) {
+    const laid = north?.top(p.x, p.z);
+    if (laid !== undefined) return laid;
     const on = bridge && deckAt(p, bridge);
     if (on !== undefined) return on;
     const walk = onRing(p.x, p.z, WALKS[0] + 1);
@@ -577,7 +613,7 @@ function reaches(
           }
       const { side } = path;
       const beside = pavings.filter((paving) =>
-        [-9, 0, 9].some(
+        [-9, -5, 0, 5, 9].some(
           (w) => paving(p.x + side[k].x * w, p.z + side[k].z * w) !== undefined,
         ),
       );
@@ -593,7 +629,13 @@ function reaches(
                 q.x - path.side[k].z * on,
                 q.z + path.side[k].x * on,
               );
-              if (y !== undefined && Math.abs(y - p.y) > 0.04) return y;
+              // The verge goes on at the road's own tilt.
+              const own = p.y + rise(path.slopes?.[k], w * sign);
+              if (
+                y !== undefined &&
+                Math.max(Math.abs(y - p.y), Math.abs(y - own)) > 0.04
+              )
+                return y;
             }
           for (const { a, b, path: road, i } of near) {
             const x = b.x - a.x,
@@ -606,20 +648,16 @@ function reaches(
               ),
             );
             const d = Math.hypot(q.x - a.x - x * t, q.z - a.z - z * t);
-            // The north approach is wider than the deck, for its turning lane.
-            const [nx, nz] = northAt(0, 0);
             const side = (q.x - a.x) * z - (q.z - a.z) * x >= 0 ? 1 : -1;
             const bridge = road.id === "bridge";
             const next = (i + 1) % road.pts.length;
-            const wide =
-              Math.abs(
-                T.MathUtils.lerp(
-                  roadEdge(road, i, side, bridge),
-                  roadEdge(road, next, side, bridge),
-                  t,
-                ),
-              ) +
-              (bridge ? northShift(Math.hypot(q.x - nx, q.z - nz)) * 1.15 : 0);
+            const wide = Math.abs(
+              T.MathUtils.lerp(
+                roadEdge(road, i, side, bridge),
+                roadEdge(road, next, side, bridge),
+                t,
+              ),
+            );
             const y = a.y + (b.y - a.y) * t;
             if (d < wide + margin && Math.abs(y - p.y) > 0.04) return y;
           }
@@ -643,58 +681,6 @@ function reaches(
 }
 
 /**
- * Ground to drive on in the corner between the north bridge approach and the
- * ring, which closes in on it. The approach has its deck collider only, and the
- * ring's level strip ends 10 m out, half a metre higher: this ramps from the
- * one to the other, so a wheel off the road neither drops through the drawn
- * ground nor catches on a step.
- */
-export function cornerSlab(bridge: T.Vector3[], ring: T.Vector3[]) {
-  const nearest = (pts: T.Vector3[], x: number, z: number) =>
-    pts.reduce((best, p) =>
-      Math.hypot(p.x - x, p.z - z) < Math.hypot(best.x - x, best.z - z)
-        ? p
-        : best,
-    );
-  const near = ring.filter((p) => Math.hypot(p.x - 1570, p.z - 575) < 150);
-  const position: number[] = [],
-    index: number[] = [];
-  const DOWN = 37,
-    ACROSS = 20;
-  for (let i = 0; i <= DOWN; i++) {
-    const d = 22 + i * 2,
-      edge = 3.8 + northShift(d);
-    // Where the ring's strip begins, going out from the approach.
-    let top = edge + 1;
-    while (top < 12) {
-      const [x, z] = northAt(d, top);
-      const q = nearest(near, x, z);
-      if (Math.hypot(q.x - x, q.z - z) < 10) break;
-      top += 0.25;
-    }
-    for (let k = 0; k <= ACROSS; k++) {
-      const w = edge - 0.4 + ((12.4 - edge) * k) / ACROSS;
-      const [x, z] = northAt(d, w);
-      const low = nearest(bridge, x, z).y,
-        high = Math.max(low, nearest(near, x, z).y);
-      // Fading out at the far end, where the strips alone make a gentle rise.
-      const s =
-        T.MathUtils.clamp((w - edge) / (top - edge), 0, 1) *
-        T.MathUtils.clamp((94 - d) / 24, 0, 1);
-      position.push(x, low + (high - low) * s, z);
-      if (!i || !k) continue;
-      const a = i * (ACROSS + 1) + k,
-        b = a - ACROSS - 1;
-      index.push(a, b, b - 1, a, b - 1, a - 1);
-    }
-  }
-  const g = new T.BufferGeometry();
-  g.setAttribute("position", new T.Float32BufferAttribute(position, 3));
-  g.setIndex(index);
-  return g;
-}
-
-/**
  * Collision surfaces that carry the car: a banked strip along each road and a
  * disc at each junction.
  */
@@ -707,15 +693,14 @@ export function roadColliders(
   const vertices: number[] = [],
     triangles: number[] = [];
   const push = (p: T.Vector3) => vertices.push(p.x, p.y, p.z) / 3 - 1;
-  // The roads climb away from the south junction's paving, so their verges stop
-  // short of it. The north junction is level.
-  const south = nodes[1];
-  const pavings = south
-    ? slabs
-        .filter((slab) => !slab.userData.unseen)
-        .map(surfaceAt)
-        .filter((paving) => paving(south.x, south.z) !== undefined)
-    : [];
+  // The roads tilt and climb away from the bridge junctions' paving, so their
+  // verges stop short of it.
+  const pavings = slabs
+    .filter((slab) => !slab.userData.unseen)
+    .map(surfaceAt)
+    .filter((paving) =>
+      nodes.some((node) => paving(node.x, node.z) !== undefined),
+    );
   const reach = reaches(paths, others, pavings);
   for (const [k, path] of paths.entries()) {
     const { pts, side, closed } = path;
@@ -816,60 +801,34 @@ export function roadColliders(
         }
       }
   for (const node of nodes) {
-    // Just under the road strips, to fill the corners between them.
-    if (node === nodes[1]) {
-      // The roads slope through the south junction, so this follows them.
-      const near = [...paths, ...others].flatMap((path) =>
-        path.pts.filter((p) => flat(p, node) < 40),
+    // Just under the road strips, to fill the corners between them. The north
+    // junction and the slip end beside it are paved right across.
+    if (node !== nodes[1]) continue;
+    // The roads slope through the south junction, so this follows them.
+    const near = [...paths, ...others].flatMap((path) =>
+      path.pts.filter((p) => flat(p, node) < 40),
+    );
+    const at = (r: number, k: number) => {
+      const p = new T.Vector3(
+        node.x + r * Math.cos((k * Math.PI) / 12),
+        Infinity,
+        node.z + r * Math.sin((k * Math.PI) / 12),
       );
-      const at = (r: number, k: number) => {
-        const p = new T.Vector3(
-          node.x + r * Math.cos((k * Math.PI) / 12),
-          Infinity,
-          node.z + r * Math.sin((k * Math.PI) / 12),
-        );
-        const nearest = Math.min(...near.map((q) => flat(p, q)));
-        for (const q of near)
-          if (flat(p, q) < nearest + 4) p.y = Math.min(p.y, q.y - 0.05);
-        return push(p);
-      };
-      let inner = Array.from({ length: 24 }, () => -1).fill(at(0, 0));
-      for (const r of [5.25, 10.5, 15.75, 21]) {
-        const rim = inner.map((_, k) => at(r, k));
-        rim.forEach((a, k) => {
-          const l = (k + 1) % 24;
-          triangles.push(inner[k], rim[l], a);
-          if (r > 5.25) triangles.push(inner[k], inner[l], rim[l]);
-        });
-        inner = rim;
-      }
-      continue;
+      const nearest = Math.min(...near.map((q) => flat(p, q)));
+      for (const q of near)
+        if (flat(p, q) < nearest + 4) p.y = Math.min(p.y, q.y - 0.05);
+      return push(p);
+    };
+    let inner = Array.from({ length: 24 }, () => -1).fill(at(0, 0));
+    for (const r of [5.25, 10.5, 15.75, 21]) {
+      const rim = inner.map((_, k) => at(r, k));
+      rim.forEach((a, k) => {
+        const l = (k + 1) % 24;
+        triangles.push(inner[k], rim[l], a);
+        if (r > 5.25) triangles.push(inner[k], inner[l], rim[l]);
+      });
+      inner = rim;
     }
-    const centre = push(new T.Vector3(node.x, node.y - 0.01, node.z));
-    // It draws back from the deck where that lies at another height.
-    const onDeck = (p: T.Vector3) =>
-      others.some((road) =>
-        road.pts.some((q, i) => {
-          const [nx, nz] = northAt(0, 0);
-          const wide =
-            Math.max(-roadEdge(road, i, -1, true), roadEdge(road, i, 1, true)) +
-            northShift(Math.hypot(q.x - nx, q.z - nz));
-          return flat(p, q) < wide + 0.5 && Math.abs(q.y - node.y) > 0.12;
-        }),
-      );
-    const rim = Array.from({ length: 24 }, (_, k) => {
-      const a = (k * Math.PI) / 12;
-      let r = 21;
-      const at = () =>
-        new T.Vector3(
-          node.x + r * Math.cos(a),
-          node.y - 0.01,
-          node.z + r * Math.sin(a),
-        );
-      while (r > 6 && onDeck(at())) r -= 0.5;
-      return push(at());
-    });
-    rim.forEach((a, k) => triangles.push(centre, rim[(k + 1) % 24], a));
   }
   for (const slab of slabs) {
     const base = vertices.length / 3,

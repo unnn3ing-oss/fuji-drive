@@ -10,7 +10,7 @@ registerHooks({
   resolve: (name, context, next) =>
     next(/^\.{1,2}\/[a-z]+$/.test(name) ? name + ".ts" : name, context),
 });
-const { lift, roadNetwork, roadColliders, deckCollider, cornerSlab, toY } =
+const { lift, roadNetwork, roadColliders, deckCollider, toY } =
   await import("../src/elevation.ts");
 const { makePath, raiseDeck, flat, roadPoint, laneAtPoint } =
   await import("../src/network.ts");
@@ -44,12 +44,7 @@ const slabs = [
   route137Layout(ring, centers[0]).slab(),
 ];
 const colliders = [
-  roadColliders(
-    [ring, ...links],
-    centers,
-    [...slabs, cornerSlab(bridge.pts, ring.pts)],
-    [bridge],
-  ),
+  roadColliders([ring, ...links], centers, slabs, [bridge]),
   deckCollider(bridge),
 ];
 function ground() {
@@ -109,7 +104,7 @@ for (const [id, places] of Object.entries(scan.paths)) {
 // at each place, and hides the ring's gravel, 0.04 m under the ring's level.
 {
   const height = southHeight(paths, south),
-    paving = slabs[2],
+    paving = slabs[1],
     p = paving.attributes.position,
     index = paving.index.array;
   let buried = -Infinity;

@@ -282,53 +282,6 @@ export function scenery(
     flush();
   }
 
-  // Lakeside walk and brown railing from the junction to the north-east.
-  const node = index([1615.8, 539.8]);
-  const rails: T.Matrix4[] = [];
-  const lakeward =
-    inLake(at(node - 30, 40, 0).x, at(node - 30, 40, 0).z) ||
-    !inLake(at(node - 30, -40, 0).x, at(node - 30, -40, 0).z)
-      ? 1
-      : -1;
-  const walk: T.Vector3[][] = [];
-  for (let i = node - 75; i <= node - 7; i++) {
-    walk.push([at(i, lakeward * 3.8, 0.02), at(i, lakeward * 5.8, 0.02)]);
-    const a = at(i, lakeward * 5.9, 0),
-      b = at(i + 1, lakeward * 5.9, 0);
-    const angle = Math.atan2(b.x - a.x, b.z - a.z),
-      length = a.distanceTo(b) + 0.05;
-    for (const y of [1.05, 0.62])
-      rails.push(
-        new T.Matrix4()
-          .makeRotationY(angle)
-          .scale(new T.Vector3(0.09, 0.09, length))
-          .setPosition(
-            a
-              .clone()
-              .lerp(b, 0.5)
-              .setY(a.y + y),
-          ),
-      );
-    for (const t of [0, 0.5])
-      rails.push(
-        new T.Matrix4()
-          .makeRotationY(angle)
-          .scale(new T.Vector3(t ? 0.06 : 0.13, 1.1, t ? 0.06 : 0.13))
-          .setPosition(
-            a
-              .clone()
-              .lerp(b, t)
-              .setY(a.y + 0.55),
-          ),
-      );
-    wall(i, lakeward * 5.9);
-  }
-  add(loft(walk), paving);
-  flush();
-  const posts = new T.InstancedMesh(new T.BoxGeometry(), brown, rails.length);
-  rails.forEach((m, i) => posts.setMatrixAt(i, m));
-  group.add(posts);
-
   /** Keep poles, trees and houses out of the hill. */
   const raised = (x: number, z: number) => {
     const near = model.nearest(x, z, 80);

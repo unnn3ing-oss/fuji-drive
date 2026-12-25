@@ -281,15 +281,27 @@ export function southJunction(
   const brown = flat(0x5a3a2a),
     black = flat(0x17191a),
     snow = flat(0xf4f4f0);
-  const green = new T.MeshBasicMaterial({ color: 0x35e0a8 }),
-    red = new T.MeshBasicMaterial({ color: 0xff3b30 });
-  green.userData.glow = red.userData.glow = true;
+  // The lamps change with the cars' own cycle: the bridge's direction, then the
+  // ring's (estimate: the real phases were not looked up).
+  const lamps = [false, true].flatMap((onBridge) =>
+    (
+      [
+        ["green", 0x35e0a8],
+        ["amber", 0xffc020],
+        ["red", 0xff3b30],
+      ] as const
+    ).map(([phase, color]) => {
+      const material = new T.MeshBasicMaterial({ color });
+      material.userData.glow = true;
+      return { lamp: { material }, phase, onBridge, color };
+    }),
+  );
   const plate = nameplate("河口湖大橋南", "Kawaguchikoohashi Bridge S");
   const signal = (
     corner: Point,
     reach: T.Vector3,
     facing: T.Vector3,
-    lamp: T.MeshBasicMaterial,
+    onBridge: boolean,
     named: boolean,
   ) => {
     const base = at(corner),
@@ -304,12 +316,11 @@ export function southJunction(
     const head = up(5.25, 6);
     box(head, 1.25, 0.42, 0.22, yaw, black);
     const right = new T.Vector3(facing.z, 0, -facing.x);
-    for (const [k, m] of [
-      [-0.4, lamp === green ? green : black],
-      [0, black],
-      [0.4, lamp === red ? red : black],
-    ] as [number, T.Material][]) {
+    const lit = lamps.filter((l) => l.onBridge === onBridge);
+    for (const [i, { lamp }] of lit.entries()) {
       // Green on the driver's left, red on the right.
+      const k = -0.4 + i * 0.4,
+        m = lamp.material;
       const p = head
         .clone()
         .addScaledVector(right, k)
@@ -345,9 +356,9 @@ export function southJunction(
   };
   const back = along.clone().negate(),
     left = across.clone().negate();
-  signal([-19, 13], left, back, green, true);
-  signal([28, -7], across, along, green, true);
-  signal([22, 13.5], back, across, red, false);
+  signal([-19, 13], left, back, false, true);
+  signal([28, -7], across, along, false, true);
+  signal([22, 13.5], back, across, true, false);
 
   // Regulation signs on the approach, as in the photos.
   for (const [place, travel, faces] of [
@@ -425,6 +436,7 @@ export function southJunction(
 
   kit.finish();
   return {
+    lamps,
     barriers: kit.barriers,
     inBuilding: (x: number, z: number) =>
       BUILDINGS.some(([o]) => inPolygon(x, z, o)),

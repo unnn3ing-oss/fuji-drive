@@ -10,6 +10,7 @@ registerHooks({
 });
 const { groundModel, lift, roadNetwork, steepest } =
   await import("../src/elevation.ts");
+const { measuredFall } = await import("../src/crossfall.ts");
 const { surveyed } = await import("../src/survey.ts");
 const { groundGeometry } = await import("../src/ground.ts");
 const { makePath, raiseDeck, flat, WATER_Y, roadPoint, crossSectionAt } =
@@ -38,9 +39,37 @@ raiseDeck(bridge.pts, map.abutments);
 const paths = [ring, bridge, ...links];
 
 // The signed bank changes gradually, including over the closed seam.
+// The heights the road scan gives at both ends of the bridge: at a road point,
+// the rise from the middle to `w` metres left of it. The middle one of three
+// neighbouring readings, as a car or a post may stand in one.
+const readings = ["north", "south"].map((end) =>
+  JSON.parse(readFileSync(`tools/survey-traces/${end}-heights.json`, "utf8")),
+);
+const SEEN = [-3, -1.5, 1.5, 3];
+const scannedRise = (path, i, w) => {
+  for (const { offsets, paths: places } of readings) {
+    const rows = places[path.id] ?? [],
+      k = rows.findIndex(
+        ({ at }) => flat(path.pts[i], { x: at[0], z: at[1] }) < 0.8,
+      );
+    if (k < 0) continue;
+    const rises = [k - 1, k, k + 1]
+      .map((n) => rows[n]?.cm)
+      .map((cm) => [cm?.[offsets.indexOf(w)], cm?.[offsets.indexOf(0)]])
+      .filter(([side, middle]) => side != null && middle != null)
+      .map(([side, middle]) => (side - middle) / 100)
+      .sort((a, b) => a - b);
+    if (rises.length === 3) return rises[1];
+  }
+};
 for (const path of [ring, bridge]) {
+  let compared = 0,
+    furthest = 0;
   let maxStep = 0,
     maxSurveyed = 0;
+  // Around the bridge's ends the road scan gives the tilt.
+  const scanned = measuredFall(path);
+  const scanAt = (i) => scanned?.(path.pts[i])?.weight > 0;
   for (const [i, slope] of path.slopes.entries()) {
     const j = (i + 1) % path.pts.length;
     const section = crossSectionAt(path, path.stations[i]);
@@ -64,12 +93,29 @@ for (const path of [ring, bridge]) {
       // No ordinary road leans more than this: a fault in the data.
       assert.ok(Math.abs(measured.leftSlope) < 8);
       assert.ok(Math.abs(measured.rightSlope) < 8);
+    } else if (scanAt(i)) {
+      // Each half as measured, with the same bound as above.
+      const { crownPercent: crown, superelevationPercent: lean } = slope;
+      assert.ok(Math.max(Math.abs(lean - crown), Math.abs(lean + crown)) < 8);
+      for (const w of SEEN) {
+        const seen = scannedRise(path, i, w);
+        if (seen === undefined || scanned(path.pts[i]).weight < 1) continue;
+        const off = Math.abs(
+          roadPoint(path, i, w).y - roadPoint(path, i, 0).y - seen,
+        );
+        compared++;
+        furthest = Math.max(furthest, off);
+        assert.ok(off < 0.07, `${path.id} ${i} at ${w}: ${off} m off the scan`);
+      }
     } else assert.ok(slope.crownPercent >= 0 && slope.crownPercent <= 2);
     // The two ends of the bridge are no neighbours.
     if (!path.closed && !j) continue;
     for (const w of [-3.7, 3.7]) {
       const delta = (k) => roadPoint(path, k, w).y - path.pts[k].y;
-      if (!measured) assert.ok(Math.abs(delta(i)) <= 0.148001);
+      // Where the scan rules, its own heights are compared above.
+      const eased = scanAt(i) ? scanned(path.pts[i]).weight : 0;
+      if (!measured && eased < 1)
+        assert.ok(Math.abs(delta(i)) <= 0.148001 + eased * 0.13);
       const step = Math.abs(delta(i) - delta(j));
       // The scan itself turns by up to 0.035 m in 3 m, and at the joins it
       // meets a crowned estimate.
@@ -80,6 +126,8 @@ for (const path of [ring, bridge]) {
   }
   assert.ok(maxStep < 0.04, path.id + " sudden crossfall " + maxStep);
   assert.ok(maxSurveyed < 0.05, path.id + " surveyed step " + maxSurveyed);
+  assert.ok(compared > 100, `${path.id}: ${compared} places compared`);
+  console.log(path.id, { compared, furthest });
   console.log(path.id, "max edge change from crossfall (m)", maxStep);
 }
 const banks = ring.slopes.map((s) => s.superelevationPercent);

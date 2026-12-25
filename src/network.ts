@@ -63,7 +63,8 @@ export function makePath(id: string, pts: T.Vector3[], closed = false): Path {
     lengthM,
     sections: legacySections(id, lengthM),
   };
-  if (id === "bridge" || id === "stub-south") path.slopes = crossfalls(path);
+  if (["bridge", "stub-south", "slip-south", "bypass"].includes(id))
+    path.slopes = crossfalls(path);
   return path;
 }
 

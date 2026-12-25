@@ -4,14 +4,16 @@ Usage: python3 tools/elevation.py <tile cache directory>
 Reads public/world.json and writes public/profile.json (road heights along
 every path, evenly spaced by arc length), public/ground.bin (a 15 m grid of
 ground heights around the roads, little-endian uint16 decimetres) and
-src/road-data/south-crossfall.json (the tilt of the roads by the south junction).
+src/road-data/south-crossfall.json and north-crossfall.json (the tilt of the
+roads by the two bridge junctions).
 
 The tiles used are dem5a (5 m laser survey, zoom 15), then dem5b, then the
 10 m dem (zoom 14). Water has no value and is filled with the lake level.
 
 Around the south end of the bridge, and along its deck, the heights are those of
 the road scan instead, from tools/survey-traces/south-heights.json (made by
-tools/survey_heights.py).
+tools/survey_heights.py). Through the north junction they are those of
+north-heights.json.
 """
 import io, json, math, pathlib, sys, urllib.error, urllib.request
 
@@ -222,6 +224,7 @@ def ease(t):
 
 
 SCAN = json.load(open("tools/survey-traces/south-heights.json"))
+NORTH = json.load(open("tools/survey-traces/north-heights.json"))
 
 
 def along(points, spacing, p):
@@ -233,14 +236,14 @@ def along(points, spacing, p):
     return float(k + t[k]) * spacing
 
 
-def scanned(name, points, spacing):
+def scanned(name, points, spacing, scan=SCAN):
     """The scan's road heights as distances along `points` and altitudes."""
-    middle = SCAN["offsets"].index(0)
+    middle = scan["offsets"].index(0)
     found = []
-    for place in SCAN["paths"][name]:
-        cm = place["cm"][SCAN["offsets"].index(place["w"]) if "w" in place else middle]
+    for place in scan["paths"][name]:
+        cm = place["cm"][scan["offsets"].index(place["w"]) if "w" in place else middle]
         if cm is not None:
-            found.append((along(points, spacing, np.array(place["at"])), SCAN["base"] + cm / 100))
+            found.append((along(points, spacing, np.array(place["at"])), scan["base"] + cm / 100))
     return np.array(sorted(found)).T
 
 
@@ -257,7 +260,8 @@ def evened(at, s, y):
 
 
 nodes = {v["id"]: np.array([v["x"], v["z"]]) for v in world["nodes"]}
-# The north junction is level, at the ring's own height there.
+# First a level junction at the north end of the bridge, at the ring's own height
+# there: what the estimate beyond the scan was made with.
 level = {}
 for node in ("bridge-north",):
     i, _ = nearest(ring, nodes[node])
@@ -273,36 +277,40 @@ for node in ("bridge-north",):
 # laser survey tiles, which agree with the scan within 0.06 m where both have the
 # road, smoothed only lightly and carried on from the scan's last reading. By
 # 125 m the tiles are as flat as the smoothed profile, and it takes over.
-scan_s, scan_y = scanned("ring", ring, step)
-i, _ = nearest(ring, nodes["bridge-south"])
-run = np.arange(i - 40, i + 41)
-at = run * step
-tiles_y = smooth(filtered(raw[run], False, lambda w: np.median(w, 1), 1), False, step, 6)
-first, last = scan_s[0], scan_s[-1]
-gap = [scan_y[k] - np.interp(scan_s[k], at, tiles_y) for k in (0, -1)]
-fade = lambda d: 1 - ease(d / 40)
-rest = tiles_y + np.where(at < first, gap[0] * fade(first - at), gap[1] * fade(at - last))
-outside = (at < first - 2) | (at > last + 2)
-s_all = np.concatenate([at[outside], scan_s])
-order = np.argsort(s_all)
-fine = evened(at, s_all[order], np.concatenate([rest[outside], scan_y])[order])
-off = np.abs(at - i * step)
-h[run] += (fine - h[run]) * (1 - ease((off - 95) / 30))
+def splice(node, reach, scan, weight):
+    """Puts the scan's heights into the ring around a node, `reach` points each way."""
+    scan_s, scan_y = scanned("ring", ring, step, scan)
+    i, _ = nearest(ring, nodes[node])
+    run = np.arange(i - reach, i + reach + 1)
+    at = run * step
+    tiles_y = smooth(filtered(raw[run], False, lambda w: np.median(w, 1), 1), False, step, 6)
+    first, last = scan_s[0], scan_s[-1]
+    gap = [scan_y[k] - np.interp(scan_s[k], at, tiles_y) for k in (0, -1)]
+    fade = lambda d: 1 - ease(d / 40)
+    rest = tiles_y + np.where(at < first, gap[0] * fade(first - at), gap[1] * fade(at - last))
+    outside = (at < first - 2) | (at > last + 2)
+    s_all = np.concatenate([at[outside], scan_s])
+    order = np.argsort(s_all)
+    fine = evened(at, s_all[order], np.concatenate([rest[outside], scan_y])[order])
+    h[run] += (fine - h[run]) * weight(at, i * step, first, last)
+
+
+splice("bridge-south", 40, SCAN, lambda at, node, first, last: 1 - ease((np.abs(at - node) - 95) / 30))
+# The north junction likewise, where the scan has the road for 160 m up the
+# north-east arm and 195 m down the other way.
+splice("bridge-north", 50, NORTH,
+       lambda at, node, first, last: 1 - ease(np.maximum(first - at, at - last) / 25))
 
 bridge, bridge_step = even(world["bridge"], False, 3)
 scan_s, scan_y = scanned("bridge", bridge, bridge_step)
 level["bridge-south"] = south = float(evened(np.array([scan_s[-1]]), scan_s, scan_y)[0])
 level["slip-end"] = float(h[nearest(ring, nodes["slip-end"])[0]])
 
-# The bridge. The first 90 m follow the tiles: the ring runs alongside at the
-# same height, so the approach cannot be moved away from it. From 125 m on, with
-# the abutments, the deck and the south approach, the heights are the scan's.
-pts, s = even(world["bridge"], False, 3)
-measured = measure(pts, s, False)
-d = np.arange(len(pts)) * s
-k = ease((d - FLAT) / 30)
-a = smooth(measured, False, s, 12) * k + level["bridge-north"] * (1 - k)
-a += (evened(d, scan_s, scan_y) - a) * ease((d - 90) / 35)
+# The bridge: the scan's heights from end to end.
+north_s, north_y = scanned("bridge", bridge, bridge_step, NORTH)
+beyond = scan_s > north_s[-1] + 2
+a = evened(np.arange(len(bridge)) * bridge_step,
+           np.concatenate([north_s, scan_s[beyond]]), np.concatenate([north_y, scan_y[beyond]]))
 
 paths = {"ring": h, "bridge": a}
 edges = {}
@@ -323,8 +331,9 @@ for edge in world["edges"]:
     fixed |= np.hypot(*(pts - nodes["bridge-south"]).T) <= FLAT
     fixed[[0, -1]] = True
     a = limit(a, False, s, fixed)
-    if edge["id"] in SCAN["paths"]:
-        a = evened(np.arange(len(pts)) * s, *scanned(edge["id"], pts, s))
+    for scan in (SCAN, NORTH):
+        if edge["id"] in scan["paths"]:
+            a = evened(np.arange(len(pts)) * s, *scanned(edge["id"], pts, s, scan))
     paths[edge["id"]] = a
 
 # The crossfall by the south junction, from the readings 1.5 to 4.5 m either
@@ -355,16 +364,38 @@ for name, (full, none) in {"ring": (32, 45), "bridge": (110, 160), "stub-south":
         for end in (0, -1):
             rows[:, 4] *= ease(np.hypot(*(rows[:, :2] - rows[end, :2]).T) / 14)
     falls[name] = [[round(float(v), 2) for v in row] for row in rows]
-json.dump(
-    {
-        "note": "Written by tools/elevation.py from tools/survey-traces/south-heights.json."
-                " Rows are x, z, crown and superelevation in per cent (as in src/crossfall.ts)"
-                " and the weight against the estimate.",
-        "source": SCAN["source"],
-        "paths": falls,
-    },
-    open("src/road-data/south-crossfall.json", "w"), ensure_ascii=False, separators=(",", ":"),
-)
+falls_north = {}
+for name in NORTH["paths"]:
+    rows = []
+    for place in NORTH["paths"][name]:
+        y = {w: c for w, c in zip(NORTH["offsets"], place["cm"]) if c is not None}
+        # A plane with a ridge through the readings over the lanes.
+        w = np.array([v for v in y if abs(v) <= 3])
+        if len(w) < 4:
+            continue
+        fit = np.linalg.lstsq(np.stack([np.ones(len(w)), w, -np.abs(w)], 1), np.array([y[v] for v in w]), rcond=None)[0]
+        rows.append([*place["at"], fit[2], fit[1], 1])
+    rows = np.array(rows)
+    for k in (2, 3):
+        rows[:, k] = smooth(filtered(rows[:, k], False, lambda w: np.median(w, 1), 1), False, 3, 6)
+    # Level across at the node itself, where the roads run into each other.
+    away = np.hypot(*(rows[:, :2] - nodes["bridge-north"]).T)
+    rows[:, 2] = np.clip(rows[:, 2], 0, 2) * ease((away - 12) / 30)
+    if name in ("ring", "bridge"):
+        for end in (0, -1) if name == "ring" else (-1,):
+            rows[:, 4] *= ease(np.hypot(*(rows[:, :2] - rows[end, :2]).T) / 45)
+    falls_north[name] = [[round(float(v), 2) for v in row] for row in rows]
+for side, found, scan in (("south", falls, SCAN), ("north", falls_north, NORTH)):
+    json.dump(
+        {
+            "note": f"Written by tools/elevation.py from tools/survey-traces/{side}-heights.json."
+                    " Rows are x, z, crown and superelevation in per cent (as in src/crossfall.ts)"
+                    " and the weight against the estimate.",
+            "source": scan["source"],
+            "paths": found,
+        },
+        open(f"src/road-data/{side}-crossfall.json", "w"), ensure_ascii=False, separators=(",", ":"),
+    )
 
 # Ground grid around every road.
 everything = np.vstack([ring, bridge] + [even(e["pts"], False, 4)[0] for e in world["edges"]])
