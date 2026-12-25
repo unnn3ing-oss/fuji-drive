@@ -641,10 +641,11 @@ export function route137(
   // From where the junction's own lines stop. The road scan shows the lines of
   // this stretch within 0.2 m of these; between the lanes the orange line goes
   // on, more and more worn, and white dashes are seen again from 233 m on.
-  lines.line(
-    along(JOIN, TO + 6, () => 0),
-    LINES.noPassing,
-  );
+  // From 171 to 205 m it is eased up to 7 cm off the road's centre, inside
+  // that 0.2 m, to clear the scan's dashes beside it, which it half covered.
+  const clear = (d: number) =>
+    0.07 * ease((d - 171) / 10) * (1 - ease((d - 197) / 8));
+  lines.line(along(JOIN, TO + 6, clear), LINES.noPassing);
   // Between the two south-west bound lanes, and the hill-side edge line.
   lines.line(
     along(JOIN, ORANGE_TO, () => ROUTE137_NORTH.dividerM),

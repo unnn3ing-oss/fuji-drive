@@ -62,6 +62,35 @@ function tail(path: Path, end: Point, to: number, w: number): Point[] {
   });
 }
 
+/** The line rounded off within 7 m of `at`, where a trace meets its tail:
+ * the two leave each other a few degrees apart. */
+function eased(line: Point[], at: Point): Point[] {
+  const fine = [line[0]];
+  for (const [a, b] of pieces(line)) {
+    const n =
+      gap(a, at) < 15 || gap(b, at) < 15 ? Math.ceil(gap(a, b) / 0.5) : 1;
+    for (let k = 1; k <= n; k++)
+      fine.push([
+        a[0] + ((b[0] - a[0]) * k) / n,
+        a[1] + ((b[1] - a[1]) * k) / n,
+      ]);
+  }
+  return fine.map((p, i) => {
+    const near = 1 - gap(p, at) / 7;
+    if (near <= 0 || !i || i === fine.length - 1) return p;
+    let [x, z, all] = [0, 0, 0];
+    // As many points each side, so that the ends are not drawn in.
+    for (let k = -5; k <= 5; k++) {
+      const q = fine[i + k];
+      if (!q) continue;
+      const w = Math.exp(-(k * k) / 12);
+      [x, z, all] = [x + q[0] * w, z + q[1] * w, all + w];
+    }
+    const t = Math.min(1, near * 2);
+    return [p[0] + (x / all - p[0]) * t, p[1] + (z / all - p[1]) * t];
+  });
+}
+
 /** The middle of a painted bar, end to end, or nothing if it is not one. */
 export function barOf(outline: Point[]): [Point, Point] | undefined {
   const n = outline.length;
@@ -170,10 +199,13 @@ export function northPaint(paths: Path[], node: T.Vector3) {
     ),
   };
   const coloured = [
-    joined(ring, arm, 0, orange.arm),
-    joined(ring, arm, ROUTE137_NORTH.dividerM, orange.lanes),
-    on(orange.leg, ring, leg, 0),
-    on(orange.bridge, bridge, deck, 0),
+    eased(joined(ring, arm, 0, orange.arm), orange.arm[0]),
+    eased(
+      joined(ring, arm, ROUTE137_NORTH.dividerM, orange.lanes),
+      orange.lanes[0],
+    ),
+    eased(on(orange.leg, ring, leg, 0), orange.leg.at(-1)!),
+    eased(on(orange.bridge, bridge, deck, 0), orange.bridge.at(-1)!),
   ];
   const outline = lines.wedge;
   const shapes = NORTH.shapes.map((parts): PaintShape => {

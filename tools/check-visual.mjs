@@ -200,7 +200,7 @@ const WALK = walk.kerb.map((p) => {
   }
 }
 
-// 4b2. What is left of the old dashes lies under the orange line, as in the scan.
+// 4b2. Nothing lies over the orange line.
 {
   const { NORTH } = await import("../src/northdata.ts");
   const hits = stack(
@@ -406,6 +406,215 @@ for (const island of [...NORTH.islands, NORTH.gravel])
       )
         fault("unaccounted for on an island", [x, z]);
     }
+
+// 6. Over the whole map: no dash lies under an orange line, peeking out from
+// beside it, and no orange line has a kink.
+{
+  const level = trianglesIn(
+    scene,
+    [-1e5, -1e5, 1e5, 1e5],
+    (o) =>
+      o.userData.far ||
+      !(
+        o.name === "centre-line" ||
+        (o.material.isMeshBasicMaterial && !o.material.map)
+      ),
+  ).filter((tri) => flatness(tri) > 0.9);
+  const isOrange = ({ color: c }) =>
+    c.r > 0.6 && c.g > 0.2 && c.g < 0.55 && c.b < 0.15;
+  const orange = level.filter(isOrange);
+  const d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+
+  // A dash is a short, narrow piece of white or worn paint on its own.
+  const over = stack(orange);
+  const pieces = new Map(),
+    parent = [];
+  const root = (i) => (parent[i] === i ? i : (parent[i] = root(parent[i])));
+  const white = level.filter((tri) => isPaint(tri) && !isOrange(tri));
+  const at = new Map();
+  white.forEach((tri, i) => {
+    parent[i] = i;
+    for (const q of tri.t) {
+      const key = `${tri.mesh.id} ${q[0].toFixed(3)} ${q[2].toFixed(3)}`;
+      if (at.has(key)) parent[root(i)] = root(at.get(key));
+      else at.set(key, i);
+    }
+  });
+  white.forEach((tri, i) => {
+    if (!pieces.has(root(i))) pieces.set(root(i), []);
+    pieces.get(root(i)).push(tri);
+  });
+  let dashes = 0;
+  for (const piece of pieces.values()) {
+    const points = piece.flatMap((tri) => tri.t.map((q) => [q[0], q[2]]));
+    const [x, z] = [0, 1].map(
+      (c) => points.reduce((a, p) => a + p[c], 0) / points.length,
+    );
+    let [xx, xz, zz] = [0, 0, 0];
+    for (const [a, b] of points) {
+      xx += (a - x) ** 2;
+      xz += (a - x) * (b - z);
+      zz += (b - z) ** 2;
+    }
+    const turn = Math.atan2(2 * xz, xx - zz) / 2,
+      [u, v] = [Math.cos(turn), Math.sin(turn)];
+    const span = (values) => Math.max(...values) - Math.min(...values);
+    const length = span(points.map(([a, b]) => a * u + b * v)),
+      width = span(points.map(([a, b]) => b * u - a * v));
+    if (length < 0.5 || length > 9 || width > 0.35) continue;
+    dashes++;
+    // Also along its sides, 3 mm or less in: no sliver of it under the line.
+    const hidden = piece.some(({ t }) =>
+      [
+        [1 / 3, 1 / 3],
+        [0.98, 0.01],
+        [0.01, 0.98],
+        [0.01, 0.01],
+        [0.495, 0.495],
+        [0.495, 0.01],
+        [0.01, 0.495],
+      ].some(([a, b]) => {
+        const [px, pz] = [0, 2].map(
+          (k) => t[0][k] * (1 - a - b) + t[1][k] * a + t[2][k] * b,
+        );
+        return over(px, pz).length > 0;
+      }),
+    );
+    if (hidden) fault("dash under an orange line", [x, z]);
+  }
+  if (dashes < 200) fault("dashes not looked at", [0, 0], `${dashes}`);
+
+  // Each quad of a line gives the segment along its middle; the segments are
+  // then chained into lines.
+  const segments = [];
+  for (let i = 0; i + 1 < orange.length; i++) {
+    const [a, b] = [orange[i], orange[i + 1]];
+    const corners = [];
+    for (const q of [...a.t, ...b.t])
+      if (!corners.some((p) => d(p, [q[0], q[2]]) < 1e-4))
+        corners.push([q[0], q[2]]);
+    if (a.mesh !== b.mesh || corners.length !== 4) continue;
+    i++;
+    // The two shortest opposite sides are its ends.
+    const [ends] = [
+      [0, 1, 2, 3],
+      [0, 2, 1, 3],
+      [0, 3, 1, 2],
+    ]
+      .map((k) => k.map((n) => corners[n]))
+      .map(([p, q, r, s]) => ({
+        wide: (d(p, q) + d(r, s)) / 2,
+        line: [
+          [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2],
+          [(r[0] + s[0]) / 2, (r[1] + s[1]) / 2],
+        ],
+      }))
+      .sort((p, q) => p.wide - q.wide);
+    if (ends.wide < 0.45 && d(...ends.line) > 0.4) segments.push(ends.line);
+  }
+  const used = new Set(),
+    lines = [];
+  /** An unused segment going on from the end of `line`: its far end. */
+  const next = (line) => {
+    const [a, b] = line.slice(-2),
+      l = d(a, b),
+      way = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+    let best;
+    segments.forEach((s, j) => {
+      if (used.has(j)) return;
+      for (const k of [0, 1]) {
+        const gap = d(b, s[k]),
+          far = s[1 - k];
+        if (gap > 0.45 || (best && gap >= best.gap)) continue;
+        const ahead =
+          ((far[0] - s[k][0]) * way[0] + (far[1] - s[k][1]) * way[1]) /
+          d(far, s[k]);
+        if (ahead > 0.85) best = { j, gap, far };
+      }
+    });
+    return best;
+  };
+  segments.forEach((segment, i) => {
+    if (used.has(i)) return;
+    used.add(i);
+    const line = [...segment];
+    for (let end = 0; end < 2; end++) {
+      for (let on = next(line); on; on = next(line)) {
+        used.add(on.j);
+        const [a, b] = line.slice(-2);
+        if (
+          d(b, on.far) > 0.05 &&
+          (on.far[0] - b[0]) * (b[0] - a[0]) +
+            (on.far[1] - b[1]) * (b[1] - a[1]) >
+            0
+        )
+          line.push(on.far);
+      }
+      line.reverse();
+    }
+    lines.push(line);
+  });
+  // A kink: a point off the smooth curve (a parabola) that best fits the line
+  // REACH metres each way. Where the road itself turns a corner (its points,
+  // from OSM, bend over 10 degrees), the line has to turn with it.
+  const STEP = 0.25,
+    REACH = 4,
+    W = REACH / STEP;
+  // Traced paint is held tighter than lines laid along the road's points.
+  const most = ([x, z]) => (inside([x, z]) ? 0.015 : 0.03);
+  const corners = road.pts.filter((p, i, all) => {
+    const [a, b] = [all.at(i - 1), all[(i + 1) % all.length]];
+    const turn =
+      Math.atan2(b.z - p.z, b.x - p.x) - Math.atan2(p.z - a.z, p.x - a.x);
+    return Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn))) > Math.PI / 18;
+  });
+  let looked = 0;
+  for (const line of lines) {
+    const even = [line[0]];
+    let carry = STEP;
+    for (let i = 1; i < line.length; i++) {
+      const [a, b] = [line[i - 1], line[i]],
+        l = d(a, b);
+      for (; carry <= l; carry += STEP)
+        even.push([0, 1].map((c) => a[c] + ((b[c] - a[c]) * carry) / l));
+      carry -= l;
+    }
+    for (let i = W; i < even.length - W; i++) {
+      const [a, b] = [even[i - W], even[i + W]],
+        l = d(a, b),
+        u = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+      const local = even
+        .slice(i - W, i + W + 1)
+        .map((p) => [
+          (p[0] - even[i][0]) * u[0] + (p[1] - even[i][1]) * u[1],
+          (p[1] - even[i][1]) * u[0] - (p[0] - even[i][0]) * u[1],
+        ]);
+      // Least squares y = c0 + c1 x + c2 x2; the point itself is at (0, 0).
+      const S = [0, 0, 0, 0, 0],
+        Y = [0, 0, 0];
+      for (const [x, y] of local)
+        for (let k = 0; k < 5; k++) {
+          S[k] += x ** k;
+          if (k < 3) Y[k] += x ** k * y;
+        }
+      const M = [0, 1, 2].map((r) => [S[r], S[r + 1], S[r + 2], Y[r]]);
+      for (let k = 0; k < 3; k++)
+        for (let r = 0; r < 3; r++)
+          if (r !== k) {
+            const f = M[r][k] / M[k][k];
+            for (let q = k; q < 4; q++) M[r][q] -= f * M[k][q];
+          }
+      const off = Math.abs(M[0][3] / M[0][0]);
+      looked++;
+      if (
+        off > most(even[i]) &&
+        !corners.some((p) => Math.hypot(p.x - even[i][0], p.z - even[i][1]) < 8)
+      )
+        fault("kink in an orange line", even[i], `${off.toFixed(3)} m`);
+    }
+  }
+  if (looked < 8000) fault("orange lines not looked at", [0, 0], `${looked}`);
+}
 
 const count = Object.fromEntries(
   Object.entries(faults).map(([k, v]) => [k, v.length]),

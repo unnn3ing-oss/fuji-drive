@@ -19,6 +19,8 @@ from shapely import affinity, contains_xy, segmentize, transform
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import unary_union
 
+from smooth_line import clear_of, smooth
+
 DATA = "src/road-data/north-junction.json"
 data = json.load(open(DATA))
 guide = json.load(open("tools/survey-traces/north-paint.json"))
@@ -496,6 +498,11 @@ for row in guide["guideDashes"]:
     ends.append([tip(got[0], -1), *[[round(g[0], 2), round(g[1], 2)] for g in got], tip(got[-1], 1)])
 data["guides"] = ends
 
+# Last, so that everything above reads the lines as traced.
+# The first 2 m of this one swing 6 degrees, where the trace runs out.
+data["orange"]["lanes"] = [p for p in data["orange"]["lanes"] if p[1] > 426.5]
+data["orange"] = {k: smooth(v) for k, v in data["orange"].items()}
+clear_of(shapes, data["orange"].values())
 data["note"] = data["note"].split(" `shapes`")[0] + " `shapes` are templates placed by tools/north_paint.py: an outline, its holes, then what it is."
 data["shapes"] = shapes
 data.pop("broken", None)
