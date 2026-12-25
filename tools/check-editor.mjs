@@ -14,6 +14,7 @@ registerHooks({
 const P = await import("../src/paintdata.ts");
 const { paintFaults } = await import("../src/paintfaults.ts");
 const { paintHandler } = await import("./paint-save.mjs");
+const { buildPaint } = await import("../src/paintdraw.ts");
 
 const text = readFileSync("src/road-data/north-paint.json", "utf8");
 const file = P.validate(JSON.parse(text));
@@ -182,6 +183,57 @@ assert.deepEqual(
   ["gap"],
 );
 
+// A line of no length cannot be drawn: it is refused, never made by an edit,
+// and passed over by the drawing should it get there.
+const A = [1660, 560],
+  B = [1668, 560];
+const draft = (points, color = "white") => ({
+  ...only({ id: "t", color, width: 0.15, points }),
+});
+for (const color of ["white", "orange"])
+  for (const points of [
+    [A, A],
+    [A, A, A],
+    [A, [1660.002, 560]],
+  ]) {
+    assert.throws(() => P.validate(draft(points, color)), undefined, color);
+    assert.doesNotThrow(() => buildPaint(draft(points, color), () => 0));
+  }
+// Lines with a point twice over, out and back, or shorter than the reach of
+// the joining are drawn without trouble.
+for (const color of ["white", "orange"])
+  for (const points of [
+    [A, A, B],
+    [A, B, B],
+    [A, B, A],
+    [A, [1660.02, 560]],
+    [A, [1660.2, 560]],
+    [A, [1660.2, 560], A],
+  ]) {
+    const made = buildPaint(P.validate(draft(points, color)), () => 0);
+    for (const g of Object.values(made))
+      assert(g.getAttribute("position").array.every(Number.isFinite));
+  }
+const back = draft([A, B, A]);
+assert.equal(P.deletePoint(back, "t", 0, 1), back, "no line of no length");
+
+// A stored draft that cannot be read or drawn is told apart from none.
+const build = (data) => buildPaint(data, () => 0);
+assert.deepEqual(P.readDraft(storage, build), {});
+for (const stored of ["{ broken", JSON.stringify(draft([A, A]))]) {
+  store.set(P.DRAFT, stored);
+  assert.deepEqual(P.readDraft(storage, build), { broken: true });
+}
+P.saveDraft(storage, file);
+assert.equal(P.readDraft(storage, build).data.lines.length, file.lines.length);
+assert.deepEqual(
+  P.readDraft(storage, () => {
+    throw new Error("cannot draw");
+  }),
+  { broken: true },
+);
+P.clearDraft(storage);
+
 // The dev server writes one file, for requests from this machine only.
 const dir = mkdtempSync(join(tmpdir(), "paint-"));
 const target = join(dir, "north-paint.json");
@@ -213,6 +265,7 @@ assert.equal(await post(good, { "content-type": "text/plain" }), 415);
 assert.equal(await post(good, { origin: "http://evil.example" }), 403);
 assert.equal(await post(good, { host: "evil.example" }), 403);
 assert.equal(await post("{}"), 400);
+assert.equal(await post(JSON.stringify(draft([A, A]))), 400);
 assert.equal(await post("not json"), 400);
 assert.equal(await post(" ".repeat(2e6)), 413);
 assert.equal(readFileSync(target, "utf8"), "old");

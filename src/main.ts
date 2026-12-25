@@ -22,7 +22,8 @@ import { vehicle } from "./car";
 import type { ModelId } from "./vehicles";
 import { eye } from "./cockpit";
 import { db, download, album } from "./photo";
-import { DRAFT, clearDraft, loadDraft } from "./paintdata";
+import { DRAFT, clearDraft, readDraft } from "./paintdata";
+import { buildPaint } from "./paintdraw";
 import { usePaint } from "./northpaint";
 import { recall, remember, stage, startMenu } from "./menu";
 import { isTouch, portrait, touchControls, type TouchInput } from "./touch";
@@ -33,7 +34,11 @@ const param = new URLSearchParams(location.search);
 /** Paint saved in this browser by the editor takes the file's place, and the
  * screen says so. */
 function useDraft() {
-  const draft = loadDraft({ getItem: (k) => localStorage.getItem(k) });
+  // Drawn once on trial: a draft that fails must not keep the game from loading.
+  const { data: draft, broken } = readDraft(
+    { getItem: (k) => localStorage.getItem(k) },
+    (data) => buildPaint(data, () => 0),
+  );
   const note = document.createElement("div");
   note.id = "paint-draft";
   const show = (text: string) => {
@@ -48,7 +53,7 @@ function useDraft() {
   if (draft) {
     usePaint(draft);
     show("使用本機暫存標線（僅此裝置）");
-  }
+  } else if (broken) show("暫存標線無法使用，已改用專案檔的標線");
   window.addEventListener("storage", (e) => {
     if (e.key === DRAFT) show("標線暫存已變更，重新整理後套用");
   });

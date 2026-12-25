@@ -1,15 +1,27 @@
 // Road paint from the data of paintdata.ts, for the game, the editor's canvas
 // and its warnings alike.
 import { LINES, WHITE, WORN, YELLOW, roadPaint, snapLines } from "./roadpaint";
-import type { Line, P, PaintData } from "./paintdata";
+import {
+  SHORTEST,
+  lengthOf,
+  type Line,
+  type P,
+  type PaintData,
+} from "./paintdata";
 
 type Height = (x: number, z: number) => number;
 
 const HEX = { white: WHITE, orange: YELLOW, worn: WORN };
-const pieces = (line: P[]) => line.slice(1).map((b, i): [P, P] => [line[i], b]);
+// The joining cannot take a line of no length: such are passed over.
+const pieces = (line: P[]) =>
+  line
+    .slice(1)
+    .map((b, i): [P, P] => [line[i], b])
+    .filter((piece) => lengthOf(piece) > 1e-6);
 const byWidth = (lines: Line[]) => {
   const out = new Map<number, P[][]>();
   for (const l of lines) {
+    if (lengthOf(l.points) < SHORTEST) continue;
     if (!out.has(l.width)) out.set(l.width, []);
     out.get(l.width)!.push(l.points);
   }

@@ -103,6 +103,16 @@ const places = (v: unknown, least: number, what: string): P[] => {
 };
 const COLORS: Color[] = ["white", "orange", "worn"];
 
+/** Metres along a line. One shorter than this cannot be drawn. */
+export const SHORTEST = 0.01;
+export const lengthOf = (points: P[]) =>
+  points
+    .slice(1)
+    .reduce(
+      (sum, [x, z], i) => sum + Math.hypot(x - points[i][0], z - points[i][1]),
+      0,
+    );
+
 /** The data if it is well formed, with unknown keys dropped; else throws. */
 export function validate(v: any): PaintData {
   if (!v || v.version !== 1) fail("版本");
@@ -125,6 +135,7 @@ export function validate(v: any): PaintData {
         ...group(l),
         points: places(l.points, 2, "線"),
       };
+      if (lengthOf(out.points) < SHORTEST) fail("長度為零的線");
       if (l.dash !== undefined || l.gap !== undefined) {
         out.dash = num(l.dash, 0.1, 50, "虛線長");
         out.gap = num(l.gap, 0.1, 50, "虛線間隔");
@@ -200,14 +211,29 @@ export function serialise(data: PaintData): string {
 export const DRAFT = "fuji-paint-draft";
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
-export function loadDraft(storage: Pick<Store, "getItem">) {
+/** The draft, if there is one that can be read and drawn by `build`; `broken`
+ * if something is stored that cannot. */
+export function readDraft(
+  storage: Pick<Store, "getItem">,
+  build: (data: PaintData) => unknown,
+): { data?: PaintData; broken?: boolean } {
+  let text: string | null;
   try {
-    const text = storage.getItem(DRAFT);
-    return text ? validate(JSON.parse(text)) : undefined;
+    text = storage.getItem(DRAFT);
   } catch {
-    return undefined;
+    return {};
+  }
+  if (!text) return {};
+  try {
+    const data = validate(JSON.parse(text));
+    build(data);
+    return { data };
+  } catch {
+    return { broken: true };
   }
 }
+export const loadDraft = (storage: Pick<Store, "getItem">) =>
+  readDraft(storage, () => {}).data;
 export const saveDraft = (storage: Store, data: PaintData) =>
   storage.setItem(DRAFT, serialise(validate(data)));
 export const clearDraft = (storage: Store) => storage.removeItem(DRAFT);
@@ -340,11 +366,12 @@ export const deletePoint = (
   ring: number,
   index: number,
 ) =>
-  edit(data, id, ring, (points, item) =>
-    points.length > (item.points ? 2 : 3)
-      ? points.filter((_, i) => i !== index)
-      : undefined,
-  );
+  edit(data, id, ring, (points, item) => {
+    const left = points.filter((_, i) => i !== index);
+    if (item.points)
+      return left.length >= 2 && lengthOf(left) >= SHORTEST ? left : undefined;
+    return left.length >= 3 ? left : undefined;
+  });
 
 /** A free id: `name-new-1`, `name-new-2`, ... */
 export function freeId(data: PaintData, name: string) {
