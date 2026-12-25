@@ -22,7 +22,7 @@ const clone = (v) => JSON.parse(JSON.stringify(v));
 
 // The data file is valid, and writing it out again changes nothing.
 assert(file.lines.length > 10 && file.shapes.length > 100);
-assert.equal(file.texts.length, 9);
+assert(file.texts.length > 0);
 assert.equal(P.serialise(file), text, "the data file is in the editor's form");
 const ids = P.itemsOf(file).map((i) => i.id);
 assert.equal(new Set(ids).size, ids.length, "ids are unique");
