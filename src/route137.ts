@@ -159,6 +159,9 @@ export function route137Layout(ring: Path, junction: T.Vector3) {
     frame,
     place,
     point,
+    /** The first ring point past the widened stretch: from there the ring's
+     * own edge line is drawn, so this file's must run up to it. */
+    resume: run.find((q) => q.d >= WIDE_TO + TAPER)!.d,
     /** Ring points that have no centre line of the ring's own (northpaint.ts
      * paints it). */
     owns(p: T.Vector3) {
@@ -192,7 +195,7 @@ export function route137(
   asphalt: T.Material,
   ring: Path,
 ) {
-  const { frame, place, point } = layout;
+  const { frame, place, point, resume } = layout;
   const kit = builder(scene, ground);
   const { props, add, flat, box, beam, block } = kit;
   const height = roadHeight([ring]);
@@ -642,7 +645,7 @@ export function route137(
     return out;
   };
   lines.line(
-    along(JOIN, WIDE_TO + TAPER, (d) => route137Section(d).edgeLineM),
+    along(JOIN, resume, (d) => route137Section(d).edgeLineM),
     LINES.edge,
   );
   scene.add(

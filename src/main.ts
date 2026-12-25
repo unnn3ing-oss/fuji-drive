@@ -350,7 +350,7 @@ async function start() {
     show(
       isTouch
         ? "<h2>湖畔自駕</h2>左下滑桿轉向　右下油門、煞車<br>P 停車　R 倒車　N 空檔　D 前進（先踩煞車停穩再換檔；D、R 放開煞車會緩慢蠕行）<br>拖曳畫面環顧　停穩入 P 檔後按「下車」<br>步行用左下搖桿　「攝影」後可變焦、曝光、景深與拍照<br>「☰ 選單」可換景點、車款、畫質與音效"
-        : '<h2>湖畔自駕</h2>W 加速　S 煞車　A / D 轉向　空白鍵 手煞車<br>P 停車　R 倒車　N 空檔　Shift+D 前進（D、R 放開煞車會緩慢蠕行，換檔前按住 S 停穩）<br>拖曳環顧　V 切換視角　T 回正　E 上下車（先停穩入 P 檔）<br>步行 WASD　C 攝影　L 湖畔　G 回車旁　F 面向富士山　B 景深　[ ] 對焦　滾輪變焦　＋ / − 曝光　Enter 拍照　Shift+Enter 4K<br>Q / Z 左右方向燈　H 車燈　J 雨刷　手把左搖桿、RT 油門、LT 煞車<br>F3 效能　Esc 暫停　點景點快速移動<br><a href="?bench=three">Three.js 測試</a>　<a href="?bench=babylon">Babylon.js 測試</a>',
+        : '<h2>湖畔自駕</h2>W 加速　S 煞車　A / D 轉向　空白鍵 手煞車<br>P 停車　R 倒車　N 空檔　Shift+D 前進（D、R 放開煞車會緩慢蠕行，換檔前按住 S 停穩）<br>拖曳環顧　V 切換視角　T 回正　E 上下車（先停穩入 P 檔）<br>步行 WASD（按住 Shift 跑步）　C 攝影　L 湖畔　G 回車旁　F 面向富士山　B 景深　[ ] 對焦　滾輪變焦　＋ / − 曝光　Enter 拍照　Shift+Enter 4K<br>Q / Z 左右方向燈　H 車燈　J 雨刷　手把左搖桿、RT 油門、LT 煞車<br>F3 效能　Esc 暫停　點景點快速移動<br><a href="?bench=three">Three.js 測試</a>　<a href="?bench=babylon">Babylon.js 測試</a>',
     );
   $("#album").onclick = () => {
     show("讀取中…");
@@ -614,7 +614,9 @@ async function start() {
         // The stick gives a partial step for a partial push.
         if (touch && !d.lengthSq()) d.set(touch.input.x, 0, touch.input.y);
         d.applyAxisAngle(vec(0, 1), yaw);
-        const p = walk.clone().addScaledVector(d, dt * 4);
+        // Holding Shift runs.
+        const pace = keys.has("shift") ? 8 : 4;
+        const p = walk.clone().addScaledVector(d, dt * pace);
         // Step height limits how the deck can be entered and left.
         const floor = road.ground(p);
         if (
