@@ -118,7 +118,7 @@ def profile(field, p, t, m, w, half):
 def on_paint(guide, field=bright, least=1500, closed=False):
     """The line moved to the middle of its paint, with where it was found."""
     p = even(guide["pts"], 0.5, closed)
-    for reach in (0.35, 0.2):
+    for reach in (guide.get("reach", 0.35), 0.2):
         t, m = normals(p, closed)
         w = np.arange(-reach - 0.3, reach + 0.31, CELL)
         v = profile(field, p, t, m, w, 0.3)
@@ -204,8 +204,7 @@ for name, guide in GUIDES["kerbs"].items():
 
 # The kerb of the walk along the lake and the upstand under its fence, found as
 # steps out from the edge line; to the south-west out from the bridge's.
-LAKE = [[1502, 659.4], [1505, 655.5], [1512, 646.4], [1520, 636.2], [1530, 624.2], [1540, 612.8]] + GUIDES["lines"]["lake"]["pts"][1:]
-lake = even(LAKE, 0.5)
+lake = lines["lake"]
 t, m = normals(lake, False)
 if (m @ np.array([-0.7, -0.7])).mean() < 0:
     m = -m
@@ -237,7 +236,7 @@ for name in ("large", "splitter"):
     road = road.difference(Polygon(kerbs[name]).buffer(0.12))
 plaza = Polygon(np.vstack([kerbs["plaza"], np.array(GUIDES["plazaRing"])])).buffer(0)
 road = road.difference(plaza.buffer(0.12))
-drawn = unary_union([LineString(np.vstack([p, p[:1]]) if name == "wedge" else p).buffer(0.13) for name, p in lines.items()])
+drawn = unary_union([LineString(p).buffer(0.13) for p in orange.values()] + [LineString(np.vstack([p, p[:1]]) if name == "wedge" else p).buffer(0.13) for name, p in lines.items()])
 from PIL import Image, ImageDraw
 
 
@@ -283,7 +282,7 @@ for k, (a, b) in enumerate(ndimage.find_objects(label), 1):
         holes = [h for h in part.interiors if Polygon(h).area > 0.02]
         ring = lambda c: [[round(x, 2), round(z, 2)] for x, z in list(c)[:-1]]
         c = part.centroid
-        tint = any(np.hypot(c.x - x, c.y - z) < 4 for x, z in GUIDES["orangeShapes"])
+        tint = any(np.hypot(c.x - x, c.y - z) < 2.4 for x, z in GUIDES["orangeShapes"])
         shapes.append([ring(part.exterior.coords)] + [ring(h.coords) for h in holes] + ([{"orange": 1}] if tint else []))
 
 # Lane middles.
@@ -294,7 +293,7 @@ walls += [LineString(p) for p in GUIDES["openings"]]
 lanes = {}
 for name, guide in GUIDES["lanes"].items():
     p = even(guide["pts"], 1)
-    for _ in range(4):
+    for _ in range(4 if guide.get("snap", True) else 0):
         t, m = normals(p, False)
         shift = np.zeros(len(p))
         ok = np.zeros(len(p), bool)
@@ -327,6 +326,7 @@ data = {
     "stops": {k: g["pts"] for k, g in GUIDES["stops"].items()},
     "zones": {k: v if v != "wedge" else loop(lines["wedge"]) for k, v in GUIDES["zones"].items()},
     "shapes": shapes,
+    "guides": GUIDES["guides"],
     "lanes": {k: tidy(p, 0.02) for k, p in lanes.items()},
     "islands": {k: loop(kerbs[k]) for k in ("large", "splitter")},
     "plaza": tidy(kerbs["plaza"]) + GUIDES["plazaRing"],
