@@ -81,7 +81,10 @@ function abreast(paths: Path[]) {
 
 /** The outlines of both junctions as map polygons. */
 export function junctionAreas(south: { x: number; z: number }) {
-  return [NORTH.paving, SOUTH.pad.map((p) => fromSouth(south, p))];
+  return [
+    NORTH.paving,
+    ...SOUTH.paving.map((part) => part.map((p) => fromSouth(south, p))),
+  ];
 }
 
 const FADE = 1.5; // metres over which a road's tilt gives way past its edge
@@ -461,11 +464,26 @@ export function junctions(
     );
   const outline = SOUTH.pad.map((p) => fromSouth(south, p));
   // Outer edges only: the two ends are the mouths of the road.
-  solid.push(outline.slice(0, SOUTH.northWest));
+  // Past the crossing the north-west line keeps off the kerb.
+  solid.push(
+    outline
+      .slice(0, SOUTH.northWest)
+      .filter((_, i) => SOUTH.pad[i][0] < SOUTH.crossing + 2),
+  );
   // The south-east edge breaks where the side road's zebra meets it.
   const se = SOUTH.pad.slice(SOUTH.northWest);
   for (const part of [se.filter(([t]) => t > 19), se.filter(([t]) => t < 7)])
     solid.push(part.map((p) => fromSouth(south, p)));
+  const { centre, edge, bars, arrows } = SOUTH.beyond;
+  const there = roadPaint(over, 0.03);
+  const place = (p: Point) => fromSouth(south, p);
+  there.line(centre.map(place), LINES.noPassing);
+  there.line(edge.map(place), LINES.edge);
+  for (const bar of bars) there.line(bar.map(place), { width: 0.45 });
+  for (const { ways, from, to } of arrows) {
+    const [a, b] = [place(from), place(to)];
+    there.arrow(a, [b[0] - a[0], b[1] - a[1]], ways);
+  }
   southPaint.bar(at(SOUTH.stopLine, 1.2), at(SOUTH.stopLine, 8.9), 0.45);
   southPaint.bar(at(SOUTH.northStop, -3.4), at(SOUTH.northStop, 1.3), 0.45);
   // The ring crosses here and gives way: a stop line on each of its arms.
@@ -498,7 +516,7 @@ export function junctions(
   for (const stroke of snapLines(solid, 0.6)) dashes.line(stroke, LINES.edge);
   scene.add(
     new T.Mesh(
-      mergeGeometries([dashes.geometry(), traced.geometry()]),
+      mergeGeometries([dashes.geometry(), traced.geometry(), there.geometry()]),
       new T.MeshBasicMaterial({ vertexColors: true }),
     ),
   );

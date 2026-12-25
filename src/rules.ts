@@ -228,6 +228,69 @@ const TRACED = {
     [-30, 1.35],
     [-16, 1.2],
   ] as Point[],
+  // The road going on south-west of the crossing: orange centre line, the
+  // north-west lane's edge line with the bars between it and the kerb, and the
+  // two arrows of that lane, tail first.
+  beyond: {
+    kerbs: [
+      [
+        [27, -5.8],
+        [30.4, -5.05],
+        [34.7, -4.3],
+        [39.7, -4.1],
+      ],
+      [
+        [39.8, 4.66],
+        [35.8, 4.96],
+        [31.8, 5.74],
+        [27.9, 6.8],
+      ],
+    ],
+    centre: [
+      [24.4, 1.63],
+      [28.8, 1.57],
+      [33.8, 1.49],
+      [39.8, 1.4],
+    ],
+    edge: [
+      [26.7, -3.14],
+      [31.7, -3.22],
+      [35.7, -3.28],
+      [39.7, -3.34],
+    ],
+    bars: [
+      [
+        [27.6, -5.3],
+        [26.98, -4.1],
+      ],
+      [
+        [29.4, -4.6],
+        [28.2, -3.22],
+      ],
+      [
+        [31.2, -4.3],
+        [30.26, -3.25],
+      ],
+      [
+        [32.9, -4],
+        [32.26, -3.25],
+      ],
+      [
+        [34.7, -3.75],
+        [34.23, -3.3],
+      ],
+    ],
+    arrows: [
+      { ways: "LS", from: [35.05, -1.57], to: [30.13, -1.51] },
+      { ways: "R", from: [35.07, 0.12], to: [30.19, 0.46] },
+    ],
+  } as {
+    kerbs: [Point[], Point[]];
+    centre: Point[];
+    edge: Point[];
+    bars: [Point, Point][];
+    arrows: { ways: string; from: Point; to: Point }[];
+  },
   posts: [
     [
       [-54, -4],
@@ -268,7 +331,8 @@ const TRACED = {
       [-16, -0.6],
       [0, -0.95],
       [26, -1.05],
-      [38, -0.2],
+      [32, -0.95],
+      [52, -0.95],
     ],
   ] as Point[][],
   ringLanes: [
@@ -339,11 +403,27 @@ const chains = (pts: Point[], n: number) => {
   const first = curve(pts.slice(0, n));
   return { first: first.length, points: [...first, ...curve(pts.slice(n))] };
 };
-const paved = chains(TRACED.pad, TRACED.northWest);
+// The junction itself, and with the road beyond it, whose kerbs take the place
+// of its two last corners.
+const core = chains(TRACED.pad, TRACED.northWest);
+const paved = chains(
+  [
+    ...TRACED.pad.slice(0, TRACED.northWest - 1),
+    ...TRACED.beyond.kerbs.flat(),
+    ...TRACED.pad.slice(TRACED.northWest + 1),
+  ],
+  TRACED.northWest - 1 + TRACED.beyond.kerbs[0].length,
+);
+const past = ([t]: Point) => t >= 22;
 export const SOUTH = {
   ...TRACED,
   curve,
   pad: paved.points,
+  // The same in the two pieces that are paved.
+  paving: [
+    core.points,
+    [...paved.points.filter(past), ...core.points.filter(past).reverse()],
+  ],
   northWest: paved.first,
   hatches: TRACED.hatches.map((h) => {
     if (!("edge" in h)) return { ...h, inner: 0 };

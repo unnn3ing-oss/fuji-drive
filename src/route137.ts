@@ -15,7 +15,8 @@ import { roadHeight } from "./junction";
 import { LINES, roadPaint } from "./roadpaint";
 import { roadSign, type Face } from "./markings";
 import { flat, inPolygon, type Path } from "./network";
-import type { Point } from "./rules";
+import { WALK_TOP } from "./northdata";
+import { NORTH, type Point } from "./rules";
 
 import { route137Section, ROUTE137_NORTH } from "./crosssection";
 
@@ -248,31 +249,47 @@ export function route137(
   };
 
   // Lake side: kerbed footway and a dark railing, on from the junction's walk.
+  const footway = (
+    [a, b]: T.Vector3[], // the kerb's top edge
+    [e, f]: T.Vector3[], // the walk's far edge
+  ) => {
+    beam(a, b, -0.21, 0.22, 0.2, concrete);
+    quad([a, b, f, e], walk);
+  };
+  const rail = (p: T.Vector3, q: T.Vector3, yaw: number) => {
+    beam(p, q, -0.1, 0.35, 0.3, concrete);
+    for (const y of [0.55, 1.15]) beam(p, q, y, 0.08, 0.07, railing);
+    box(p.clone().setY(p.y + 0.72), 0.11, 1.1, 0.11, yaw, railing);
+    for (let k = 1; k < 5; k++) {
+      const r = p.clone().lerp(q, k / 5);
+      box(r.setY(r.y + 0.65), 0.035, 0.95, 0.035, yaw, railing);
+    }
+    block(p, q);
+  };
+  // The first pieces start from the ends of the junction's walk and rail.
+  const end = (line: number[][], out: number, up: number) => {
+    const [x, z] = line[line.length - 1],
+      p = new T.Vector3(x, 0, z).addScaledVector(frame(JOIN).s, -out);
+    p.y = height(...NORTH.walk.inner.at(-1)!) + up;
+    return p;
+  };
+  let kerb: T.Vector3 | undefined = end(NORTH.walk.inner, 0, WALK_TOP),
+    far = end(NORTH.walk.outer, 0, WALK_TOP),
+    post: T.Vector3 | undefined = end(NORTH.walk.outer, 0.15, 0);
   for (let d = JOIN; d < TO; d += 2) {
     const e = Math.min(TO, d + 2);
-    const [a, b] = [at(d, -3.9), at(e, -3.9)];
+    const [a, b] = [at(d, -3.9, 0.16), at(e, -3.9, 0.16)],
+      [g, h] = [at(d, RAIL + 0.1, 0.16), at(e, RAIL + 0.1, 0.16)];
     if (free(a, 0.1) && free(b, 0.1)) {
-      beam(a, b, -0.05, 0.22, 0.2, concrete);
-      quad(
-        [
-          at(d, -4, 0.16),
-          at(e, -4, 0.16),
-          at(e, RAIL + 0.1, 0.16),
-          at(d, RAIL + 0.1, 0.16),
-        ],
-        walk,
-      );
+      if (kerb) footway([kerb, a], [far, g]);
+      kerb = undefined;
+      footway([a, b], [g, h]);
     }
     const [p, q] = [at(d, RAIL), at(e, RAIL)];
     if (!free(p) || !free(q)) continue;
-    beam(p, q, -0.1, 0.35, 0.3, concrete);
-    for (const y of [0.55, 1.15]) beam(p, q, y, 0.08, 0.07, railing);
-    box(p.clone().setY(p.y + 0.72), 0.11, 1.1, 0.11, yawAt(d), railing);
-    for (let k = 1; k < 5; k++) {
-      const r = p.clone().lerp(q, k / 5);
-      box(r.setY(r.y + 0.65), 0.035, 0.95, 0.035, yawAt(d), railing);
-    }
-    block(p, q);
+    if (post) rail(post, p, yawAt(d));
+    post = undefined;
+    rail(p, q, yawAt(d));
   }
 
   // Mossy stone retaining walls with the hill filled in behind them.

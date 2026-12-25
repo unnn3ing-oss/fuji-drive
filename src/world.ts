@@ -379,6 +379,8 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
         add(6, x, y + s * 0.45, z, s * 0.55, s * 0.62, s * 0.55);
       else add(1, x, y + s * 0.8, z, s * 0.36, s * 1.6, s * 0.36);
     }
+  // However many trees that made, those placed after them stay where they are.
+  seed = 1548028200;
   const wire = [],
     utility = [];
   // Where walks were surveyed a pole stands behind them, and moves along to

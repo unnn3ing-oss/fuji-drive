@@ -4,7 +4,9 @@
 // standing on the islands that nothing accounts for.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import * as T from "three/webgpu";
 import { gameScene, stack, trianglesIn } from "./scene.mjs";
+const { NORTH } = await import("../src/rules.ts");
 
 const BOX = [1500, 420, 1720, 670];
 const { scene, road } = gameScene();
@@ -198,6 +200,36 @@ const WALK = walk.kerb.map((p) => {
   }
 }
 
+// 4c. The walk goes on along Route 137: neither grass nor bare ground in it.
+{
+  const top = stack(
+    trianglesIn(scene, [1695, 380, 1740, 425], (o) => o.userData.far).filter(
+      (tri) => flatness(tri) > 0.8,
+    ),
+  );
+  const [a, b] = [NORTH.walk.inner, NORTH.walk.outer].map((l) => l.at(-1));
+  const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  const road137 = road.pts.reduce((best, p) =>
+    Math.hypot(p.x - mid[0], p.z - mid[1]) <
+    Math.hypot(best.x - mid[0], best.z - mid[1])
+      ? p
+      : best,
+  );
+  const i = road.pts.indexOf(road137);
+  // Paces of 0.25 m from 6 m short of the seam to 8 m past it, at the walk's
+  // distance from the road.
+  const off = Math.hypot(road137.x - mid[0], road137.z - mid[1]);
+  for (let k = -24; k <= 32; k++) {
+    const m = i - Math.floor(k / 12),
+      t = (((k % 12) + 12) % 12) / 12;
+    const p = road.pts[m].clone().lerp(road.pts[m - 1], t),
+      way = road.pts[m - 1].clone().sub(road.pts[m]).normalize();
+    const [x, z] = [p.x + way.z * off, p.z - way.x * off];
+    const found = top(x, z).find(({ y }) => y < p.y + 0.6);
+    if (!found || found.y < p.y + 0.1) fault("gap in the walk", [x, z]);
+  }
+}
+
 // 5. Lines bend one way at a time: no saw teeth.
 const { northPaint } = await import("../src/northpaint.ts");
 const { snapLines } = await import("../src/roadpaint.ts");
@@ -239,8 +271,78 @@ for (const { points } of snapLines(drawn.solid, 0.6)) {
   });
 }
 
+// 5b. The road beyond the south crossing has the lines the scan shows there.
+{
+  const inked = stack(
+    trianglesIn(scene, [1010, 1300, 1060, 1340]).filter(
+      (tri) => flatness(tri) > 0.9 && isPaint(tri),
+    ),
+  );
+  const seen = {
+    orange: [
+      [1037.8, 1313.4],
+      [1034.4, 1318.2],
+      [1032.1, 1321.5],
+    ],
+    white: [
+      [1041.9, 1316.4],
+      [1037.2, 1320.7],
+      [1034.1, 1324.5],
+      [1031.6, 1313.8],
+      [1027.9, 1319],
+    ],
+  };
+  for (const [colour, places] of Object.entries(seen))
+    for (const [x, z] of places) {
+      const near = [-2, -1, 0, 1, 2].some((i) =>
+        [-2, -1, 0, 1, 2].some((j) =>
+          inked(x + i * 0.1, z + j * 0.1).some(
+            ({ tri: { color } }) => color.b > 0.5 === (colour === "white"),
+          ),
+        ),
+      );
+      if (!near) fault(`no ${colour} line`, [x, z]);
+    }
+}
+
+// 5c. The paving's edge under the hill has no spurs, notches or sharp corners.
+{
+  const { hill } = NORTH;
+  hill.slice(1, -1).forEach((p, i) => {
+    const [a, c] = [hill[i], hill[i + 2]];
+    const u = [p[0] - a[0], p[1] - a[1]],
+      w = [c[0] - p[0], c[1] - p[1]];
+    const turn = Math.abs(
+      Math.atan2(u[0] * w[1] - u[1] * w[0], u[0] * w[0] + u[1] * w[1]),
+    );
+    if (turn > 0.42) fault("corner in the paving's edge", p, turn.toFixed(2));
+  });
+}
+
+// 5d. Trees elsewhere stay put when the woods at the junction change: three of
+// those planted after them, as they stood in v0.5.3.
+{
+  road.update(road.pts[0].clone().set(-240, 0, 600), 3000);
+  scene.updateMatrixWorld(true);
+  const matrix = new T.Matrix4(),
+    standing = [];
+  scene.traverse((o) => {
+    if (o.isInstancedMesh && /Cone|Icosa/.test(o.geometry.type))
+      for (let i = 0; i < o.count; i++) {
+        o.getMatrixAt(i, matrix);
+        standing.push([matrix.elements[12], matrix.elements[14]]);
+      }
+  });
+  for (const [x, z] of [
+    [982.7, 1260.5],
+    [-66.9, -425.8],
+    [-398.7, 975.3],
+  ])
+    if (!standing.some(([a, b]) => Math.hypot(a - x, b - z) < 0.2))
+      fault("tree gone from its place", [x, z]);
+}
+
 // 6. What stands on the islands is listed with where it was seen.
-const { NORTH } = await import("../src/rules.ts");
 const { inPolygon } = await import("../src/network.ts");
 const solid = stack(all.filter((tri) => !isPaint(tri)));
 const known = [

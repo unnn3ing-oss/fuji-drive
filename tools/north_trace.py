@@ -2,25 +2,28 @@
 
 Usage: python3 -I tools/north_trace.py <file.las|raster.npz>... --out src/road-data/north-junction.json
        [--raster raster.npz]   keep the 5 cm raster for another run
+       [--box x0,z0,x1,z1]     raster only this box and stop (north_paint.py
+                               also wants 1690,370,1760,430, up Route 137)
 
 Takes the hand trace in tools/survey-traces/north-guides.json and moves it onto
 the scan: lines to the middle of the bright paint within 0.35 m, kerbs to the
-step in height within 0.45 m. All other bright paint on the asphalt (arrows,
-letters, hatching, broken lines) becomes polygons read straight from the raster.
+step in height within 0.45 m. The arrows, letters, hatching and broken lines are
+left to tools/north_paint.py, which has to run after this.
 Lane middles settle halfway between the paint or kerb on their two sides.
 """
 import json, sys
 
 import numpy as np
 from scipy import ndimage
-from shapely.geometry import LineString, Polygon, box
-from shapely.ops import unary_union
+from shapely.geometry import LineString
 
 X0, Z0, X1, Z1, CELL = 1500, 420, 1720, 670, 0.05
 GUIDES = json.load(open("tools/survey-traces/north-guides.json"))
 args = sys.argv[1:]
 take = lambda flag: args.pop(args.index(flag) + 1) if flag in args else None
-out, keep = take("--out"), take("--raster")
+out, keep, only = take("--out"), take("--raster"), take("--box")
+if only:
+    X0, Z0, X1, Z1 = map(int, only.split(","))
 files = [a for a in args if not a.startswith("--")]
 
 
@@ -60,7 +63,9 @@ def raster(names):
 
 n, intensity, height, rgb = raster(files)
 if keep:
-    np.savez(keep, n=n, i=intensity, y=height, rgb=rgb)
+    np.savez(keep, n=n, i=intensity, y=height, rgb=rgb, x0=X0, z0=Z0)
+if only:
+    sys.exit()
 seen = n > 0
 bright = np.where(seen, intensity, np.nan)
 
@@ -251,66 +256,6 @@ walk = [
     lake + m * even_out(np.nan_to_num(s), ~np.isnan(s), 6, False)[:, None] for s in steps.T
 ]
 
-# Everything else that is bright on the asphalt.
-pad = Polygon(np.vstack([walk[0], np.array(GUIDES["hill"]), GUIDES["plazaRing"][0:2], kerbs["plaza"][::-1]])).buffer(0)
-road = pad.buffer(-0.3).union(LineString(lines["lake"]).buffer(0.3))
-for more in GUIDES["asphalt"]:
-    road = road.union(Polygon(more).buffer(-0.1))
-for less in GUIDES["ignore"]:
-    road = road.difference(Polygon(less))
-for name in ("large", "splitter"):
-    road = road.difference(Polygon(kerbs[name]).buffer(0.12))
-plaza = Polygon(np.vstack([kerbs["plaza"], np.array(GUIDES["plazaRing"])])).buffer(0)
-road = road.difference(plaza.buffer(0.12))
-drawn = unary_union([LineString(p).buffer(0.13) for p in orange.values()] + [LineString(np.vstack([p, p[:1]]) if name == "wedge" else p).buffer(0.13) for name, p in lines.items()])
-from PIL import Image, ImageDraw
-
-
-def mask(shape):
-    im = Image.new("1", (seen.shape[1], seen.shape[0]))
-    d = ImageDraw.Draw(im)
-    for g in getattr(shape, "geoms", [shape]):
-        to = lambda c: [((x - X0) / CELL, (z - Z0) / CELL) for x, z in c]
-        d.polygon(to(g.exterior.coords), fill=1)
-        for hole in g.interiors:
-            d.polygon(to(hole.coords), fill=0)
-    return np.array(im)
-
-
-blank = np.where(seen, intensity, 0)
-back = ndimage.percentile_filter(ndimage.zoom(blank, 0.25, order=1), 35, 25)
-back = ndimage.zoom(back, 4, order=1)[: seen.shape[0], : seen.shape[1]]
-back = np.pad(back, [(0, seen.shape[0] - back.shape[0]), (0, seen.shape[1] - back.shape[1])], "edge")
-smoothed = ndimage.gaussian_filter(blank, 0.8) / np.maximum(ndimage.gaussian_filter(seen * 1.0, 0.8), 0.3)
-lit = (smoothed > back + 4200) & mask(road) & ~mask(drawn)
-lit = ndimage.binary_closing(lit, iterations=1) & mask(road)
-label, count = ndimage.label(lit, np.ones((3, 3)))
-shapes = []
-for k, (a, b) in enumerate(ndimage.find_objects(label), 1):
-    m_ = label[a, b] == k
-    area = m_.sum() * CELL**2
-    if area < 0.05:
-        continue
-    runs = []
-    for i, row in enumerate(m_):
-        edge = np.flatnonzero(np.diff(np.r_[0, row.astype(int), 0]))
-        z = Z0 + (a.start + i) * CELL
-        runs += [box(X0 + (b.start + s) * CELL, z, X0 + (b.start + e) * CELL, z + CELL) for s, e in edge.reshape(-1, 2)]
-    g = unary_union(runs).buffer(0.03).buffer(-0.05).buffer(0.02)
-    for part in getattr(g, "geoms", [g]):
-        if part.area < 0.07:
-            continue
-        rect = part.minimum_rotated_rectangle
-        if part.area / rect.area > 0.8:
-            part = rect  # a bar or a dash
-        else:
-            part = part.simplify(0.045)
-        holes = [h for h in part.interiors if Polygon(h).area > 0.02]
-        ring = lambda c: [[round(x, 2), round(z, 2)] for x, z in list(c)[:-1]]
-        c = part.centroid
-        tint = any(np.hypot(c.x - x, c.y - z) < 2.4 for x, z in GUIDES["orangeShapes"])
-        shapes.append([ring(part.exterior.coords)] + [ring(h.coords) for h in holes] + ([{"orange": 1}] if tint else []))
-
 # Lane middles.
 walls = [LineString(np.vstack([p, p[:1]]) if k == "wedge" else p) for k, p in lines.items() if not GUIDES["lines"][k].get("broken")]
 walls += [LineString(p) for p in orange.values()] + [LineString(walk[0])]
@@ -339,7 +284,7 @@ for name, guide in GUIDES["lanes"].items():
 spread = {k: v[~np.isnan(v)] for k, v in found.items()}
 every = np.abs(np.concatenate(list(spread.values())))
 data = {
-    "note": "Written by tools/north_trace.py from tools/survey-traces/north-guides.json. Places are [x, z] in the game's map metres. `shapes` are painted patches read from the scan: an outline, then its holes.",
+    "note": "Written by tools/north_trace.py from tools/survey-traces/north-guides.json. Places are [x, z] in the game's map metres. `shapes`, by tools/north_paint.py: an outline, its holes, then what it is.",
     "source": GUIDES["source"],
     "precision": {
         "linesToScanM": {"median": round(float(np.median(every)), 3), "p95": round(float(np.percentile(every, 95)), 3)},
@@ -347,12 +292,11 @@ data = {
         "kerbsSeen": kerb_seen,
     },
     "unsure": [k for part in ("lines", "orange", "stops") for k, g in GUIDES[part].items() if not g.get("sure", True)],
-    "broken": [k for k, g in GUIDES["lines"].items() if g.get("broken")],
     "lines": {k: (loop if k == "wedge" else tidy)(p) for k, p in lines.items()},
     "orange": {k: tidy(p) for k, p in orange.items()},
     "stops": {k: g["pts"] for k, g in GUIDES["stops"].items()},
     "zones": {k: v if v != "wedge" else loop(lines["wedge"]) for k, v in GUIDES["zones"].items()},
-    "shapes": shapes,
+    "shapes": [],
     "guides": GUIDES["guides"],
     "lanes": {k: tidy(p, 0.02) for k, p in lanes.items()},
     "islands": {k: loop(kerbs[k]) for k in ("large", "splitter")},
@@ -361,4 +305,4 @@ data = {
     **{k: GUIDES[k] for k in ("hill", "beds", "standing", "trees", "foot", "wall", "guard")},
 }
 json.dump(data, open(out, "w"), ensure_ascii=False, separators=(",", ":"))
-print(json.dumps(data["precision"]), len(shapes), "shapes")
+print(json.dumps(data["precision"]))

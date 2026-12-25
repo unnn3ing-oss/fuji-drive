@@ -498,7 +498,7 @@ data["guides"] = ends
 
 data["note"] = data["note"].split(" `shapes`")[0] + " `shapes` are templates placed by tools/north_paint.py: an outline, its holes, then what it is."
 data["shapes"] = shapes
-data["broken"] = []
+data.pop("broken", None)
 data["lines"].pop("legSplit", None)
 json.dump(data, open(DATA, "w"), ensure_ascii=False, separators=(",", ":"))
 for r in report:
