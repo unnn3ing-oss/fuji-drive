@@ -51,8 +51,11 @@ CHROMIUM="$(node -p "require('playwright').chromium.executablePath()")" URL=http
 | src/elevation.ts、src/ground.ts、tools/elevation.py | 道路高低差。public/profile.json 是各路段沿弧長的實測標高，public/ground.bin 是道路周邊 15 m 地面格點（皆由 tools/elevation.py 從 GSI 圖磚產生，參數是圖磚快取目錄）。地面是一張無重疊的四分樹網格，近路加密；路塹一律是草坡，由地形推生成的擋土牆已移除（沿線實際擋土牆未查證）。大橋南端路口、整段橋面與南引道改用車載掃描高度（見下一列）。改高度函式後跑 tools/check-profile.mjs（蓋住路面、破洞、裂縫、碎三角、坡度）。改道路、路口或碰撞後跑 tools/check-collision.mjs（碰撞面與路面高度一致、路口無破洞、路口轉向實車模擬）。 |
 | tools/survey-traces/south-heights.json、tools/survey_heights.py、src/road-data/south-crossfall.json、tools/check-south.mjs | 大橋南端與橋面的實測高度：每約 3 m 一處、橫向 9 個讀數，直接讀自山梨縣 MMS（08LE8519、8509、8600、7690）。elevation.py 由此產生 profile.json 的對應路段與南端橫坡 south-crossfall.json，兩者都不要手改。環線只在節點兩側約 45 m 內看得到路面；45–125 m 為推定（GSI 雷射標高圖磚輕度平滑，重疊處與掃描差 0.06 m 內），再接回平滑輪廓。大橋北端前 90 m 仍依圖磚，90–125 m 漸變。南端路口不是水平面，節點高度只用於引道端點。check-south 檢查遊戲路面與掃描差 0.1 m 內、縱坡突變、實車模擬的垂直加速度；tools/drive.mjs 是它與 check-collision 共用的實車模擬。 |
 | src/south.ts | 大橋南端路口：路口內標線、護欄、石牆、號誌桿（靜態）、標誌與轉角建物。建物輪廓依 OSM，其餘依 2024-10 街景與航照估計。路口座標（rules.ts 的 SOUTH）描自山梨縣車載掃描（MMS 08LE8519，座標系同遊戲），改標線先看該掃描的地面反射強度俯視圖，不要用街景目測。 |
-| src/north.ts、src/furniture.ts | 大橋北端路口設施、山側擋土牆（街景估計）；furniture.ts 是兩端路口共用的建模小工具。 |
-| src/northpaint.ts、tools/check-paint.mjs | 大橋北端路口的標線全部定義在這裡。改標線或車道後跑 check-paint（實線交叉重疊、白橘重疊、標線壓車道、引導線端點）。分隔島輪廓參考 GSI 向量圖磚道路緣；標線形狀依街景照片估計。分流島、大島西南側、湖側路緣與實測仍差數公尺。 |
+| src/north.ts、src/furniture.ts | 大橋北端路口的設施：湖側步道（一條連續、只有一道欄杆）、轉角廣場、山側擋土牆、燈柱、標誌。位置與高度讀自車載掃描，桿件尺寸、欄杆柱距與顏色為估計，方向標誌板掛在湖側號誌桿上是推定。furniture.ts 是兩端路口共用的建模小工具。 |
+| src/northdata.ts、src/road-data/north-junction.json、tools/north_trace.py | 大橋北端路口的描繪資料：標線、箭頭與文字、島、路緣、步道、號誌桿位置、車道中線。JSON 由 north_trace.py 依 tools/survey-traces/north-guides.json 的引導點從掃描的反射強度與高度產生，不要手改；要改就改引導點再重跑。描繪範圍約為節點往東北 147 m、往西南 174 m、往大橋 165 m，各端再約 20 m 漸變回推定道路。bypassLeft 線磨損嚴重，只取走勢。 |
+| src/northpaint.ts、tools/check-paint.mjs | 把描繪資料整理成可畫的線段與形狀。改標線或車道後跑 check-paint。掃描顯示白線緊貼磨損的橘線，故白橘間隔的下限依實測放寬。 |
+| tools/check-lanes.mjs | AI 車的車身不得壓實線、導流帶、島或中央線，並模擬 15 分鐘確認停在停止線前、不闖紅燈。可傳入 {車道: [[x, z]…]} 的 JSON 檢查別組車道。環線有兩處 OSM 折角比車輛最小轉彎半徑還急，列出但不判定。 |
+| tools/check-visual.mjs、tools/scene.mjs | 在 Node 建出整個場景，檢查北端路口肉眼可見的瑕疵：路緣壓線、兩個鋪面重疊閃爍、雙欄杆、步道斷開或高低差、鋸齒線、島上來源不明的物件。 |
 | tools/gsi.py | 把已下載的國土地理院向量圖磚（x-y.pbf）轉成遊戲座標，轉換方式同 world.py；本身不下載。不要用經緯度近似式換算。 |
 | src/route137.ts | 北端路口東北方的國道 137 號：第二車道、路面字、擋土牆、攤販、標誌架。位置依街景照片與航照估計。 |
 | src/roadpaint.ts | 日本道路標線幾何（虛實線、接合、導流帶、停止線、斑馬線、箭頭）。尺寸依二手資料，未對照標識令原圖；目前只有路口實線與引導線使用。 |
@@ -61,7 +64,7 @@ CHROMIUM="$(node -p "require('playwright').chromium.executablePath()")" URL=http
 | tools/check-survey.mjs、tools/survey_sections.py | 改測量路段後必跑（已含在 npm test）。除了比對追描資料，也比對直接從點雲讀出的 30 個橫斷面（tools/survey-traces/old-r21-sections.json），可抓出追描錯誤。新增路段時要另外補橫斷面。原始點雲不進版控。資料檔目前打包進主程式（340 m 約 60 kB），擴到更多路段前要改成另外載入。 |
 | src/tunnels.ts | 隧道洞口座標。tools/elevation.py 有同一份清單，需同步修改。 |
 | src/network.ts、src/junction.ts、tools/network.py | 橋面標高、道路查詢與重置容許值、路口鋪面與導流線。network.py 只改寫 world.json 兩端路口，需傳入 OSM 區塊目錄。 |
-| src/bridge.ts、src/traffic.ts | 升高橋面、橋墩、護欄、號誌與雙向環湖車流。車流走車道圖（traffic.ts）：南向直行走左轉專用匝道，轉上大橋的車走路口；大橋往南走小匝道。車輛索引按環線每約 3 m 一點換算，變更取樣密度需一起修改速度與停車距離。橋面不可首尾相接。 |
+| src/bridge.ts、src/traffic.ts | 升高橋面、橋墩、護欄、號誌與雙向環湖車流。車流走車道圖（traffic.ts），兩端路口的車道沿描繪的車道中線（northdata.ts 的 lanes、rules.ts 的 SOUTH.bridgeLanes 與 ringLanes），停在描繪的停止線前；小匝道先完全停住再讓行。南端號誌燈與 AI 同週期，時相為推定。車輛索引按環線每約 3 m 一點換算，變更取樣密度需一起修改速度與停車距離。橋面不可首尾相接。 |
 | src/worker.ts、src/terrain.ts | 背景讀取 world.json 和 dem.bin。地圖 X 向東，Y 向上，Z 向南，單位為公尺。標高為 801 × 801 小端序 uint16。 |
 | src/photo.ts | PNG 下載和 IndexedDB。本機照片依網頁來源隔離，localhost 與 GitHub Pages 不共用。 |
 | src/bench.ts、src/comparison.ts | 獨立合成效能測試。Babylon.js 是比較用途，實際遊戲走 Three.js。 |
