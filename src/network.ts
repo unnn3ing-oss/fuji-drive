@@ -465,6 +465,22 @@ export function roadway(paths: Path[], areas: number[][][] = [], size = 16) {
       return [new T.Vector3(x, 0, z), new T.Vector3(u, 0, v)];
     }),
   );
+  // The bounds of each outline: most places asked about are far from all.
+  const bounds = areas.map((o) => {
+    const box = { x0: Infinity, x1: -Infinity, z0: Infinity, z1: -Infinity };
+    for (const [x, z] of o) {
+      box.x0 = Math.min(box.x0, x);
+      box.x1 = Math.max(box.x1, x);
+      box.z0 = Math.min(box.z0, z);
+      box.z1 = Math.max(box.z1, z);
+    }
+    return box;
+  });
+  const beyond = (x: number, z: number, k: number, margin: number) => {
+    const { x0, x1, z0, z1 } = bounds[k],
+      m = Math.max(0, margin);
+    return x < x0 - m || x > x1 + m || z < z0 - m || z > z1 + m;
+  };
   const from = (x: number, z: number, a: T.Vector3, b: T.Vector3) => {
     const u = b.x - a.x,
       v = b.z - a.z;
@@ -495,8 +511,9 @@ export function roadway(paths: Path[], areas: number[][][] = [], size = 16) {
     ) ||
     areas.some(
       (o, k) =>
-        inPolygon(x, z, o) ||
-        (margin > 0 && edges[k].some(([a, b]) => from(x, z, a, b) < margin)),
+        !beyond(x, z, k, margin) &&
+        (inPolygon(x, z, o) ||
+          (margin > 0 && edges[k].some(([a, b]) => from(x, z, a, b) < margin))),
     );
 }
 

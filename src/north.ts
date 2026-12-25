@@ -109,6 +109,7 @@ export function northJunction(
     kerbstone = flat(0xb9b7ae),
     brown = flat(0x5a3a2a),
     black = flat(0x2a2522),
+    trunk = flat(0x5a3a2a),
     grey = flat(0x8f918c);
   const face = (quad: T.Vector3[], uv: number[][], m: T.Material) => {
     const g = new T.BufferGeometry().setFromPoints(
@@ -258,7 +259,7 @@ export function northJunction(
       tall * 0.5,
       0.12,
       0,
-      brown,
+      trunk,
     );
     for (const [dy, r, dx] of [
       [0.5, 0.2, 0.12],
@@ -351,8 +352,9 @@ export function northJunction(
     );
   }
 
-  kit.finish();
   return {
+    // The walk and the walls are part of the land.
+    furniture: kit.finish([concrete, kerbstone, paving], [trunk, leaves]),
     barriers: kit.barriers,
     onIsland: (x: number, z: number) =>
       NORTH.islands.some((o) => inPolygon(x, z, o)),

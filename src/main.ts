@@ -641,6 +641,7 @@ async function start() {
     clouds.rotation.y = t * 0.000002;
     if (frame % 12 === 0) tiles = road.update(camera.position, range);
     traffic.update(camera.position);
+    road.furniture(camera.position, range, camera.fov);
     camera.visible = false;
     if (seated && (mirrorIndex < 3 || t - lastMirror >= 21)) {
       lastMirror = t;

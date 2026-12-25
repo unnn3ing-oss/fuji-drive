@@ -199,7 +199,7 @@ try {
       [],
       `${blocking.length} on the road`,
     );
-    assert.match(await page.locator("header").innerText(), /v0\.5\.4/);
+    assert.match(await page.locator("header").innerText(), /v0\.5\.5/);
     await page.screenshot({ path: "/tmp/drive.png" });
     assert.equal(await page.locator("#car option").count(), 4);
     await page.locator("#level").fill("24");
@@ -349,6 +349,37 @@ try {
       Math.max(...banked.lines) < 0.025 && banked.rail < 0.04,
       `off the banked road: ${JSON.stringify(banked)}`,
     );
+    // The furniture of the junctions goes when the car is far from them, and is
+    // back beside them. Their paving is always drawn.
+    const drawn = (x, z) =>
+      page.evaluate(
+        async ([x, z]) => {
+          const { scene, road, v, T } = window.__check;
+          v.reset(road.closest(new T.Vector3(x, 0, z)));
+          for (let k = 0; k < 3; k++)
+            await new Promise((resolve) => requestAnimationFrame(resolve));
+          const shown = [],
+            paving = [];
+          scene.traverse((o) => {
+            if (o.name === "junction-furniture") shown.push(o.visible);
+            if (road.slabs.includes(o.geometry)) {
+              let all = true;
+              for (let q = o; q; q = q.parent) all &&= q.visible;
+              paving.push(all);
+            }
+          });
+          return { shown, paving };
+        },
+        [x, z],
+      );
+    const [north, south] = await page.evaluate(() =>
+      window.__check.road.junctions.map((p) => [p.x, p.z]),
+    );
+    const far = await drawn(-1870, 2020);
+    assert.ok(far.shown.length >= 3 && !far.shown.some(Boolean));
+    assert.ok(far.paving.length > 0 && far.paving.every(Boolean));
+    for (const junction of [north, south])
+      assert.ok((await drawn(...junction)).shown.every(Boolean));
     // Driving off the road stops the car there: it is never carried back.
     const off = await page.evaluate(() => {
       const { v, road } = window.__check;

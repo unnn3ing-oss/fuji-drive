@@ -1,6 +1,12 @@
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-import { CatmullRomCurve3, Vector3 } from "three/webgpu";
+import {
+  BoxGeometry,
+  CatmullRomCurve3,
+  Group,
+  Mesh,
+  Vector3,
+} from "three/webgpu";
 import { registerHooks } from "node:module";
 // The sources import each other without extensions, as the bundler allows.
 registerHooks({
@@ -71,6 +77,111 @@ const radius = (p, i) => {
 };
 for (let i = 1; i < bridgeData.pts.length - 1; i++)
   assert(radius(bridgeData.pts, i) >= 8, "bridge turn at " + i);
+
+// Junction surfaces are far from most of what asks about them. A place outside
+// an outline's bounds is turned down without reading the outline, and the
+// answer is the one the outline itself gives, up to and on its edges.
+{
+  let reads = 0;
+  const counted = (outline) =>
+    outline.map((p) => ({
+      0: p[0],
+      1: p[1],
+      *[Symbol.iterator]() {
+        reads++;
+        yield* p;
+      },
+    }));
+  const { junctionAreas } = await import("../src/junction.ts");
+  const outlines = junctionAreas(south);
+  const on = roadway([], outlines.map(counted));
+  const plain = (x, z, margin) =>
+    outlines.some(
+      (o) =>
+        inPolygon(x, z, o) ||
+        (margin > 0 &&
+          o.some(([a, b], i) => {
+            const [c, d] = o[(i + 1) % o.length],
+              u = c - a,
+              v = d - b;
+            const t = Math.min(
+              1,
+              Math.max(0, ((x - a) * u + (z - b) * v) / (u * u + v * v || 1)),
+            );
+            return Math.hypot(x - a - u * t, z - b - v * t) < margin;
+          })),
+    );
+  reads = 0;
+  assert.equal(on(north.x - 2000, north.z, 5), false);
+  assert.equal(reads, 0, "a far place reads the outlines");
+  let inside = 0,
+    asked = 0;
+  const same = (x, z, margin) => {
+    const want = plain(x, z, margin);
+    assert.equal(on(x, z, margin), want, `paving at ${x}, ${z}, ${margin}`);
+    asked++;
+    inside += +want;
+  };
+  for (const o of outlines) {
+    const xs = o.map((p) => p[0]),
+      zs = o.map((p) => p[1]);
+    const [x0, x1, z0, z1] = [
+      Math.min(...xs),
+      Math.max(...xs),
+      Math.min(...zs),
+      Math.max(...zs),
+    ];
+    for (const margin of [-0.5, 0, 0.6, 4]) {
+      for (let i = -4; i <= 44; i++)
+        for (let j = -4; j <= 44; j++)
+          same(x0 + ((x1 - x0) * i) / 40, z0 + ((z1 - z0) * j) / 40, margin);
+      // Just inside and just outside the margin round every corner.
+      for (const [x, z] of o)
+        for (const d of [-1.001, -0.999, 0, 0.999, 1.001])
+          for (const [u, v] of [
+            [d, 0],
+            [0, d],
+          ])
+            same(x + u * margin, z + v * margin, margin);
+    }
+  }
+  assert(inside > 1000 && asked - inside > 1000);
+}
+
+// Junction furniture goes only when all of it is out of range, whichever way
+// the view (or a mirror) faces, and a long lens keeps it in sight for longer.
+{
+  const { distant } = await import("../src/furniture.ts");
+  const post = (x) => {
+    const mesh = new Mesh(new BoxGeometry(0.2, 6, 0.2));
+    mesh.position.set(x, 3, 0);
+    return mesh;
+  };
+  const wide = new Group().add(post(0), post(300)),
+    small = new Group().add(post(5000)),
+    houses = new Group().add(post(0));
+  houses.userData.reach = 2;
+  const update = distant([wide, small, houses]);
+  const seen = (x, range, fov) => {
+    update(new Vector3(x, 1.3, 0), range, fov);
+    return [wide.visible, small.visible];
+  };
+  // Larger things stay for twice as far.
+  seen(1999, 1000);
+  assert.equal(houses.visible, true);
+  seen(2001, 1000);
+  assert.equal(houses.visible, false);
+  assert.deepEqual(seen(150, 1000), [true, false]);
+  // Measured from the nearest post, not from the middle.
+  assert.deepEqual(seen(1299, 1000), [true, false]);
+  assert.deepEqual(seen(-999, 1000), [true, false]);
+  assert.deepEqual(seen(1301, 1000), [false, false]);
+  assert.deepEqual(seen(4500, 1000), [false, true]);
+  assert.deepEqual(seen(1301, 1000, 84), [false, false]);
+  // A 200 mm lens reaches some twelve times as far.
+  assert.deepEqual(seen(5000 - 9000, 1000, 6), [true, true]);
+  assert.deepEqual(seen(1301, 1000), [false, false]);
+}
 
 // Stops keep their distance to the road
 const stops = [
