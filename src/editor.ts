@@ -17,7 +17,14 @@ type Tool = "select" | "line" | "place" | "align";
 type Drag =
   | { kind: "pan"; from: Point; cx: number; cz: number }
   | { kind: "move"; from: Point; screen: Point; base: P.PaintData; on: boolean }
-  | { kind: "point"; grip: Grip; base: P.PaintData; on: boolean }
+  | {
+      kind: "point";
+      grip: Grip;
+      from: Point;
+      screen: Point;
+      base: P.PaintData;
+      on: boolean;
+    }
   | { kind: "turn"; centre: Point; from: number; base: P.PaintData };
 
 const COLOR = { white: "#f1f0e8", orange: "#e89a2c", worn: "#a09f98" };
@@ -40,7 +47,10 @@ const KINDS = {
 export async function run() {
   const file = paintData();
   let fileData = file;
-  const draft = P.loadDraft({ getItem: (k) => localStorage.getItem(k) });
+  const { data: draft, broken } = P.readDraft(
+    { getItem: (k) => localStorage.getItem(k) },
+    (data) => buildPaint(data, () => 0),
+  );
   let history = P.history(draft ?? file),
     saved = history.now,
     hasDraft = !!draft,
@@ -585,6 +595,8 @@ export async function run() {
   const heading = () => (Number($("ed-heading").value) * Math.PI) / 180;
 
   canvas.onpointerdown = (e) => {
+    // A value still being typed is taken for what was chosen then.
+    (document.activeElement as HTMLElement | null)?.blur();
     canvas.setPointerCapture(e.pointerId);
     const screen = local(e),
       at = toMap(screen);
@@ -644,7 +656,14 @@ export async function run() {
         const index = points.findIndex((p) => dist(toScreen(p), screen) < 7);
         if (index >= 0) {
           grip = { ring, index };
-          drag = { kind: "point", grip, base: history.now, on: false };
+          drag = {
+            kind: "point",
+            grip,
+            from: at,
+            screen,
+            base: history.now,
+            on: false,
+          };
           return refresh();
         }
       }
@@ -692,15 +711,21 @@ export async function run() {
         at[1] - drag.from[1],
       );
     } else if (drag.kind === "point") {
+      if (!drag.on && dist(screen, drag.screen) < 4) return;
       drag.on = true;
-      const ends =
-        "points" in (P.find(drag.base, chosen[0]) ?? {}) && !e.altKey;
+      const item = P.find(drag.base, chosen[0])!,
+        was = P.rings(item)[drag.grip.ring][drag.grip.index];
+      // Moved by as much as the mouse, wherever beside it the press was.
+      const to: Point = [
+        was[0] + at[0] - drag.from[0],
+        was[1] + at[1] - drag.from[1],
+      ];
       preview = P.movePoint(
         drag.base,
         chosen[0],
         drag.grip.ring,
         drag.grip.index,
-        ends ? snap(at, drag.base, chosen) : at,
+        "points" in item && !e.altKey ? snap(to, drag.base, chosen) : to,
       );
     } else {
       const to = Math.atan2(at[1] - drag.centre[1], at[0] - drag.centre[0]);
@@ -813,11 +838,11 @@ export async function run() {
 
   // --- Panels ---------------------------------------------------------------
 
-  /** Changes the chosen items' own settings. */
-  const set = (values: Record<string, unknown>) => {
+  /** Changes some items' own settings. */
+  const set = (ids: string[], values: Record<string, unknown>) => {
     const all = history.now;
     const map = (item: any) =>
-      chosen.includes(item.id) ? { ...item, ...values } : item;
+      ids.includes(item.id) ? { ...item, ...values } : item;
     const next = {
       ...all,
       lines: all.lines.map(map),
@@ -830,7 +855,9 @@ export async function run() {
   };
   function properties() {
     const box = $("ed-props"),
-      items = chosenItems(history.now);
+      items = chosenItems(history.now),
+      // The fields speak for these, whatever is chosen when they are left.
+      ids = [...chosen];
     box.innerHTML = "<h3>屬性</h3>";
     if (!items.length) {
       box.insertAdjacentHTML("beforeend", "<p>尚未選取物件</p>");
@@ -878,7 +905,7 @@ export async function run() {
       input.value =
         value === undefined ? "" : String(+(value / scale).toFixed(3));
       field(label, input, (v) => {
-        if (v !== "") set({ [key]: Number(v) * scale });
+        if (v !== "") set(ids, { [key]: Number(v) * scale });
       });
     };
     if (items.every((i) => "color" in i)) {
@@ -886,7 +913,7 @@ export async function run() {
       select.innerHTML =
         '<option value="white">白</option><option value="orange">橘</option><option value="worn">磨損（灰）</option>';
       select.value = first.color;
-      field("顏色", select, (color) => set({ color }));
+      field("顏色", select, (color) => set(ids, { color }));
     }
     if (items.every((i) => "points" in i)) {
       number("線寬（公尺）", first.width, "width", 0.05);
@@ -895,6 +922,7 @@ export async function run() {
       dashed.checked = !!first.dash;
       field("虛線", dashed, () =>
         set(
+          ids,
           dashed.checked
             ? { dash: 5, gap: 5, role: undefined }
             : { dash: undefined, gap: undefined },
@@ -911,7 +939,7 @@ export async function run() {
       input.maxLength = 2;
       field("字", input, (v) => {
         const char = [...v][0];
-        if (char) set({ char });
+        if (char) set(ids, { char });
       });
       number("字寬", first.width, "width", 0.1);
       number("字長", first.length, "length", 0.1);
@@ -1056,6 +1084,8 @@ export async function run() {
   };
   refresh();
   check();
+  if (broken)
+    say("瀏覽器裡的暫存無法使用，已改開專案檔；再按「瀏覽器暫存」會蓋掉它。");
   // For the browser test.
   if (new URLSearchParams(location.search).has("check"))
     (window as any).__editor = {

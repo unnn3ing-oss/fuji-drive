@@ -86,6 +86,61 @@ export async function editorTest(browser, url, shot) {
   await page.mouse.up();
   assert.ok(Math.abs((await last())[1][1] - 565) < 0.3);
 
+  // Pressing beside a node and moving a pixel leaves it where it is; a drag
+  // carries it by as much as the mouse went.
+  const [nx, ny] = await screen([1668, 565]);
+  await page.mouse.move(nx + 5, ny);
+  await page.mouse.down();
+  await page.mouse.move(nx + 6, ny);
+  await page.mouse.up();
+  assert.deepEqual((await last())[1], [1668, 565], "a tremor moved the node");
+  await page.mouse.move(nx + 5, ny);
+  await page.mouse.down();
+  await page.mouse.move(nx + 5, ny + 35, { steps: 5 });
+  await page.mouse.up();
+  const dragged = (await last())[1];
+  assert.ok(
+    Math.abs(dragged[0] - 1668) < 0.05 && Math.abs(dragged[1] - 570) < 0.2,
+    `the node jumped to ${dragged}`,
+  );
+
+  // A width typed and left for another line goes to the line it was typed for.
+  const other = [
+    [1660, 575],
+    [1668, 575],
+  ];
+  await page.locator('[data-tool="line"]').click();
+  for (const at of other) await page.mouse.click(...(await screen(at)));
+  await page.keyboard.press("Enter");
+  await page.locator('[data-tool="select"]').click();
+  const widths = () =>
+    page.evaluate(() =>
+      window.__editor
+        .data()
+        .lines.slice(-2)
+        .map((l) => l.width),
+    );
+  await page.mouse.click(...(await screen([1664, 575])));
+  await page.getByLabel("線寬（公尺）").fill("0.4");
+  await page.mouse.click(...(await screen([1662, 562.5])));
+  assert.deepEqual(await widths(), [0.15, 0.4]);
+  assert.equal(await page.getByLabel("線寬（公尺）").inputValue(), "0.15");
+
+  // Out and back, then the far node deleted: the line stays.
+  await page.locator('[data-tool="line"]').click();
+  for (const at of [
+    [1660, 582],
+    [1668, 582],
+    [1660, 582],
+  ])
+    await page.mouse.click(...(await screen(at)));
+  await page.keyboard.press("Enter");
+  await page.locator('[data-tool="select"]').click();
+  await page.mouse.click(...(await screen([1668, 582])));
+  await page.keyboard.press("Delete");
+  assert.equal((await last()).length, 3);
+  await page.locator("#ed-undo").click();
+
   // A picture underneath, aligned by two pairs of points.
   await page.locator("#ed-image").setInputFiles("docs/photo.png");
   await page.locator("#ed-align:enabled").click();
@@ -135,6 +190,16 @@ export async function editorTest(browser, url, shot) {
     loaded.filter((name) => /editor|paintfaults/.test(name)),
     [],
   );
+  // A stored draft that cannot be used: the game says so and runs on the file.
+  await game.evaluate(() =>
+    localStorage.setItem("fuji-paint-draft", '{"version":1}'),
+  );
+  await game.reload();
+  await game.waitForSelector("#loading", { state: "detached", timeout: 90000 });
+  await game.locator("#paint-draft", { hasText: "無法使用" }).waitFor();
+  await game.locator("#paint-draft button").click();
+  await game.waitForSelector("#loading", { state: "detached", timeout: 90000 });
+  assert.equal(await game.locator("#paint-draft").count(), 0);
   assert.deepEqual(errors, []);
   await context.close();
   console.log("road marking editor ok");
