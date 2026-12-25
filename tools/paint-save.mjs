@@ -2,7 +2,7 @@
 // from this machine only. It is not part of the built game.
 import { rename, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { serialise, validate } from "../src/paintdata";
+import { serialise, validate } from "../src/paintdata.ts";
 
 const MOST = 1e6; // bytes
 const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;

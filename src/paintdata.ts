@@ -2,7 +2,7 @@
 // data in map metres ([x, z]: x east, z south): src/road-data/north-paint.json.
 // The game draws from it (paintdraw.ts) and the editor (?edit) changes it.
 // Everything here is free of the DOM, so node can check it.
-import { JP_ROAD_MARKINGS } from "./roadstandards";
+import MARKINGS from "./road-data/jp-road-markings.json" with { type: "json" };
 
 export type P = [number, number];
 export type Color = "white" | "orange" | "worn";
@@ -20,8 +20,7 @@ export type Line = {
 };
 export type Shape = {
   id: string;
-  kind:
-    "arrow" | "letter" | "chevron" | "dash" | "bar" | "nose" | "piece";
+  kind: "arrow" | "letter" | "chevron" | "dash" | "bar" | "nose" | "piece";
   color: Color;
   outline: P[];
   holes?: P[][];
@@ -221,10 +220,7 @@ export const find = (data: PaintData, id: string) =>
   itemsOf(data).find((i) => i.id === id);
 
 /** The data with every item passed through `change`; null drops it. */
-function each(
-  data: PaintData,
-  change: (item: any) => any,
-): PaintData {
+function each(data: PaintData, change: (item: any) => any): PaintData {
   const out: any = { ...data };
   for (const key of COLLECTIONS)
     out[key] = (data[key] as Item[]).map(change).filter(Boolean);
@@ -352,9 +348,7 @@ export const deletePoint = (
 
 /** A free id: `name-new-1`, `name-new-2`, ... */
 export function freeId(data: PaintData, name: string) {
-  const taken = new Set(
-    itemsOf(data).flatMap((i) => [i.id, i.group ?? ""]),
-  );
+  const taken = new Set(itemsOf(data).flatMap((i) => [i.id, i.group ?? ""]));
   let k = 1;
   while (taken.has(`${name}-new-${k}`)) k++;
   return `${name}-new-${k}`;
@@ -381,7 +375,7 @@ export type TemplateId = (typeof TEMPLATES)[number]["id"];
  * After arrowPolygons() in roadpaint.ts; the turn arrows alone are stretched
  * to 5 m (shape unverified). */
 export function arrowOutline(ways: string): P[] {
-  const h = JP_ROAD_MARKINGS.arrowDimensions.stemWidthM / 2,
+  const h = MARKINGS.arrowDimensions.stemWidthM / 2,
     straight = ways.includes("S"),
     top = straight ? 3.4 : 2.2,
     low = 1.9 + (0.4 * h) / 0.45,
@@ -401,8 +395,7 @@ export function arrowOutline(ways: string): P[] {
     [h, 0],
   ];
   if (ways.includes("R")) out.push(...branch(1).reverse());
-  if (straight)
-    out.push([h, top], [0.4, top], [0, 5], [-0.4, top], [-h, top]);
+  if (straight) out.push([h, top], [0.4, top], [0, 5], [-0.4, top], [-h, top]);
   else if (!ways.includes("R")) out.push([h, top]);
   if (ways.includes("L")) out.push(...branch(-1));
   else if (!straight) out.push([-h, top]);
@@ -474,12 +467,7 @@ export function place(
       ...data.hatches,
       {
         id,
-        outline: [
-          to([-1.5, -5]),
-          to([1.5, -5]),
-          to([1.5, 5]),
-          to([-1.5, 5]),
-        ],
+        outline: [to([-1.5, -5]), to([1.5, -5]), to([1.5, 5]), to([-1.5, 5])],
         heading: Math.round(heading * 1e5) / 1e5,
         angle: 0.7854,
         width: 0.45,
@@ -533,9 +521,7 @@ export const history = (now: PaintData): History => ({
   next: [],
 });
 export const commit = (h: History, now: PaintData): History =>
-  now === h.now
-    ? h
-    : { past: [...h.past.slice(-199), h.now], now, next: [] };
+  now === h.now ? h : { past: [...h.past.slice(-199), h.now], now, next: [] };
 export const undo = (h: History): History =>
   h.past.length
     ? {

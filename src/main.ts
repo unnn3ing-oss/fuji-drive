@@ -22,13 +22,41 @@ import { vehicle } from "./car";
 import type { ModelId } from "./vehicles";
 import { eye } from "./cockpit";
 import { db, download, album } from "./photo";
+import { DRAFT, clearDraft, loadDraft } from "./paintdata";
+import { usePaint } from "./northpaint";
 import { recall, remember, stage, startMenu } from "./menu";
 import { isTouch, portrait, touchControls, type TouchInput } from "./touch";
 const $ = (s: string): any => document.querySelector(s);
 const clockText = (minutes: number) =>
   `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 const param = new URLSearchParams(location.search);
+/** Paint saved in this browser by the editor takes the file's place, and the
+ * screen says so. */
+function useDraft() {
+  const draft = loadDraft({ getItem: (k) => localStorage.getItem(k) });
+  const note = document.createElement("div");
+  note.id = "paint-draft";
+  const show = (text: string) => {
+    note.innerHTML = `<span></span><a href="?edit">編輯器</a><button>捨棄暫存</button>`;
+    note.querySelector("span")!.textContent = text;
+    note.querySelector("button")!.onclick = () => {
+      clearDraft(localStorage);
+      location.reload();
+    };
+    document.body.append(note);
+  };
+  if (draft) {
+    usePaint(draft);
+    show("使用本機暫存標線（僅此裝置）");
+  }
+  window.addEventListener("storage", (e) => {
+    if (e.key === DRAFT) show("標線暫存已變更，重新整理後套用");
+  });
+}
 async function start() {
+  // The road marking editor, fetched only when asked for.
+  if (param.has("edit")) return (await import("./editor")).run();
+  useDraft();
   // Phones start lighter unless the player has chosen otherwise.
   // The date is always today in Japan until the player picks another.
   $("#date").value = new Date(Date.now() + 9 * 3600000)

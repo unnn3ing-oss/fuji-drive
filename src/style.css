@@ -634,3 +634,28 @@ body.touch main.photo #dash {
     top: calc(var(--top) + 92px);
   }
 }
+
+/* Paint from this browser's draft is on the road (the editor, ?edit). */
+#paint-draft {
+  position: fixed;
+  left: 50%;
+  bottom: 8px;
+  translate: -50% 0;
+  z-index: 20;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  white-space: nowrap;
+  background: #b9540f;
+  color: white;
+  border-radius: 10px;
+  padding: 6px 12px;
+  font: 13px system-ui;
+}
+#paint-draft a {
+  color: white;
+}
+#paint-draft button {
+  font: inherit;
+  padding: 3px 10px;
+}

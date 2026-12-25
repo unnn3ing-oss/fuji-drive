@@ -49,9 +49,10 @@ function inked(data: PaintData) {
     const p = g.getAttribute("position"),
       c = g.getAttribute("color");
     for (let i = 0; i < p.count; i += 3) {
-      const t = [0, 1, 2].map(
-        (k): P => [p.getX(i + k), p.getZ(i + k)],
-      ) as Triangle;
+      const t = [0, 1, 2].map((k): P => [
+        p.getX(i + k),
+        p.getZ(i + k),
+      ]) as Triangle;
       const isOrange =
         c.getX(i) > 0.6 &&
         c.getY(i) > 0.2 &&
@@ -173,10 +174,7 @@ export function paintFaults(data: PaintData): Fault[] {
       const ahead =
         ((two.m[0] - one.m[0]) * one.t[0] + (two.m[1] - one.m[1]) * one.t[1]) /
         apart;
-      if (
-        ahead > 0.9 &&
-        one.t[0] * two.t[0] + one.t[1] * two.t[1] < -0.9
-      )
+      if (ahead > 0.9 && one.t[0] * two.t[0] + one.t[1] * two.t[1] < -0.9)
         fault("gap", one.m);
     }
   return faults;

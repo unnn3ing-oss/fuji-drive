@@ -1,6 +1,7 @@
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 import { sweep } from "./tools/sweep.mjs";
+import { editorTest } from "./tools/editor-ui.mjs";
 import { beamOnWall, lampsInLoop, signsInBeam } from "./tools/night.mjs";
 const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM || "/usr/bin/chromium",
@@ -465,6 +466,7 @@ try {
     assert.equal(await page.locator("#car").inputValue(), "tallwagon");
     assert.match(page.url(), /car=tallwagon/);
     await touchTest();
+    await editorTest(browser, process.env.URL || "http://localhost:5173/");
   }
   assert.deepEqual(errors, []);
 } finally {

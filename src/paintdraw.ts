@@ -6,8 +6,7 @@ import type { Line, P, PaintData } from "./paintdata";
 type Height = (x: number, z: number) => number;
 
 const HEX = { white: WHITE, orange: YELLOW, worn: WORN };
-const pieces = (line: P[]) =>
-  line.slice(1).map((b, i): [P, P] => [line[i], b]);
+const pieces = (line: P[]) => line.slice(1).map((b, i): [P, P] => [line[i], b]);
 const byWidth = (lines: Line[]) => {
   const out = new Map<number, P[][]>();
   for (const l of lines) {
@@ -24,7 +23,7 @@ const byWidth = (lines: Line[]) => {
 export function buildPaint(data: PaintData, height: Height) {
   const traced = roadPaint(height, 0.035),
     faded = roadPaint(height, 0.03),
-    edge = roadPaint(height, 0.035);
+    edge = roadPaint(height, 0.024);
   const plain = data.lines.filter((l) => !l.role && !l.dash);
   // Ends of solid lines that meet, each other or the side of another, are
   // joined.

@@ -38,7 +38,14 @@ for (const [why, spoil] of [
   ["width", (d) => (d.lines[0].width = 40)],
   ["two ids", (d) => (d.shapes[0].id = d.lines[0].id)],
   ["long char", (d) => (d.texts[0].char = "富士")],
-  ["flat shape", (d) => (d.shapes[0].outline = [[1600, 540], [1601, 540]])],
+  [
+    "flat shape",
+    (d) =>
+      (d.shapes[0].outline = [
+        [1600, 540],
+        [1601, 540],
+      ]),
+  ],
   ["too many", (d) => (d.lines[0].points = Array(20001).fill([1600, 540]))],
   ["endless dashes", (d) => Object.assign(d.lines[0], { dash: 0.001, gap: 0 })],
 ]) {
@@ -158,10 +165,22 @@ const only = (...lines) => ({
   hatches: [],
   outside: [],
 });
-assert.deepEqual(kinds(only(straight(1600, 1610, 540), straight(1610, 1620, 540))), []);
-assert.deepEqual(kinds(only(straight(1600, 1610, 540), straight(1610, 1620, 540.05))), ["step"]);
-assert.deepEqual(kinds(only(straight(1600, 1610, 540), straight(1610.03, 1620, 540))), ["crack"]);
-assert.deepEqual(kinds(only(straight(1600, 1610, 540), straight(1610.2, 1620, 540))), ["gap"]);
+assert.deepEqual(
+  kinds(only(straight(1600, 1610, 540), straight(1610, 1620, 540))),
+  [],
+);
+assert.deepEqual(
+  kinds(only(straight(1600, 1610, 540), straight(1610, 1620, 540.05))),
+  ["step"],
+);
+assert.deepEqual(
+  kinds(only(straight(1600, 1610, 540), straight(1610.03, 1620, 540))),
+  ["crack"],
+);
+assert.deepEqual(
+  kinds(only(straight(1600, 1610, 540), straight(1610.2, 1620, 540))),
+  ["gap"],
+);
 
 // The dev server writes one file, for requests from this machine only.
 const dir = mkdtempSync(join(tmpdir(), "paint-"));
