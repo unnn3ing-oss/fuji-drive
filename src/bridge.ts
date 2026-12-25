@@ -77,7 +77,7 @@ export function bridgeRoad(
 
 export function installTraffic(scene, road, origin) {
   const bridge = road.bridge;
-  // Only the north junction has a signal; see the OSM control tags.
+  // This sets the north junction's signal; south.ts has the south one's.
   const [north, , slipEnd] = road.junctions;
   const at = road.closest(north),
     n = road.pts.length;
@@ -112,7 +112,7 @@ export function installTraffic(scene, road, origin) {
     },
   );
   const surface = roadHeight(road.paths);
-  const lamps = [];
+  const lamps = [...road.lamps];
   const signalGroup = new T.Group();
   scene.add(signalGroup);
   const steel = new T.MeshLambertMaterial({ color: 0x8b9296 }),

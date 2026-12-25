@@ -634,6 +634,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
       ...lakeRoad.barriers,
     ],
     bridge,
+    lamps: corner.lamps, // the south junction's
     paint,
     paths,
     junctions: centers,
