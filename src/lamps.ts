@@ -20,6 +20,7 @@ import {
   smoothstep,
   uniform,
   uniformArray,
+  vec2,
   vec3,
 } from "three/tsl";
 
@@ -34,7 +35,7 @@ export const LOW_BEAM = {
   /** Half the depth of the soft edge. */
   edge: 0.006,
   /** Light above the cut-off, as a share of the brightest. */
-  stray: 0.025,
+  stray: 0.08,
   /** Half-width of the beam. */
   width: 0.6,
 };
@@ -44,14 +45,24 @@ type PatternInfo = {
   reach: number;
   power: number;
   color: number;
-  /** Share of full brightness towards a point, in the lamp's own axes. */
+  /**
+   * Light on a surface levels off towards this much, as the eye adapts to
+   * what is bright: near white things keep their shading, the dim road stays.
+   */
+  soft: number;
+  /**
+   * Towards a point, in the lamp's own axes: the share of full brightness,
+   * and the share of that let through by a cut-off, which stays as sharp
+   * however close the surface is.
+   */
   shape: Shape;
 };
 export const PATTERNS = {
   lowBeam: {
     reach: 90,
-    power: 1400,
+    power: 1700,
     color: 0xfff2d6,
+    soft: 3.5,
     shape: (across, up, ahead) => {
       const u = across.div(ahead),
         v = up.div(ahead);
@@ -67,7 +78,10 @@ export const PATTERNS = {
       const wide = u.div(LOW_BEAM.width),
         side = float(1).div(wide.mul(wide).add(1));
       const lit = smoothstep(-LOW_BEAM.edge, LOW_BEAM.edge, under);
-      return mix(float(LOW_BEAM.stray), spot, lit).mul(side).mul(side);
+      return vec2(
+        spot.mul(side).mul(side),
+        mix(float(LOW_BEAM.stray), float(1), lit),
+      );
     },
   },
   /** Street and tunnel lamps: a soft cone round `forward`. */
@@ -75,11 +89,17 @@ export const PATTERNS = {
     reach: 30,
     power: 60,
     color: 0xffffff,
+    soft: 1000, // Hardly any, until there are street lamps to judge it by
     shape: (across, up, ahead) =>
-      smoothstep(
-        0.25,
-        0.8,
-        ahead.div(across.mul(across).add(up.mul(up), ahead.mul(ahead)).sqrt()),
+      vec2(
+        smoothstep(
+          0.25,
+          0.8,
+          ahead.div(
+            across.mul(across).add(up.mul(up), ahead.mul(ahead)).sqrt(),
+          ),
+        ),
+        1,
       ),
   },
 } satisfies Record<string, PatternInfo>;
@@ -117,8 +137,8 @@ export class LampField extends T.Light {
   lamps = new Set<Lamp>();
   budgets = { ...BUDGETS };
   active = uniform(0, "int").setGroup(renderGroup);
-  // Four rows a lamp: place and spread, forward and pattern, right, and
-  // colour and reach.
+  // Four rows a lamp: place and spread, forward and pattern, right and
+  // softness, and colour and reach.
   rows = Array.from({ length: MOST * 4 }, () => new T.Vector4());
   data = (uniformArray(this.rows, "vec4") as any).setGroup(renderGroup);
 
@@ -159,14 +179,14 @@ export class LampField extends T.Light {
   update(view: T.Vector3) {
     const lit = this.choose(view);
     lit.forEach(({ lamp, weight }, i) => {
-      const { power, color, reach } = PATTERNS[lamp.pattern];
+      const { power, color, reach, soft } = PATTERNS[lamp.pattern];
       const [place, aim, across, light] = this.rows.slice(i * 4, i * 4 + 4);
       const { x, y, z } = lamp.position;
       place!.set(x, y, z, lamp.spread);
       const f = lamp.forward,
         r = lamp.right;
       aim!.set(f.x, f.y, f.z, KINDS.indexOf(lamp.pattern));
-      across!.set(r.x, r.y, r.z, 0);
+      across!.set(r.x, r.y, r.z, soft);
       tint.set(color).multiplyScalar(power * weight);
       light!.set(tint.r, tint.g, tint.b, reach);
     });
@@ -191,13 +211,14 @@ const lampLight = (field: LampField) =>
         const facing = n.dot(to).negate().toVar();
         // Behind the lamp, or a face turned away from it: nothing to add.
         If(ahead.greaterThan(0.05).and(facing.greaterThan(0)), () => {
-          const right = row(2).xyz.toVar();
+          const wide = row(2).toVar(),
+            right = wide.xyz;
           const across = to.dot(right).toVar();
           const side = across
             .sub(across.clamp(place.w.negate(), place.w))
             .toVar();
           const up = to.dot(right.cross(aim.xyz));
-          const share = float(0).toVar();
+          const share = vec2(0).toVar();
           KINDS.forEach((kind, k) =>
             If(aim.w.equal(k), () => {
               share.assign(PATTERNS[kind].shape(side, up, ahead));
@@ -206,13 +227,13 @@ const lampLight = (field: LampField) =>
           // Softer than the square of the distance: the eye adapts, the
           // picture does not. Of the exponent, 1/2 makes `facing` a cosine.
           const window = far.div(light.w.mul(light.w)).oneMinus();
-          sum.addAssign(
-            light.xyz
-              .mul(share)
-              .mul(facing)
-              .mul(far.max(0.25).pow(-1.15))
-              .mul(window),
-          );
+          const full = light.xyz
+            .mul(share.x)
+            .mul(facing)
+            .mul(far.max(0.25).pow(-1.15))
+            .mul(window)
+            .toVar();
+          sum.addAssign(full.mul(share.y).div(full.div(wide.w).add(1)));
         });
       });
     });

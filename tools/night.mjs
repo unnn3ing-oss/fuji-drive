@@ -91,6 +91,7 @@ export async function beamOnWall() {
     left: cutOff(-4, added, -1.5, 3),
     right: cutOff(1.8, added, -1.5, 3),
     above: added(1.8, 2),
+    below: added(1.8, -0.6),
     car: { ratio: +(ratios(-0.45, -0.3) / ratios(-0.05, 0.25)).toFixed(1) },
     sheltered: added(-1, -0.6),
     cabin: (() => {
@@ -102,4 +103,158 @@ export async function beamOnWall() {
       return all;
     })(),
   };
+}
+
+// Run in the page: the lamps as the game's own loop leaves them, by day and
+// after dark. Nothing here moves a lamp or sets a light. Cars are only put on
+// their lanes, with the traffic held still so that they stay there.
+export async function lampsInLoop() {
+  const { T, v, lamps, road, traffic } = window.__check;
+  const { flow } = road,
+    { lanes } = flow;
+  const wrong = [];
+  const check = (ok, text) => ok || wrong.push(text);
+  const clock = document.querySelector("#time"),
+    hour = clock.value;
+  const setTime = (minutes) => {
+    clock.value = minutes;
+    clock.dispatchEvent(new Event("input"));
+  };
+  const own = [...lamps.lamps].find((l) => l.group === "own");
+  const end = (lane) => lane.at.at(-1);
+  const at = v.car.position.clone();
+  const home = road.pts.reduce(
+    (b, p, i) => (p.distanceTo(at) < road.pts[b].distanceTo(at) ? i : b),
+    0,
+  );
+  const kept = flow.cars.map(({ lane, s, plan, trips, speed }) => ({
+    ...{ lane, s, plan, trips, speed },
+  }));
+  // Every pass of the loop with a step of the physics comes through here.
+  const { advance } = flow;
+  let passes = 0;
+  flow.advance = () => passes++;
+  const nextPass = async () => {
+    const before = passes,
+      limit = performance.now() + 60000;
+    while (passes === before) {
+      if (performance.now() > limit) throw new Error("the game loop stands");
+      await new Promise(requestAnimationFrame);
+    }
+  };
+
+  const up = new T.Vector3(0, 1, 0);
+  /** Is the lamp on the front of a car standing at `pos`, aimed as it faces? */
+  function follows(lamp, pos, forward, name) {
+    const right = forward.clone().cross(up).normalize();
+    const d = lamp.position.clone().sub(pos);
+    const ahead = d.dot(forward),
+      aside = d.dot(right);
+    check(lamp.on, `${name}: lamp off`);
+    check(
+      ahead > 1 && ahead < 2.6 && Math.abs(aside) < 0.1 && Math.abs(d.y) < 1.3,
+      `${name}: lamp ${ahead.toFixed(2)} m ahead, ${aside.toFixed(2)} m aside, ${d.y.toFixed(2)} m up`,
+    );
+    check(lamp.forward.dot(forward) > 0.999, `${name}: beam points elsewhere`);
+    check(lamp.right.dot(right) > 0.99, `${name}: beam lies on its side`);
+    // And it is among the lamps handed to the materials.
+    let sent = false;
+    for (let i = 0; i < lamps.active.value; i++) {
+      const { x, y, z } = lamps.rows[i * 4];
+      const aim = lamps.rows[i * 4 + 1];
+      sent ||=
+        lamp.position.distanceTo(new T.Vector3(x, y, z)) < 0.01 &&
+        lamp.forward.dot(new T.Vector3(aim.x, aim.y, aim.z)) > 0.999;
+    }
+    check(sent, `${name}: lamp does not reach the materials`);
+  }
+  /** Which way a route bends: 1 right, -1 left, by its own points. */
+  function bend({ pts }, plan) {
+    const n = pts.length,
+      m = plan.pts.length;
+    const u = pts[n - 1].clone().sub(pts[n - 2]),
+      w = plan.pts[m - 1].clone().sub(plan.pts[m - 2]);
+    return Math.sign(u.x * w.z - u.z * w.x);
+  }
+  /** Where a car wears an indicator: 1 on its right, -1 on its left. */
+  function worn({ mesh, car }, material) {
+    const right = car.forward.clone().cross(up);
+    let side = 0;
+    mesh.traverse((o) => {
+      if (o.material !== material) return;
+      o.geometry.computeBoundingBox();
+      const c = o.geometry.boundingBox.getCenter(new T.Vector3());
+      side = Math.sign(c.applyMatrix4(o.matrixWorld).sub(car.pos).dot(right));
+    });
+    return side;
+  }
+
+  const seen = { day: 0, night: [], blinks: [] };
+  try {
+    setTime(720);
+    await nextPass();
+    seen.day = lamps.active.value;
+    check(seen.day === 0, `${seen.day} lamps lit at noon`);
+    setTime(1290);
+    // Both turns leave the ring's northbound lane, a car's length apart. The
+    // second round swaps the cars and moves the player: a lamp left behind,
+    // or a light that never changes, cannot be right twice.
+    const node = lanes.throughB.ring.start;
+    for (const [round, order] of [
+      [0, 1, 2],
+      [1, 0, 2],
+    ].entries()) {
+      const cars = order.map((i) => traffic.cars[i]);
+      const routes = [
+        ["left turn", lanes.ringB, lanes.onB, 14, -1],
+        ["right turn", lanes.ringB, lanes.throughB, 27, 1],
+        ["straight on", lanes.north, lanes.northS, 20, 0],
+      ];
+      // The others wait across the lake, or their lamps might be the nearer.
+      for (const car of flow.cars)
+        Object.assign(car, { lane: lanes.ringF, s: end(lanes.ringF) / 2 });
+      routes.forEach(([name, lane, plan, back, side], i) => {
+        Object.assign(cars[i].car, { lane, plan, s: end(lane) - back });
+        if (side) check(bend(lane, plan) === side, `${name}: not that way`);
+      });
+      // No time passes; it only brings the cars to their places.
+      advance(1e-6, []);
+      v.reset(node + 20 + round * 12);
+      await nextPass();
+      const blinks = routes.map(() => ({ left: 0, right: 0, dark: 0 }));
+      const done = () =>
+        blinks[0].left && blinks[1].right && blinks[0].dark && blinks[1].dark;
+      const limit = performance.now() + 20000;
+      for (let k = 0; k < 8 || (!done() && performance.now() < limit); k++) {
+        await nextPass();
+        check(lamps.active.value > 1, `${lamps.active.value} lamps at night`);
+        const facing = new T.Vector3(0, 0, -1).applyQuaternion(
+          v.car.quaternion,
+        );
+        follows(own, v.car.position, facing, "own car");
+        cars.forEach((c, i) => {
+          follows(c.beam, c.car.pos, c.car.forward, routes[i][0]);
+          let any = false;
+          for (const m of [c.indicatorLeft, c.indicatorRight])
+            if (m.emissive.r > 0) {
+              any = true;
+              blinks[i][worn(c, m) < 0 ? "left" : "right"]++;
+            }
+          if (!any) blinks[i].dark++;
+        });
+      }
+      seen.night.push(lamps.active.value);
+      seen.blinks.push(blinks);
+      const [left, right, none] = blinks;
+      check(left.left && left.dark && !left.right, "left turn: wrong signal");
+      check(right.right && right.dark && !right.left, "right turn: wrong one");
+      check(!none.left && !none.right, "straight on: a signal shows");
+    }
+  } finally {
+    flow.advance = advance;
+    flow.cars.forEach((car, i) => Object.assign(car, kept[i]));
+    v.reset(home);
+    setTime(hour);
+  }
+  return { ...seen, wrong: [...new Set(wrong)].slice(0, 12) };
 }

@@ -1,7 +1,7 @@
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 import { sweep } from "./tools/sweep.mjs";
-import { beamOnWall } from "./tools/night.mjs";
+import { beamOnWall, lampsInLoop } from "./tools/night.mjs";
 const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM || "/usr/bin/chromium",
   args: [
@@ -207,10 +207,16 @@ try {
     assert.ok(beam.left.ratio >= 5, "no cut-off on the left");
     assert.ok(Math.abs(beam.right.height + 0.3) < 0.1, "right cut-off height");
     assert.ok(beam.left.height - beam.right.height > 0.5, "no climb");
-    assert.ok(beam.above > 0, "no stray light above the cut-off");
+    assert.ok(beam.above > 0.05, "no stray light above the cut-off");
+    // White paint in the beam is bright, not burnt out.
+    assert.ok(beam.below > 0.5 && beam.below < 1.3, "white wall overexposed");
     assert.ok(beam.car.ratio >= 5, "no cut-off on the oncoming car");
     assert.equal(beam.sheltered, 0, "lamps outside light the cabin");
     assert.equal(beam.cabin, true, "a cabin material is not sheltered");
+    // The same lamps where the game's own loop puts them.
+    const loop = await page.evaluate(lampsInLoop);
+    console.log("lamps in the loop", JSON.stringify(loop));
+    assert.deepEqual(loop.wrong, []);
     assert.match(await page.locator("header").innerText(), /v0\.5\.2/);
     await page.screenshot({ path: "/tmp/drive.png" });
     assert.equal(await page.locator("#car option").count(), 4);
