@@ -26,12 +26,23 @@ import {
 
 /**
  * Japanese low beam, as tangents of the angle from straight ahead. The cut-off
- * is level on the right, towards oncoming traffic, and climbs 15 degrees on
- * the left. Above it only the stray light of the lens is left.
+ * is level on the right, towards oncoming traffic. On the left it climbs 15
+ * degrees, then levels off a little above the lamp, for the verge and its
+ * signs. The light is brightest below the level part; above it, in the raised
+ * part, it fades. Above the cut-off only the stray light of the lens is left.
+ * All the values are estimates after pictures of H4 beams, not photometry.
  */
 export const LOW_BEAM = {
   dip: 0.01,
   climb: Math.tan((15 * Math.PI) / 180),
+  /** Where the raised part levels off, above straight ahead. */
+  shoulder: Math.tan((1.5 * Math.PI) / 180),
+  /**
+   * Above the level cut: the rise over which the light halves, about, and the
+   * share it never falls below.
+   */
+  fade: 0.025,
+  floor: 0.3,
   /** Half the depth of the soft edge. */
   edge: 0.006,
   /** Light above the cut-off, as a share of the brightest. */
@@ -69,12 +80,22 @@ export const PATTERNS = {
       // Metres below the cut-off, one metre out.
       const under = max(u.negate(), 0)
         .mul(LOW_BEAM.climb)
+        .min(LOW_BEAM.shoulder + LOW_BEAM.dip)
         .sub(LOW_BEAM.dip)
         .sub(v)
         .toVar();
-      // Brightest just under the cut-off, so the road is lit evenly.
-      const drop = max(under, 0).div(0.05),
-        spot = float(0.12).add(float(0.88).div(drop.mul(drop).add(1)));
+      // Brightest just under the level cut, so the road is lit evenly; it
+      // does not follow the raised part up.
+      const above = v.add(LOW_BEAM.dip),
+        drop = max(above.negate(), 0).div(0.05),
+        rise = max(above, 0).div(LOW_BEAM.fade),
+        spot = float(0.12)
+          .add(float(0.88).div(drop.mul(drop).add(1)))
+          .mul(
+            float(LOW_BEAM.floor).add(
+              float(1 - LOW_BEAM.floor).div(rise.mul(rise).add(1)),
+            ),
+          );
       const wide = u.div(LOW_BEAM.width),
         side = float(1).div(wide.mul(wide).add(1));
       const lit = smoothstep(-LOW_BEAM.edge, LOW_BEAM.edge, under);

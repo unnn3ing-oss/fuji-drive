@@ -21,7 +21,7 @@ export async function beamOnWall() {
   lamps.budgets.traffic = lamps.budgets.fixed = 0;
 
   const wall = new T.Mesh(
-    new T.PlaneGeometry(12, 6),
+    new T.PlaneGeometry(36, 6),
     new T.MeshLambertMaterial({ color: 0xffffff }),
   );
   wall.position.set(0, 1501, -30);
@@ -45,13 +45,21 @@ export async function beamOnWall() {
 
   const camera = new T.OrthographicCamera(-6, 6, 4, -2, 0.1, 40);
   camera.position.copy(origin);
+  // The same wall again from 6 to 18 m left of the lamp.
+  const aside = camera.clone();
+  aside.position.x -= 12;
   const target = new T.RenderTarget(W, H, { type: T.FloatType });
   const shots = [];
-  for (const on of [true, false]) {
+  for (const [view, on] of [
+    [camera, true],
+    [camera, false],
+    [aside, true],
+    [aside, false],
+  ]) {
     lamp.on = on;
     lamps.update(origin);
     renderer.setRenderTarget(target);
-    renderer.render(scene, camera);
+    renderer.render(scene, view);
     renderer.setRenderTarget(null);
     shots.push(renderer.readRenderTargetPixelsAsync(target, 0, 0, W, H));
   }
@@ -59,13 +67,19 @@ export async function beamOnWall() {
   Object.assign(lamps.budgets, budgets);
   scene.remove(wall, inside, car);
   scene.fog = fog;
-  const [lit, plain] = await Promise.all(shots);
+  const [lit, plain, farLit, farPlain] = await Promise.all(shots);
   target.dispose();
 
   // Metres from the lamp's axis to a pixel; rows run upwards from the bottom.
   const at = (px, x, y) =>
     px[(Math.floor((y + 2) * 20) * W + Math.floor((x + 6) * 20)) * 4 + 1];
   const added = (x, y) => at(lit, x, y) - at(plain, x, y);
+  const addedAside = (x, y) => at(farLit, x, y) - at(farPlain, x, y);
+  // The brightest the lamp makes the wall high up, 7 to 17 m to the left.
+  let highLeft = 0;
+  for (let y = 1.3; y < 3.9; y += 0.05)
+    for (let x = -5; x < 5; x += 0.25)
+      highLeft = Math.max(highLeft, addedAside(x, y));
   /** Where the light falls off fastest going up, and by how much across it. */
   function cutOff(x, value, from, to) {
     let best = { drop: 0 };
@@ -91,6 +105,11 @@ export async function beamOnWall() {
     left: cutOff(-4, added, -1.5, 3),
     right: cutOff(1.8, added, -1.5, 3),
     above: added(1.8, 2),
+    highLeft,
+    // 12 m left of the lamp: where the cut-off has got to, and the light near
+    // its top against that at the road's level.
+    farLeft: cutOff(0, addedAside, -1.5, 3.5),
+    wedge: +(addedAside(0, 0.6) / addedAside(0, -0.35)).toFixed(2),
     below: added(1.8, -0.6),
     car: { ratio: +(ratios(-0.45, -0.3) / ratios(-0.05, 0.25)).toFixed(1) },
     sheltered: added(-1, -0.6),

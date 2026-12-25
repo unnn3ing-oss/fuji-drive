@@ -200,7 +200,7 @@ try {
       [],
       `${blocking.length} on the road`,
     );
-    // The low beam: a cut-off that climbs on the left, on walls and cars alike.
+    // The low beam: a cut-off that rises a little on the left, on walls and cars alike.
     const beam = await page.evaluate(beamOnWall);
     console.log("low beam", beam);
     assert.ok(beam.right.ratio >= 5, "no cut-off on the right");
@@ -208,6 +208,11 @@ try {
     assert.ok(Math.abs(beam.right.height + 0.3) < 0.1, "right cut-off height");
     assert.ok(beam.left.height - beam.right.height > 0.5, "no climb");
     assert.ok(beam.above > 0.05, "no stray light above the cut-off");
+    // The raised part on the left levels off: tree crowns are not lit, and
+    // the brightest light stays low instead of climbing with it.
+    assert.ok(beam.highLeft < 0.12, "lit high up on the left");
+    assert.ok(beam.farLeft.height < 1.1, "the left cut-off keeps climbing");
+    assert.ok(beam.wedge < 0.9, "brightest along the raised cut-off");
     // White paint in the beam is bright, not burnt out.
     assert.ok(beam.below > 0.5 && beam.below < 1.3, "white wall overexposed");
     assert.ok(beam.car.ratio >= 5, "no cut-off on the oncoming car");
