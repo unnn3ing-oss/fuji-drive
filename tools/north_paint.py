@@ -243,6 +243,8 @@ for a in guide["arrows"]:
 # Letters.
 LETTERS = dict(zip("追突注意", (OI, TOTSU, CHUU, I))) | {"40": FORTY, "止まれ": TOMARE}
 for g in guide["glyphs"]:
+    if g.get("dropped"):  # not in the photos (north-paint.json)
+        continue
     x, z, t, fit, there = *g["at"], np.arctan2(g["way"][1], g["way"][0]), 0, 1
     if not g.get("fixed"):
         x, z, t, fit, there = settle(LETTERS[g["what"]], x, z, t, 0.96, sides=0.48, step=0.12)
@@ -251,6 +253,8 @@ for g in guide["glyphs"]:
 
 # Chevrons: one form for each lane, tried on those seen best, each then placed.
 for row in guide["chevrons"]:
+    if row.get("dropped"):
+        continue
     at = np.array(row["at"], float)
     ways = np.gradient(at, axis=0) * (1 if row["back"] else -1)
     if row["name"] == "leg":
@@ -294,6 +298,8 @@ def along(pts):
 
 
 for row in guide["dashes"]:
+    if row.get("dropped"):
+        continue
     p, s = along(row["ref"])
     if s[-1] == 0:
         continue
@@ -503,8 +509,18 @@ data["guides"] = ends
 data["orange"]["lanes"] = [p for p in data["orange"]["lanes"] if p[1] > 426.5]
 data["orange"] = {k: smooth(v) for k, v in data["orange"].items()}
 clear_of(shapes, data["orange"].values())
+# The scan shows a second orange line between the two south-west bound lanes of
+# the north-east arm. The owner's photos show a white broken one, and the game
+# follows the photos: the trace keeps only where it runs.
+data["divider"] = data["orange"].pop("lanes")
 data["note"] = data["note"].split(" `shapes`")[0] + " `shapes` are templates placed by tools/north_paint.py: an outline, its holes, then what it is."
 data["shapes"] = shapes
+data["photos"] = (
+    "Up the north-east arm past the hatched median the paint follows the owner's street photos over the 2024-01 scan: "
+    "one orange centre line, a white broken lane line (`divider`), no chevrons, no broken lines beside them, no lettering "
+    "no photo shows. Estimates: where `divider` and the centre line run (still the scan's places; beyond about 165 m from "
+    "the junction, the game's road), and the broken line's dash and gap."
+)
 data.pop("broken", None)
 data["lines"].pop("legSplit", None)
 json.dump(data, open(DATA, "w"), ensure_ascii=False, separators=(",", ":"))

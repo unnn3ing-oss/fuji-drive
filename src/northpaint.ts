@@ -1,6 +1,10 @@
 // The paint of the north junction, as data: junction.ts draws it, and
-// tools/check-paint.mjs checks it. All of it is read from the road scan
+// tools/check-paint.mjs checks it. It is read from the road scan
 // (northdata.ts); past the scan's end the lines ease into the estimated ones.
+// Up the north-east arm (Route 137), past the hatched median, the owner's
+// street photos are followed over the 2024-01 scan: one orange centre line, a
+// white broken lane line, no chevrons. Its two long lines are drawn here in one
+// piece each, on to where Route 137's paint ends.
 import type * as T from "three/webgpu";
 import { flat, type Path } from "./network";
 import { NORTH, type Point } from "./rules";
@@ -12,6 +16,11 @@ const offset = (path: Path, i: number, w: number): Point => [
   path.pts[i].x + path.side[i].x * w,
   path.pts[i].z + path.side[i].z * w,
 ];
+
+/** Metres up the ring from the node to the far ends of the north-east arm's
+ * centre and lane lines (estimates, as route137.ts places the road). */
+const CENTRE_TO = 318,
+  DIVIDER_TO = ROUTE137_NORTH.wideToM - 1;
 
 /** Ring point nearest the junction node. */
 function nodeIndex(ring: Path) {
@@ -60,6 +69,24 @@ function tail(path: Path, end: Point, to: number, w: number): Point[] {
       u = t * t * (3 - 2 * t);
     return offset(path, from + way * (k + 1), now + (w - now) * u);
   });
+}
+
+/** The ring points from just past `from` to the last one within `to` metres
+ * of the node, `w` across the road; the farthest first. */
+function upArm(
+  ring: Path,
+  node: number,
+  from: number,
+  to: number,
+  w: number,
+): Point[] {
+  const out: Point[] = [];
+  let d = 0;
+  for (let i = node - 1; ; i--) {
+    d += flat(ring.pts[i], ring.pts[i + 1]);
+    if (d > to) return out.reverse();
+    if (i < from) out.push(offset(ring, i, w));
+  }
 }
 
 /** The line rounded off within 7 m of `at`, where a trace meets its tail:
@@ -189,7 +216,9 @@ export function northPaint(paths: Path[], node: T.Vector3) {
   const hillEdge = route137Section(flat(ring.pts[arm], node)).edgeLineM;
   const drawn: Record<string, Point[]> = {
     ...lines,
-    lake: on(joined(bridge, deck, -3.25, lines.lake), ring, arm, -3.3),
+    // One point past `arm`: that one lies on the junction's paving, so
+    // world.ts's own edge line starts at the next.
+    lake: on(joined(bridge, deck, -3.25, lines.lake), ring, arm - 1, -3.3),
     corner: on(joined(bridge, deck, 3.25, lines.corner), ring, leg, -3.3),
     bypassHill: on(
       joined(ring, arm, hillEdge, lines.bypassHill),
@@ -198,14 +227,19 @@ export function northPaint(paths: Path[], node: T.Vector3) {
       3.3,
     ),
   };
+  const { node: at } = ringSpans(ring),
+    { dividerM } = ROUTE137_NORTH;
   const coloured = [
-    eased(joined(ring, arm, 0, orange.arm), orange.arm[0]),
-    eased(
-      joined(ring, arm, ROUTE137_NORTH.dividerM, orange.lanes),
-      orange.lanes[0],
-    ),
+    [
+      ...upArm(ring, at, arm, CENTRE_TO, 0),
+      ...eased(joined(ring, arm, 0, orange.arm), orange.arm[0]),
+    ],
     eased(on(orange.leg, ring, leg, 0), orange.leg.at(-1)!),
     eased(on(orange.bridge, bridge, deck, 0), orange.bridge.at(-1)!),
+  ];
+  const divider = [
+    ...upArm(ring, at, arm, DIVIDER_TO, dividerM),
+    ...eased(joined(ring, arm, dividerM, NORTH.divider), NORTH.divider[0]),
   ];
   const outline = lines.wedge;
   const shapes = NORTH.shapes.map((parts): PaintShape => {
@@ -228,6 +262,8 @@ export function northPaint(paths: Path[], node: T.Vector3) {
     zones: [{ outline }],
     /** The bars of every hatched zone, end to end; drawn as `shapes`. */
     bars,
+    /** Broken white lane lines. */
+    dashed: [divider],
     /** Solid orange lines, as segments. */
     orange: coloured.flatMap(pieces),
     /** Everything else painted: bars, chevrons, arrows, lettering, dashes. */

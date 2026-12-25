@@ -17,6 +17,9 @@ export type PaintShape = PaintTag & { outline: Point[]; holes: Point[][] };
 const traced = SURVEY as unknown as {
   lines: Record<string, Point[]>;
   orange: Record<string, Point[]>;
+  /** The broken white line between the two south-west bound lanes of the
+   * north-east arm: placed by the scan, white after the owner's photos. */
+  divider: Point[];
   stops: Record<"northEast" | "leg" | "slip", Point[]>;
   zones: Record<string, Point[]>;
   /** Painted shapes: outline, holes, then what it is (tools/north_paint.py). */

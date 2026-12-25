@@ -444,6 +444,7 @@ export function junctions(
     traced.line([...outline, outline[0]], LINES.edge);
   for (const piece of snapLines(north.orange, 0.01))
     traced.line(piece, LINES.noPassing);
+  for (const line of north.dashed) traced.line(line, LINES.laneShort);
   for (const { outline, holes, orange, worn } of north.shapes)
     if (worn) faded.polygon(outline, WORN, holes);
     else traced.polygon(outline, orange ? YELLOW : WHITE, holes);

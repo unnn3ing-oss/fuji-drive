@@ -616,6 +616,151 @@ for (const island of [...NORTH.islands, NORTH.gravel])
   if (looked < 8000) fault("orange lines not looked at", [0, 0], `${looked}`);
 }
 
+// 7. Over the whole map: no chevron, letter, bar, arrow or dash lies on an
+// orange line, and no orange line jumps sideways or changes width where one
+// piece of it takes over from another.
+{
+  const level = trianglesIn(
+    scene,
+    [-1e5, -1e5, 1e5, 1e5],
+    (o) =>
+      o.userData.far ||
+      !(o.name === "centre-line" || o.material.isMeshBasicMaterial),
+  ).filter((tri) => flatness(tri) > 0.9);
+  const isOrange = ({ mesh, color: c }) =>
+    !mesh.material.map && c.r > 0.6 && c.g > 0.2 && c.g < 0.55 && c.b < 0.15;
+  const orange = level.filter(isOrange);
+  // Road lettering may be drawn as a sheet with the characters on it.
+  const white = level.filter(
+    (tri) => !isOrange(tri) && (isPaint(tri) || tri.mesh.material.transparent),
+  );
+  // The orange "40"s painted in a lane are lettering, not lines.
+  const { inPolygon } = await import("../src/network.ts");
+  const { NORTH } = await import("../src/northdata.ts");
+  const figures = NORTH.shapes
+    .filter((parts) => parts.some((p) => p.orange))
+    .map((parts) => parts[0]);
+  const figure = (x, z) =>
+    figures.some(
+      (o) =>
+        Math.hypot(o[0][0] - x, o[0][1] - z) < 8 &&
+        [-0.03, 0, 0.03].some((u) =>
+          [-0.03, 0, 0.03].some((v) => inPolygon(x + u, z + v, o)),
+        ),
+    );
+  // The ends of every piece: sides as wide as a line that only one triangle has.
+  const key = (p) => `${p[0].toFixed(3)} ${p[2].toFixed(3)}`;
+  const sides = new Map();
+  for (const { t } of orange)
+    for (let i = 0; i < 3; i++) {
+      const [a, b, c] = [t[i], t[(i + 1) % 3], t[(i + 2) % 3]];
+      const name = [key(a), key(b)].sort().join();
+      const side = sides.get(name) ?? { a, b, c, count: 0 };
+      side.count++;
+      sides.set(name, side);
+    }
+  const ink = stack(orange);
+  // Where an orange line really stops: a side as wide as a line with no orange
+  // beyond it.
+  const tips = [...sides.values()].flatMap(({ a, b, c }) => {
+    const wide = Math.hypot(b[0] - a[0], b[2] - a[2]);
+    if (wide < 0.1 || wide > 0.34) return [];
+    const m = [(a[0] + b[0]) / 2, (a[2] + b[2]) / 2];
+    let t = [-(b[2] - a[2]) / wide, (b[0] - a[0]) / wide];
+    if ((c[0] - m[0]) * t[0] + (c[2] - m[1]) * t[1] > 0) t = [-t[0], -t[1]];
+    return ink(m[0] + t[0] * 0.05, m[1] + t[1] * 0.05).length ? [] : [m];
+  });
+  /** At an orange line's middle: paint may abut one (the trace is good to
+   * about 6 cm), never reach its middle. */
+  const under = (x, z) =>
+    [-0.05, 0.05].every((u) => ink(x + u, z).length && ink(x, z + u).length);
+  let tried = 0;
+  const hits = new Map();
+  for (const { t, mesh } of white) {
+    const long = Math.max(
+      ...[0, 1, 2].map((i) =>
+        Math.hypot(t[(i + 1) % 3][0] - t[i][0], t[(i + 1) % 3][2] - t[i][2]),
+      ),
+    );
+    const n = Math.min(80, Math.ceil(long / 0.05));
+    for (let i = 0; i < n; i++)
+      for (let j = 0; i + j < n; j++) {
+        const [x, z] = [0, 2].map(
+          (k) =>
+            t[0][k] +
+            ((t[1][k] - t[0][k]) * (i + 1 / 3) +
+              (t[2][k] - t[0][k]) * (j + 1 / 3)) /
+              n,
+        );
+        tried++;
+        if (!under(x, z) || figure(x, z)) continue;
+        // The tip of one hatch bar on the bridge approach reaches the middle of
+        // the line beside it, as traced; the approach is left as it was.
+        if (Math.hypot(x - 1570.9, z - 586.2) < 0.9) continue;
+        // A stop line may close the end of the line it is drawn to.
+        if (
+          mesh.isInstancedMesh &&
+          tips.some((p) => Math.hypot(p[0] - x, p[1] - z) < 0.5)
+        )
+          continue;
+        const key = `${Math.round(x / 3)} ${Math.round(z / 3)}`;
+        const hit = hits.get(key) ?? { p: [x, z], count: 0 };
+        hit.count++;
+        hits.set(key, hit);
+      }
+  }
+  for (const { p, count } of hits.values())
+    if (count > 3) fault("paint on an orange line", p, `${count}`);
+  if (tried < 1e5) fault("paint not looked at", [0, 0], `${tried}`);
+
+  /** The orange across a place, as runs of metres along `n`. */
+  const across = ([x, z], [u, v]) => {
+    const runs = [];
+    for (let w = -0.4; w <= 0.4; w += 0.002) {
+      if (!ink(x + u * w, z + v * w).length) continue;
+      const last = runs.at(-1);
+      if (last && w - last[1] < 0.003) last[1] = w;
+      else runs.push([w, w]);
+    }
+    return runs;
+  };
+  let ends = 0;
+  for (const { a, b, c, count } of sides.values()) {
+    const wide = Math.hypot(b[0] - a[0], b[2] - a[2]);
+    if (count > 1 || wide < 0.1 || wide > 0.34) continue;
+    const m = [(a[0] + b[0]) / 2, (a[2] + b[2]) / 2];
+    const n = [(b[0] - a[0]) / wide, (b[2] - a[2]) / wide];
+    let t = [-n[1], n[0]];
+    if ((c[0] - m[0]) * t[0] + (c[2] - m[1]) * t[1] > 0) t = [-t[0], -t[1]];
+    // The third corner of a long thin triangle lies well along the line.
+    if (Math.abs((c[0] - m[0]) * t[0] + (c[2] - m[1]) * t[1]) < 0.02) continue;
+    if (figure(...m)) continue;
+    ends++;
+    const own = (runs) => runs.find(([p, q]) => p < 0.02 && q > -0.02);
+    const on = (s) => across([m[0] + t[0] * s, m[1] + t[1] * s], n);
+    const before = own(on(-0.02));
+    if (!before) continue;
+    const middle = ([p, q]) => (p + q) / 2;
+    // Another piece goes on from here, at once or within a short gap.
+    for (const gap of [0.02, 0.3]) {
+      const after = on(gap);
+      if (!after.length) continue;
+      const same = own(after);
+      if (!same || Math.abs(middle(same) - middle(before)) > 0.02)
+        fault(
+          "step in an orange line",
+          m,
+          [before, ...after].map((r) => r.map((w) => w.toFixed(3))).join(" "),
+        );
+    }
+    // Nor is there a crack across it.
+    if (on(0.06).length && [0.004, 0.012].some((s) => !own(on(s))))
+      fault("crack in an orange line", m);
+  }
+  if (ends < 20) fault("orange ends not looked at", [0, 0], `${ends}`);
+  console.log("orange", { samples: tried, ends });
+}
+
 const count = Object.fromEntries(
   Object.entries(faults).map(([k, v]) => [k, v.length]),
 );
