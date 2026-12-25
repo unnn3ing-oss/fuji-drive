@@ -1,6 +1,7 @@
 import { installTraffic } from "./bridge";
 import { cloudLayer } from "./coast";
 import { daylight, nightfall } from "./night";
+import { BUDGETS, LampField } from "./lamps";
 import { sunAt } from "./sun";
 import { starLayer } from "./stars";
 import {
@@ -83,7 +84,14 @@ async function start() {
   await stage(0.6, "建立道路、地形與景物…");
   const road: any = build(scene, map, dem, profile, ground, survey.stretches);
   await stage(0.9, "配置車流…");
-  const traffic = installTraffic(scene, road, road.closest(vec(-384, 0, -321)));
+  const lamps = new LampField();
+  scene.add(lamps);
+  const traffic = installTraffic(
+    scene,
+    road,
+    road.closest(vec(-384, 0, -321)),
+    lamps,
+  );
   road.flow = traffic.flow;
   const picker = $("#car") as HTMLSelectElement;
   let chosen = param.get("car");
@@ -121,7 +129,7 @@ async function start() {
     resume,
   );
   nightfall(scene);
-  const v = await vehicle(scene, road, picker.value as ModelId);
+  const v = await vehicle(scene, road, picker.value as ModelId, lamps);
   const normalWater = road.water.material,
     shiny = new T.MeshBasicNodeMaterial();
   const reflection = reflector({ resolutionScale: 0.4, bounces: false });
@@ -312,10 +320,15 @@ async function start() {
   jump(spot === stops.length ? -1 : spot);
   // For the browser test, which sweeps the scene for things on the road.
   if (param.has("check"))
-    (window as any).__check = { T, scene, camera, road, v, traffic };
+    (window as any).__check = {
+      ...{ T, scene, camera, road, v, traffic },
+      ...{ lamps, renderer },
+    };
   function size() {
     cap = [900, 720, 900, 1080, 1440][$("#quality").selectedIndex];
     range = cap * 1.4;
+    lamps.budgets.traffic =
+      $("#quality").value === "Economy" ? 2 : BUDGETS.traffic;
     const h = Math.round(Math.min(innerHeight * devicePixelRatio, cap) * scale);
     camera.aspect = innerWidth / innerHeight;
     renderer.setSize(Math.round(h * camera.aspect), h, false);
@@ -337,7 +350,7 @@ async function start() {
     show(
       isTouch
         ? "<h2>湖畔自駕</h2>左下滑桿轉向　右下油門、煞車<br>P 停車　R 倒車　N 空檔　D 前進（先踩煞車停穩再換檔；D、R 放開煞車會緩慢蠕行）<br>拖曳畫面環顧　停穩入 P 檔後按「下車」<br>步行用左下搖桿　「攝影」後可變焦、曝光、景深與拍照<br>「☰ 選單」可換景點、車款、畫質與音效"
-        : '<h2>湖畔自駕</h2>W 加速　S 煞車　A / D 轉向　空白鍵 手煞車<br>P 停車　R 倒車　N 空檔　Shift+D 前進（D、R 放開煞車會緩慢蠕行，換檔前按住 S 停穩）<br>拖曳環顧　V 切換視角　T 回正　E 上下車（先停穩入 P 檔）<br>步行 WASD　C 攝影　L 湖畔　G 回車旁　F 面向富士山　B 景深　[ ] 對焦　滾輪變焦　＋ / − 曝光　Enter 拍照　Shift+Enter 4K<br>Q / Z 左右方向燈　H 車燈　J 雨刷　手把左搖桿、RT 油門、LT 煞車<br>F3 效能　Esc 暫停　點景點快速移動<br><a href="?bench=three">Three.js 測試</a>　<a href="?bench=babylon">Babylon.js 測試</a>',
+        : '<h2>湖畔自駕</h2>W 加速　S 煞車　A / D 轉向　空白鍵 手煞車<br>P 停車　R 倒車　N 空檔　Shift+D 前進（D、R 放開煞車會緩慢蠕行，換檔前按住 S 停穩）<br>拖曳環顧　V 切換視角　T 回正　E 上下車（先停穩入 P 檔）<br>步行 WASD（按住 Shift 跑步）　C 攝影　L 湖畔　G 回車旁　F 面向富士山　B 景深　[ ] 對焦　滾輪變焦　＋ / − 曝光　Enter 拍照　Shift+Enter 4K<br>Q / Z 左右方向燈　H 車燈　J 雨刷　手把左搖桿、RT 油門、LT 煞車<br>F3 效能　Esc 暫停　點景點快速移動<br><a href="?bench=three">Three.js 測試</a>　<a href="?bench=babylon">Babylon.js 測試</a>',
     );
   $("#album").onclick = () => {
     show("讀取中…");
@@ -601,7 +614,9 @@ async function start() {
         // The stick gives a partial step for a partial push.
         if (touch && !d.lengthSq()) d.set(touch.input.x, 0, touch.input.y);
         d.applyAxisAngle(vec(0, 1), yaw);
-        const p = walk.clone().addScaledVector(d, dt * 4);
+        // Holding Shift runs.
+        const pace = keys.has("shift") ? 8 : 4;
+        const p = walk.clone().addScaledVector(d, dt * pace);
         // Step height limits how the deck can be entered and left.
         const floor = road.ground(p);
         if (
@@ -640,7 +655,10 @@ async function start() {
     clouds.position.copy(camera.position);
     clouds.rotation.y = t * 0.000002;
     if (frame % 12 === 0) tiles = road.update(camera.position, range);
-    traffic.update(camera.position);
+    traffic.update(camera.position, t, dark);
+    road.furniture(camera.position, range, camera.fov);
+    v.aimLamps();
+    lamps.update(camera.position);
     camera.visible = false;
     if (seated && (mirrorIndex < 3 || t - lastMirror >= 21)) {
       lastMirror = t;

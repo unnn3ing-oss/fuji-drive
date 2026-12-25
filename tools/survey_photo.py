@@ -387,6 +387,19 @@ def clipped(p):
     return q if len(q) > 1 else None
 
 
+def soften(p, sigma=2.5):
+    """A coloured line with its corners rounded off, its ends where they were:
+    paint bends, where the points read off the images turn at once."""
+    s = np.arange(p[0, 0], p[-1, 0], 0.25)
+    s = np.r_[s, p[-1, 0]]
+    w = np.interp(s, p[:, 0], p[:, 1])
+    k = np.exp(-0.5 * (np.arange(-int(3 * sigma / 0.25), int(3 * sigma / 0.25) + 1) * 0.25 / sigma) ** 2)
+    half = len(k) // 2
+    # Turned about its ends, the line carries straight on past them.
+    wide = np.r_[2 * w[0] - w[half:0:-1], w, 2 * w[-1] - w[-2:-half - 2:-1]]
+    return np.stack([s, np.convolve(wide, k / k.sum(), "valid")], 1)
+
+
 painted_lines = []
 for q in trace["lines"]:
     if q.get("draw") is False:
@@ -397,6 +410,8 @@ for q in trace["lines"]:
         p = np.stack([s, w], 1) if q.get("raw") else np.stack([k, np.interp(k, s, w)], 1)
         p = clipped(ours(p))
         if p is not None:
+            if "color" in q:
+                p = soften(p)
             painted_lines.append({"widthM": q.get("widthM", 0.15), **({"color": q["color"]} if "color" in q else {}),
                                   "points": rounded(thin(p))})
 

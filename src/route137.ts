@@ -3,20 +3,24 @@ import { rise, type Crossfall } from "./crossfall";
 // to where the ring turns off towards the north shore. After street photos sent
 // by the owner and the GSI aerial (seamlessphoto, zoom 18). Positions along the
 // road are read from the photos and the aerial and are estimates to 10-20 m;
-// every size and height here is an estimate.
+// every size and height here is an estimate. Its paint follows the photos over
+// the 2024-01 road scan: one orange centre line, a white broken lane line, no
+// chevrons.
 //
 // Places are given as `d` metres along the ring north-east of the junction node
 // and `w` metres across it: positive towards the hill, negative to the lake.
 // Left-hand traffic: north-east bound on the lake half, south-west bound on the
 // hill half.
 import * as T from "three/webgpu";
+import { retro } from "./lamps";
 import { builder, canvas } from "./furniture";
 import { roadHeight } from "./junction";
 import { LINES, roadPaint } from "./roadpaint";
 import { roadSign, type Face } from "./markings";
 import { flat, inPolygon, roadEdge, type Path } from "./network";
-import type { Point } from "./rules";
-import { onSurvey, placeAt, sideNodes } from "./survey";
+import { WALK_TOP } from "./northdata";
+import { NORTH, type Point } from "./rules";
+import { lengthOf, onSurvey, placeAt, sideNodes } from "./survey";
 
 import { route137Section, ROUTE137_NORTH } from "./crosssection";
 
@@ -25,8 +29,6 @@ const {
   wideToM: WIDE_TO,
   taperM: TAPER,
   wideEdgeM: OUTER,
-  edgeStartM,
-  joinLengthM,
 } = ROUTE137_NORTH;
 /**
  * The stretch this file furnishes and paints. Where the road is surveyed its
@@ -43,8 +45,10 @@ const WALLS: [number, number, number, number][] = [
   [146, 205, 4.5, OUTER + 1.5],
   [266, 300, 3, 9.5],
 ];
-/** Where the walk along the lake from the junction ends (north.ts). */
-const WALK_FROM = 91;
+/** Where the junction's own walk and lines, traced from the scan, end. */
+const JOIN = 165;
+/** The lake-side railing. */
+const RAIL = -6.2;
 /** The produce stall's gravel lot. */
 const LOT = { from: 208, to: 244, far: 17 };
 /** Overhead truss sign. */
@@ -72,9 +76,10 @@ export function route137Layout(ring: Path, junction: T.Vector3) {
     run.push({ p: pts[i], s: side[i], d, slope: ring.slopes?.[i] });
   }
   // From where the survey counts, if it reaches this far.
-  const first = run.findIndex(
-    (_, k) => (ring.survey?.rows[(node - k + n) % n]?.k ?? 0) > 0,
-  );
+  const first = run.findIndex((_, k) => {
+    const row = ring.survey?.rows[(node - k + n) % n];
+    return !!row && row.s <= lengthOf(row.stretch);
+  });
   const measured = first < 0 ? Infinity : run[first].d;
   const outer = (d: number) => {
     if (d < measured) return route137Section(d).pavedLeftM;
@@ -188,13 +193,17 @@ export function route137Layout(ring: Path, junction: T.Vector3) {
     frame,
     place,
     point,
-    /** Ring points whose centre line this file paints. */
+    /** The first ring point past the widened stretch: from there the ring's
+     * own edge line is drawn, so this file's must run up to it. */
+    resume: run.find((q) => q.d >= WIDE_TO + TAPER)!.d,
+    /** Ring points that have no centre line of the ring's own (northpaint.ts
+     * paints it). */
     owns(p: T.Vector3) {
       const at = locate(p.x, p.z);
       return (
         !!at &&
         Math.abs(at.w) < 2 &&
-        at.d > 116 &&
+        at.d > JOIN - 5 &&
         at.d < Math.min(TO + 6, measured)
       );
     },
@@ -209,7 +218,7 @@ export function route137Layout(ring: Path, junction: T.Vector3) {
       if (!at || at.d > TO + margin) return false;
       // Short of the stretch only the walk's strip along the lake.
       if (at.d < FROM - margin)
-        return at.d > WALK_FROM && at.w < -3 && at.w > -7 - margin;
+        return at.d > 0 && at.w < -3 && at.w > -8 - margin;
       const lot = at.d > LOT.from - margin && at.d < LOT.to + margin;
       const hill = lot ? LOT.far + 2 : 11.5;
       return at.w > -13 - margin && at.w < hill + margin;
@@ -225,9 +234,9 @@ export function route137(
   asphalt: T.Material,
   ring: Path,
 ) {
-  const { frame, place, point, measured, outer, lakeEdge } = layout;
+  const { frame, place, point, resume, measured, outer, lakeEdge } = layout;
   const kit = builder(scene, ground);
-  const { add, flat, box, beam, block } = kit;
+  const { props, add, flat, box, beam, block } = kit;
   const height = roadHeight([ring]);
 
   // The widening, also handed back as a collision slab.
@@ -246,7 +255,9 @@ export function route137(
     blue = flat(0x2d68b0),
     crate = flat(0x2f7a4a),
     carton = flat(0xb0804c),
-    black = flat(0x20201f);
+    black = flat(0x20201f),
+    leaves = flat(0x7d9448),
+    hutRoof = flat(0x6e382a);
   const earth = new T.MeshLambertMaterial({
       color: 0x42602f,
       side: T.DoubleSide,
@@ -284,34 +295,48 @@ export function route137(
   };
 
   // Lake side: kerbed footway and a dark railing, on from the junction's walk.
-  const rail = (d: number) =>
-    -5.6 - 0.6 * ease((d - WALK_FROM) / (FROM - WALK_FROM));
-  for (let d = WALK_FROM; d < TO; d += 2) {
-    const e = Math.min(TO, d + 2);
-    const [a, b] = [at(d, -3.9), at(e, -3.9)];
-    if (d < measured && free(a, 0.1) && free(b, 0.1)) {
-      beam(a, b, -0.05, 0.22, 0.2, concrete);
-      quad(
-        [
-          at(d, -4, 0.16),
-          at(e, -4, 0.16),
-          at(e, rail(e) + 0.1, 0.16),
-          at(d, rail(d) + 0.1, 0.16),
-        ],
-        walk,
-      );
-    }
-    const [p, q] = [d, e].map((v) => lakeEdge(v)?.p ?? at(v, rail(v)));
-    if (!free(p) || !free(q)) continue;
-    if (p.distanceTo(q) > 3) continue; // round the mouth of a side road
+  const footway = (
+    [a, b]: T.Vector3[], // the kerb's top edge
+    [e, f]: T.Vector3[], // the walk's far edge
+  ) => {
+    beam(a, b, -0.21, 0.22, 0.2, concrete);
+    quad([a, b, f, e], walk);
+  };
+  const rail = (p: T.Vector3, q: T.Vector3, yaw: number) => {
     beam(p, q, -0.1, 0.35, 0.3, concrete);
     for (const y of [0.55, 1.15]) beam(p, q, y, 0.08, 0.07, railing);
-    box(p.clone().setY(p.y + 0.72), 0.11, 1.1, 0.11, yawAt(d), railing);
+    box(p.clone().setY(p.y + 0.72), 0.11, 1.1, 0.11, yaw, railing);
     for (let k = 1; k < 5; k++) {
       const r = p.clone().lerp(q, k / 5);
-      box(r.setY(r.y + 0.65), 0.035, 0.95, 0.035, yawAt(d), railing);
+      box(r.setY(r.y + 0.65), 0.035, 0.95, 0.035, yaw, railing);
     }
     block(p, q);
+  };
+  // The first pieces start from the ends of the junction's walk and rail.
+  const end = (line: number[][], out: number, up: number) => {
+    const [x, z] = line[line.length - 1],
+      p = new T.Vector3(x, 0, z).addScaledVector(frame(JOIN).s, -out);
+    p.y = height(...NORTH.walk.inner.at(-1)!) + up;
+    return p;
+  };
+  let kerb: T.Vector3 | undefined = end(NORTH.walk.inner, 0, WALK_TOP),
+    far = end(NORTH.walk.outer, 0, WALK_TOP),
+    post: T.Vector3 | undefined = end(NORTH.walk.outer, 0.15, 0);
+  for (let d = JOIN; d < TO; d += 2) {
+    const e = Math.min(TO, d + 2);
+    const [a, b] = [at(d, -3.9, 0.16), at(e, -3.9, 0.16)],
+      [g, h] = [at(d, RAIL + 0.1, 0.16), at(e, RAIL + 0.1, 0.16)];
+    if (d < measured && free(a, 0.1) && free(b, 0.1)) {
+      if (kerb) footway([kerb, a], [far, g]);
+      kerb = undefined;
+      footway([a, b], [g, h]);
+    }
+    const [p, q] = [d, e].map((v) => lakeEdge(v)?.p ?? at(v, RAIL));
+    if (!free(p) || !free(q)) continue;
+    if (p.distanceTo(q) > 3) continue; // round the mouth of a side road
+    if (post) rail(post, p, yawAt(d));
+    post = undefined;
+    rail(p, q, yawAt(d));
   }
 
   // Mossy stone retaining walls with the hill filled in behind them.
@@ -453,7 +478,7 @@ export function route137(
       yaw = yawAt(d),
       p = at(d, -10.5);
     box(p.clone().setY(p.y + 1.1), 2.8, 2.4, 5, yaw, white);
-    box(p.clone().setY(p.y + 2.4), 3.4, 0.18, 5.6, yaw, rust);
+    box(p.clone().setY(p.y + 2.4), 3.4, 0.18, 5.6, yaw, hutRoof);
     block(at(d - 2.5, -9.1), at(d + 2.5, -9.1));
     const q = at(222, -7.3);
     box(q.clone().setY(q.y + 2), 0.18, 4, 0.18, yaw, rust);
@@ -530,7 +555,7 @@ export function route137(
     // The blank board on top, seen from both ways.
     const top = up(1, 7.35);
     box(top, 8.4, 1.05, 0.14, yaw, white);
-    sheet(oishi(), 4.3, 1.25, up(-2.2, 6, -0.45), way);
+    sheet(oishi(), 4.3, 1.25, up(-2.2, 6, -0.45), way, true);
     // Cabinet and railing at the hill end.
     box(up(7.2, 7, 0), 0.5, 0.7, 0.4, yaw, white);
     // 40, no overtaking across the line, no parking or stopping.
@@ -568,9 +593,9 @@ export function route137(
       box(up(-5, 3.9), 0.26, 7.8, 0.26, 0, black);
       for (const y of [5.6, 7.2])
         beam(up(-5, 0), up(-3, 0), y, 0.14, 0.14, black);
-      sheet(directions(), 3.2, 2.9, up(-2.6, 6.4, -0.2), way);
-      sheet(villages(), 2.5, 0.55, up(-6.1, 6.9, -0.2), way);
-      sheet(northShore(), 0.85, 3.4, up(-5, 4, -0.2), way);
+      sheet(directions(), 3.2, 2.9, up(-2.6, 6.4, -0.2), way, true);
+      sheet(villages(), 2.5, 0.55, up(-6.1, 6.9, -0.2), way, true);
+      sheet(northShore(), 0.85, 3.4, up(-5, 4, -0.2), way, true);
       block(at(d - 0.2, post), at(d + 0.2, post));
     }
   }
@@ -615,6 +640,7 @@ export function route137(
     }
     const g = new T.BufferGeometry();
     g.setAttribute("position", new T.Float32BufferAttribute(wires, 3));
+    // Always drawn, as the ring's wires are: a line is a pixel wide however far.
     scene.add(
       new T.LineSegments(g, new T.LineBasicMaterial({ color: 0x262933 })),
     );
@@ -622,7 +648,6 @@ export function route137(
 
   // Willows on the lake bank.
   {
-    const leaves = flat(0x7d9448);
     for (const [d, w] of [
       [154, -10],
       [166, -12],
@@ -651,7 +676,8 @@ export function route137(
     }
   }
 
-  // Paint. Solid orange centre line.
+  // Paint. The hill-side edge line; the orange centre line and the white
+  // broken lane line are drawn with the junction's (northpaint.ts).
   const lines = roadPaint(height);
   const along = (from: number, to: number, w: (d: number) => number) => {
     const out: Point[] = [];
@@ -659,25 +685,10 @@ export function route137(
     out.push(point(to, w(to)));
     return out;
   };
-  // From where the ring's own yellow line stops.
-  lines.line(
-    along(WIDE_FROM, Math.min(TO + 6, measured), () => 0),
-    LINES.noPassing,
-  );
-  // Between the two south-west bound lanes, and the hill-side edge line.
   lines.line(
     along(
-      edgeStartM + joinLengthM,
-      Math.min(WIDE_TO - 1, measured),
-      () => ROUTE137_NORTH.dividerM,
-    ),
-    LINES.laneShort,
-  );
-  // The hill-side edge line picks up where the bypass's runs into the new lane.
-  lines.line(
-    along(
-      edgeStartM,
-      Math.min(WIDE_TO + TAPER, measured),
+      JOIN,
+      Math.min(resume, measured),
       (d) => route137Section(d).edgeLineM,
     ),
     LINES.edge,
@@ -691,7 +702,7 @@ export function route137(
 
   // Road lettering, all characters from one sheet. The first character of a
   // name lies farthest from its driver.
-  const chars = [..."富士吉田河口湖大橋石方面"];
+  const chars = [..."富士吉田河口湖大橋"];
   const paintedText = new T.MeshBasicMaterial({
     map: glyphs(chars),
     transparent: true,
@@ -700,12 +711,12 @@ export function route137(
     polygonOffsetFactor: -4,
     polygonOffsetUnits: -4,
   });
-  const letter = (text: string, d: number, w: number, southWest: boolean) =>
+  const letter = (text: string, d: number, w: number) =>
     [...text].forEach((c, k) => {
-      const s = southWest ? d + k * 3.5 : d - k * 3.5;
-      const way = frame(s).way.multiplyScalar(southWest ? -1 : 1);
+      const s = d + k * 3.1;
+      const way = frame(s).way.multiplyScalar(-1); // read going south-west
       const p = place(s, w);
-      const g = new T.PlaneGeometry(1.7, 2.9);
+      const g = new T.PlaneGeometry(1.5, 2.4);
       const uv = g.getAttribute("uv");
       for (let i = 0; i < uv.count; i++)
         uv.setX(i, (chars.indexOf(c) + uv.getX(i)) / chars.length);
@@ -717,14 +728,21 @@ export function route137(
         vertices.setY(i, height(vertices.getX(i), vertices.getZ(i)) + 0.035);
       add(g, paintedText);
     });
-  // Towards the bridge: left lane to 富士吉田, right lane over the bridge.
-  letter("富士吉田", 160, 4.9, true);
-  letter("河口湖大橋", 158, 1.65, true);
-  // Towards the fork, where the ring turns left. The road scan shows none.
-  if (measured > 288) letter("大石方面", 288, -1.65, false);
+  // Towards the bridge: left lane to 富士吉田, right lane over the bridge. The
+  // owner's photos show lettering in these two lanes but it cannot be read
+  // there: words, places and sizes are estimates. Faint in the scan at 273 to
+  // 286 m. The left lane is only 262 m long here, so its letters stand 21 m
+  // nearer the junction than the real ones. No photo shows lettering in the
+  // north-east bound lane, so it has none.
+  letter("富士吉田", 252, 4.9);
+  letter("河口湖大橋", 273.6, 1.65);
 
-  kit.finish();
-  return { barriers: kit.barriers, slabs: [slab] };
+  // The banks, walls, walk and lot are part of the land.
+  const furniture = kit.finish(
+    [earth, stone, concrete, walk, gravel],
+    [leaves, pole, white, steel, hutRoof, blue],
+  );
+  return { furniture, barriers: kit.barriers, slabs: [slab] };
 
   /** A flat board at p, read by those travelling `travel`. */
   function sheet(
@@ -733,15 +751,18 @@ export function route137(
     h: number,
     p: T.Vector3,
     travel: T.Vector3,
+    /** A road sign, of reflective sheeting; not a shop's own board. */
+    road = false,
   ) {
     const yaw = Math.atan2(-travel.x, -travel.z);
+    const face = new T.MeshBasicMaterial({ map });
     const front = new T.Mesh(
       new T.PlaneGeometry(w, h),
-      new T.MeshBasicMaterial({ map }),
+      road ? retro(face) : face,
     );
     front.position.copy(p);
     front.rotation.y = yaw;
-    scene.add(front);
+    props.add(front);
     const rear = new T.PlaneGeometry(w, h)
       .rotateY(yaw + Math.PI)
       .translate(p.x + travel.x * 0.02, p.y, p.z + travel.z * 0.02);

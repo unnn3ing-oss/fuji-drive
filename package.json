@@ -1,9 +1,9 @@
 {
   "name": "fuji-drive",
-  "version": "0.5.2",
+  "version": "0.5.6",
   "description": "",
   "scripts": {
-    "test": "node tools/check-sun.mjs && node tools/check.mjs && node tools/check-standards.mjs && node tools/check-network.mjs && node tools/check-paint.mjs && node tools/check-profile.mjs && node tools/check-collision.mjs && node tools/check-survey.mjs && node tools/check-vehicles.mjs && node tools/check-driving.mjs && node test.mjs",
+    "test": "node tools/check-sun.mjs && node tools/check.mjs && node tools/check-standards.mjs && node tools/check-network.mjs && node tools/check-paint.mjs && node tools/check-lanes.mjs && node tools/check-visual.mjs && node tools/check-profile.mjs && node tools/check-collision.mjs && node tools/check-south.mjs && node tools/check-survey.mjs && node tools/check-vehicles.mjs && node tools/check-driving.mjs && node tools/check-lamps.mjs && node test.mjs",
     "dev": "vite",
     "build": "tsc --noEmit && vite build"
   },

@@ -11,14 +11,20 @@ import {
   makePath,
   raiseDeck,
   flat,
-  laneAtPoint,
-  roadPoint,
   type Path,
 } from "./network";
 import { inSurvey, surveyedStop } from "./survey";
-import { trafficModel } from "./traffic";
-import { buildExterior } from "./vehicles";
-import { roadSign, laneArrow } from "./markings";
+import { trafficModel, turnSignal } from "./traffic";
+import { mount, type LampField } from "./lamps";
+import {
+  buildExterior,
+  extent,
+  HEADLAMPS,
+  headlampFaces,
+  SPECS,
+  type ModelId,
+} from "./vehicles";
+import { roadSign } from "./markings";
 import { LINES } from "./roadpaint";
 import {
   setback,
@@ -59,7 +65,7 @@ export function bridgeRoad(
   );
   const { pts, side } = path;
   lift(pts, heights);
-  const { s, at } = raiseDeck(pts, abutments, true);
+  const { s, at } = raiseDeck(pts, abutments);
   const group = new T.Group();
   scene.add(group);
   group.add(new T.Mesh(roadPavement(path), material));
@@ -75,16 +81,19 @@ export function bridgeRoad(
   return { pts, side, path, group, barriers, collider };
 }
 
-export function installTraffic(scene, road, origin) {
+export function installTraffic(scene, road, origin, field: LampField) {
   const bridge = road.bridge;
-  // Only the north junction has a signal; see the OSM control tags.
+  // This sets the north junction's signal; south.ts has the south one's.
   const [north, , slipEnd] = road.junctions;
   const at = road.closest(north),
     n = road.pts.length;
   const ringSignals = road.paint.signals.map((index) => ({
     index,
     setback: setback(index, road.paint.crossings, n).map(
-      (metres, k) => surveyedStop(road.paths[0], index, k ? -1 : 1) ?? metres,
+      (metres, k) =>
+        surveyedStop(road.paths[0], index, k ? -1 : 1) ??
+        // The line is painted at a road point.
+        Math.round(metres / 3) * 3,
     ),
   }));
   const ramp = road.paths[2],
@@ -92,15 +101,12 @@ export function installTraffic(scene, road, origin) {
   const fork = road.closest(bypass.pts[0]),
     join = road.closest(slipEnd);
   // Posts keep off the junction surfaces as well as the carriageways.
-  const paved = roadway(road.paths, [
-    ...junctionAreas(road.junctions[1]),
-    ...NORTH.fill,
-  ]);
+  const paved = roadway(road.paths, junctionAreas(road.junctions[1]));
   const flow = trafficModel(
     road.paths[0],
     ringSignals,
     origin,
-    { from: fork, to: join, direction: 1, pts: bypass.pts },
+    { from: fork, to: join, direction: 1, pts: bypass.pts, road: bypass },
     {
       at,
       bridge: bridge.path,
@@ -112,7 +118,7 @@ export function installTraffic(scene, road, origin) {
     },
   );
   const surface = roadHeight(road.paths);
-  const lamps = [];
+  const lamps = [...road.lamps];
   const signalGroup = new T.Group();
   scene.add(signalGroup);
   const steel = new T.MeshLambertMaterial({ color: 0x8b9296 }),
@@ -132,16 +138,38 @@ export function installTraffic(scene, road, origin) {
   );
   const plate = new T.PlaneGeometry(1.7, 0.5),
     named = nameplate("河口湖大橋北", "Kawaguchiko-ohashi Bridge N");
-  function signal(approach) {
-    const { from, node, heading, width, across, onBridge } = approach;
+  /** Where the north junction's scanned posts and stop lines put a signal. */
+  function traced(k, { from, heading }) {
+    const dir = heading.clone().setY(0).normalize(),
+      left = new T.Vector3(dir.z, 0, -dir.x);
+    const stroke = k < 2 && [NORTH.stops.northEast, NORTH.stops.leg][k];
+    const middle = stroke
+      ? new T.Vector3(
+          (stroke[0][0] + stroke[1][0]) / 2,
+          0,
+          (stroke[0][1] + stroke[1][1]) / 2,
+        )
+      : from.clone().setY(0);
+    const [x, z] = NORTH.signals[k];
+    const pole = new T.Vector3(x, 0, z);
+    // The head hangs over the middle of the approach.
+    const arm = pole.clone().sub(middle).dot(left);
+    const head = pole.addScaledVector(left, -arm);
+    head.y = surface(x, z);
+    return { dir, head, arm, stroke };
+  }
+  function signal(approach, k) {
+    const { from, node, heading, across } = approach;
+    const { onBridge } = approach;
+    let { width } = approach;
     const post = node === north ? brown : steel;
-    const { dir, stop, head, arm } = signalSite(
-      from,
-      node,
-      road.paths,
-      heading,
-      (x, z) => paved(x, z, 0.6),
-    );
+    const site =
+      node === north
+        ? traced(k, approach)
+        : signalSite(from, node, road.paths, heading, (x, z) =>
+            paved(x, z, 0.6),
+          );
+    const { dir, head, arm } = site;
     const yaw = Math.atan2(-dir.x, -dir.z);
     // Local +Z faces the driver and local -X is the driver's left.
     const root = new T.Group();
@@ -186,6 +214,12 @@ export function installTraffic(scene, road, origin) {
         color: [0x1fe8a8, 0xffc020, 0xff2a20][j],
       });
     }
+    const stroke = "stroke" in site && site.stroke;
+    if (stroke)
+      width = Math.hypot(
+        stroke[1][0] - stroke[0][0],
+        stroke[1][1] - stroke[0][1],
+      );
     const line = new T.Mesh(
       // Cut into short pieces so it can follow the crown and banking.
       new T.BoxGeometry(
@@ -197,13 +231,17 @@ export function installTraffic(scene, road, origin) {
       new T.MeshBasicMaterial({ color: 0xf4f4ee }),
     );
     // across is measured towards the driver's left from the centreline.
-    line.position.set(
-      stop.x + dir.z * (across - 1.62),
-      stop.y + 0.035,
-      stop.z - dir.x * (across - 1.62),
-    );
+    const stop = from
+      .clone()
+      .add(new T.Vector3(dir.z, 0, -dir.x).multiplyScalar(across));
     line.rotation.order = "YXZ";
     line.rotation.y = yaw;
+    if (stroke) {
+      const [[a, b], [c, d]] = stroke;
+      stop.set((a + c) / 2, surface((a + c) / 2, (b + d) / 2), (b + d) / 2);
+      line.rotation.y = Math.atan2(b - d, c - a);
+    }
+    line.position.set(stop.x, stop.y + 0.035, stop.z);
     line.name = "stop-line";
     line.updateMatrix();
     const corners = line.geometry.attributes.position,
@@ -214,79 +252,32 @@ export function installTraffic(scene, road, origin) {
       corners.setY(k, local + surface(corner.x, corner.z) - stop.y);
     }
     const pair = new T.Group();
-    // Nothing is painted where the street photos show no stop line.
+    // Nothing is painted where the scan shows no stop line.
     line.visible = width > 0;
     pair.position.copy(node);
     for (const o of [root, line]) o.position.sub(node);
     pair.add(root, line);
     signalGroup.add(pair);
   }
-  for (const approach of signalApproaches(
+  for (const [k, approach] of signalApproaches(
     road.paths[0],
     road.paths[1],
     north,
     at,
     NORTH_STOPS,
     ringSignals,
-  )) {
+  ).entries()) {
     const row = road.paths[0].pts.indexOf(approach.from);
     // A surveyed line is painted with the rest of its stretch.
     if (row >= 0 && inSurvey(road.paths[0], row)) approach.width = 0;
-    signal(approach);
-  }
-  // Lane arrows on the approaches: ring index, travel direction, movements.
-  // The ring leg is one way north with two lanes: an arrow in each.
-  for (const [index, direction, ways, across] of [
-    [at - 10, 1, "S", 1.62],
-    [at + 9, -1, "L", 1.62],
-    [at + 9, -1, "R", -1.62],
-    [fork - 7, 1, "S", 1.62],
-    [fork - 7, 1, "L", 1.62],
-  ] as const) {
-    const p = road.at(index),
-      way = road
-        .at(index + direction)
-        .clone()
-        .sub(p)
-        .normalize();
-    const row = ((index % n) + n) % n;
-    const sectionOffset = laneAtPoint(
-      road.paths[0],
-      row,
-      direction * Math.sign(across),
-      index === fork - 7 && ways === "S" ? "forward" : undefined,
-    );
-    scene.add(
-      laneArrow(
-        roadPoint(road.paths[0], row, sectionOffset ?? across * direction),
-        way,
-        ways,
-      ),
-    );
-  }
-  // Bridge approach heading north-east: one lane, straight on or right, until
-  // it parts into a lane for each.
-  for (const [index, w, ways] of [
-    [34, -1.62, "SR"],
-    [20, -1.62, "S"],
-    [20, 1.5, "R"],
-    [12, -1.62, "S"],
-    [12, 1.5, "R"],
-  ] as const) {
-    const p = bridge.pts[index],
-      way = bridge.pts[index - 1].clone().sub(p).normalize();
-    const to = new T.Vector3(way.z, 0, -way.x).setY(0).normalize();
-    // Keep the photo-based right-turn pocket inset from the opposing lane.
-    const center = laneAtPoint(bridge.path, index, w < 0 ? -1 : 1);
-    const across = center === undefined ? w : center - (w > 0 ? 0.12 : 0);
-    scene.add(laneArrow(p.clone().addScaledVector(to, -across), way, ways));
+    signal(approach, k);
   }
   // Signs stand near the junctions and are hidden far from them.
   const signs = new T.Group();
   scene.add(signs);
   // Signs on the island noses at the mouths of the two one-way roads.
-  for (const [face, [x, z], [u, v]] of NORTH.signs) {
-    const y = road.ground(new T.Vector3(x, 0, z));
+  for (const [face, [x, z], [u, v], up] of NORTH.signs) {
+    const y = road.ground(new T.Vector3(x, 0, z)) + up;
     signs.add(
       roadSign(
         face,
@@ -318,15 +309,49 @@ export function installTraffic(scene, road, origin) {
     );
   }
   const cars = flow.cars.map((car, i) => {
-    const { group, rearLamps } = buildExterior(car.model, {
-      detail: "low",
-      paint: [undefined, 0xf0eada, 0x2b3036, 0x8d9296, 0x7d2b22][i % 5],
-    });
+    const { group, rearLamps, indicatorLeft, indicatorRight } = buildExterior(
+      car.model,
+      {
+        detail: "low",
+        paint: [undefined, 0xf0eada, 0x2b3036, 0x8d9296, 0x7d2b22][i % 5],
+      },
+    );
     group.name = "vehicle";
+    group.rotation.order = "YXZ";
     scene.add(group);
-    return { mesh: group, rearLamps, car };
+    const { x, y } = HEADLAMPS[car.model];
+    return {
+      mesh: group,
+      rearLamps,
+      indicatorLeft,
+      indicatorRight,
+      car,
+      beam: field.install({ pattern: "lowBeam", group: "traffic", spread: x }),
+      seat: new T.Vector3(0, y, extent(car.model).front - 0.05),
+    };
   });
-  function update(view) {
+  // Lit headlamp faces, one mesh for all cars of a model.
+  const lit = new T.Group();
+  lit.name = "vehicle";
+  scene.add(lit);
+  const glass = new T.MeshBasicMaterial({
+    color: new T.Color(0xfff2d6).multiplyScalar(1.3),
+    toneMapped: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -3,
+  });
+  const headlamps = new Map(
+    (Object.keys(SPECS) as ModelId[]).map((id) => {
+      const mesh = new T.InstancedMesh(headlampFaces(id), glass, cars.length);
+      mesh.frustumCulled = false;
+      mesh.visible = false;
+      lit.add(mesh);
+      return [id, mesh] as const;
+    }),
+  );
+  /** `t` in milliseconds, for the turn signals; `dark` lights the lamps. */
+  function update(view, t = 0, dark = false) {
     bridge.group.visible =
       view.distanceToSquared(bridge.pts[Math.floor(bridge.pts.length / 2)]) <
       2500 ** 2;
@@ -339,17 +364,37 @@ export function installTraffic(scene, road, origin) {
       lamp.material.color.set(
         flow.phase(onBridge) === phase ? color : 0x252e33,
       );
-    for (const { mesh, rearLamps, car } of cars) {
+    for (const mesh of headlamps.values()) mesh.count = 0;
+    // Lit lamps must outshine the lens and body in the player's headlights.
+    const bright = dark ? 3 : 1;
+    for (const [i, each] of cars.entries()) {
+      const { mesh, rearLamps, car, beam } = each;
       mesh.visible = view.distanceToSquared(car.pos) < 380 ** 2;
+      beam.on = mesh.visible && dark;
       if (!mesh.visible) continue;
       mesh.position.copy(car.pos);
       const f = car.forward;
-      mesh.rotation.order = "YXZ";
       mesh.rotation.y = Math.atan2(-f.x, -f.z);
       mesh.rotation.x = Math.atan2(f.y, Math.hypot(f.x, f.z));
       mesh.rotation.z = car.roll;
-      rearLamps.emissive.set(car.speed < 4 ? 0xff1a10 : 0x330000);
+      const braking = car.speed < 4;
+      rearLamps.emissive.set(braking ? 0xff1a10 : dark ? 0xa00000 : 0x330000);
+      rearLamps.emissiveIntensity = braking ? bright : 1;
+      // Each car blinks in its own time.
+      const side = (t + i * 173) % 900 < 450 ? turnSignal(car) : 0;
+      each.indicatorLeft.emissive.set(side < 0 ? 0xff8000 : 0);
+      each.indicatorRight.emissive.set(side > 0 ? 0xff8000 : 0);
+      each.indicatorLeft.emissiveIntensity = bright;
+      each.indicatorRight.emissiveIntensity = bright;
+      if (!dark) continue;
+      mount(beam, mesh, each.seat);
+      const faces = headlamps.get(car.model)!;
+      faces.setMatrixAt(faces.count++, mesh.matrixWorld);
+    }
+    for (const mesh of headlamps.values()) {
+      mesh.visible = mesh.count > 0;
+      mesh.instanceMatrix.needsUpdate = true;
     }
   }
-  return { flow, update };
+  return { flow, update, cars };
 }

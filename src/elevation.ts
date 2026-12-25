@@ -5,13 +5,14 @@ import {
   onSurvey,
   placeAt,
   sideNodes,
-  stationsOf,
+  sideStations,
   surveyRing,
   surveySections,
   surveySlopes,
   type Stretch,
 } from "./survey";
-import { fromSouth, northAt, northShift, SOUTH } from "./rules";
+import { northGround } from "./junction";
+import { fromSouth, SOUTH } from "./rules";
 // Road heights and the ground around them, from tools/elevation.py. No
 // rendering here, so Node can test it.
 import * as T from "three/webgpu";
@@ -52,14 +53,82 @@ const REACH = 600, // beyond this from any road the land fades to lake level
 
 /** Give points evenly spaced along a path the heights measured along it. */
 export function lift(pts: T.Vector3[], heights: number[], closed = false) {
-  const span = closed ? pts.length : pts.length - 1;
   const last = closed ? heights.length : heights.length - 1;
+  // By distance on an open path: three.js spaces the points of a curve with one
+  // long piece, as the bridge is, unevenly near its corners. The ring's are even
+  // (roadNetwork).
+  const s = [0];
+  for (let i = 1; i < pts.length; i++)
+    s.push(s[i - 1] + flat(pts[i - 1], pts[i]));
   pts.forEach((p, i) => {
-    const u = (i / span) * last,
+    const u = (closed ? i / pts.length : s[i] / s.at(-1)!) * last,
       k = Math.min(Math.floor(u), last - 1),
       f = u - k;
     p.y = toY(heights[k] * (1 - f) + heights[(k + 1) % heights.length] * f);
   });
+}
+
+/**
+ * The ring's points, about 3 m apart. Where a stretch of `road` was replaced,
+ * `paced` holds what it replaced: the points outside stay exactly where they
+ * were on the old line, so the trees, poles and paint counted from them do not
+ * move. `beat` is each point's number on the old line, by which those are
+ * counted, and `rejoin` the first point past the replaced stretch.
+ */
+export function ringPoints(
+  road: number[][],
+  paced?: { from: number; points: number[][] },
+) {
+  const curveOf = (line: number[][]) => {
+    const c = new T.CatmullRomCurve3(
+      line.map(([x, z]) => new T.Vector3(x, 0, z)),
+      true,
+    );
+    c.arcLengthDivisions = 16000;
+    return c;
+  };
+  const curve = curveOf(road);
+  if (!paced) {
+    const pts = curve.getSpacedPoints(Math.round(curve.getLength() / 3));
+    pts.pop();
+    return { curve, pts, beat: pts.map((_, i) => i), rejoin: undefined };
+  }
+  const old = [...road];
+  old.splice(paced.from, paced.points.length, ...paced.points);
+  const before = curveOf(old),
+    count = Math.round(before.getLength() / 3);
+  const t = Array.from({ length: count }, (_, i) =>
+    before.getUtoTmapping(i / count, 0),
+  );
+  // A piece of the curve leans on a point before and after its own two.
+  const first = t.findIndex((v) => v * road.length > paced.from - 2),
+    past = t.findIndex(
+      (v) => v * road.length > paced.from + paced.points.length + 1,
+    );
+  const lengths = curve.getLengths();
+  const along = (v: number) => {
+    const at = v * curve.arcLengthDivisions,
+      i = Math.min(Math.floor(at), lengths.length - 2);
+    return lengths[i] + (lengths[i + 1] - lengths[i]) * (at - i);
+  };
+  const from = along(t[first - 1]),
+    to = along(t[past]),
+    steps = Math.round((to - from) / 3),
+    total = lengths[lengths.length - 1];
+  const pts = [
+    ...t.slice(0, first).map((v) => curve.getPoint(v)),
+    ...Array.from({ length: steps - 1 }, (_, k) =>
+      curve.getPointAt((from + ((to - from) * (k + 1)) / steps) / total),
+    ),
+    ...t.slice(past).map((v) => curve.getPoint(v)),
+  ];
+  const rejoin = first + steps - 1;
+  return {
+    curve,
+    pts,
+    beat: pts.map((_, i) => (i < rejoin ? i : i + past - rejoin)),
+    rejoin,
+  };
 }
 
 /**
@@ -69,6 +138,7 @@ export function lift(pts: T.Vector3[], heights: number[], closed = false) {
 export function roadNetwork(
   map: {
     road: number[][];
+    paced?: { from: number; points: number[][] };
     nodes: { x: number; z: number }[];
     edges: { id: string; pts: number[][] }[];
   },
@@ -76,10 +146,7 @@ export function roadNetwork(
   stretches: Stretch[], // none for the estimated road alone
 ) {
   const vec = ([x, z]: number[]) => new T.Vector3(x, 0, z);
-  const curve = new T.CatmullRomCurve3(map.road.map(vec), true);
-  curve.arcLengthDivisions = 16000;
-  const pts = curve.getSpacedPoints(Math.round(curve.getLength() / 3));
-  pts.pop();
+  const { curve, pts, beat, rejoin } = ringPoints(map.road, map.paced);
   lift(pts, profile.paths.ring, true);
   // The estimated crossfall is that of the road before the survey, so that it
   // stays the same right up to a surveyed stretch.
@@ -91,6 +158,8 @@ export function roadNetwork(
   const survey = surveyRing(pts, stretches);
   const ring = makePath("ring", pts, true);
   ring.survey = survey;
+  ring.beat = beat;
+  ring.rejoin = rejoin;
   const node = vec([map.nodes[0].x, map.nodes[0].z]);
   const north = pts.reduce(
     (best, p, i) => (flat(p, node) < flat(pts[best], node) ? i : best),
@@ -104,7 +173,8 @@ export function roadNetwork(
     lift(points, profile.paths[edge.id]);
     return makePath(edge.id, points);
   });
-  // Junction nodes are level; the south one is off the ring.
+  // The roads slope through both bridge junctions as scanned. The south one's
+  // node is off the ring.
   const centers = map.nodes.map((node, i) => {
     const c = vec([node.x, node.z]);
     c.y =
@@ -114,7 +184,35 @@ export function roadNetwork(
     return c;
   });
   ring.slopes = surveySlopes(crossfalls(estimated, centers), survey);
+  const bypass = links.find(({ id }) => id === "bypass");
+  if (bypass) leave(ring, bypass);
   return { curve, ring, links, centers };
+}
+
+/**
+ * The bypass leaves the ring where the scan ends and the ring's own height is
+ * half an estimate: over its first points it eases off the ring's surface.
+ */
+function leave(ring: Path, link: Path) {
+  const COUNT = 8;
+  link.pts.slice(0, COUNT).forEach((p, i) => {
+    const k = ring.pts.reduce(
+      (best, q, j) => (flat(q, p) < flat(ring.pts[best], p) ? j : best),
+      0,
+    );
+    const q = ring.pts[k],
+      slope = ring.slopes![k],
+      own = link.slopes![i];
+    const w = (p.x - q.x) * ring.side[k].x + (p.z - q.z) * ring.side[k].z,
+      t = T.MathUtils.smoothstep(i, 0, COUNT);
+    p.y = T.MathUtils.lerp(q.y + rise(slope, w), p.y, t);
+    // On its left the ring falls by its lean less its crown.
+    own.superelevationPercent = T.MathUtils.lerp(
+      slope.superelevationPercent - slope.crownPercent,
+      own.superelevationPercent,
+      t,
+    );
+  });
 }
 
 /** The nearest of a set of points, quick to ask for many nearby places. */
@@ -332,8 +430,7 @@ export function groundModel(
     for (const node of nodes) {
       const k = Math.max(0, Math.hypot(x - node.x, z - node.z) - PAD);
       if (k < d && Math.abs(node.y - y) < 1) {
-        d = k;
-        y = node.y;
+        d = k; // the roads slope through it, so the height stays theirs
       }
     }
     return { distance: d, y };
@@ -360,6 +457,11 @@ export function groundModel(
         );
         return Math.hypot(x - ax - u * t, z - az - v * t) < 5;
       }));
+  // The north junction's paving and walk, where the bridge meets the ring.
+  const north =
+    bridge && paths[0].northStation !== undefined
+      ? northGround(paths)
+      : undefined;
   /** The ring's surveyed cross profile at a place. */
   const onRing = (x: number, z: number, reach: number) => {
     const { point } = road(x, z, reach);
@@ -424,11 +526,15 @@ export function groundModel(
     const over = deck(x, z);
     if (over.point) y = Math.min(y, over.point.path.pts[over.point.i].y - 0.6);
     if (near && bySouth(x, z)) y = Math.min(y, near.y - 0.1);
+    const laid = north?.under(x, z);
+    if (laid !== undefined) y = Math.min(y, laid - 0.3);
     return y;
   }
 
   /** What a walker stands on: the deck, the road or the ground. */
   function surface(p: T.Vector3) {
+    const laid = north?.top(p.x, p.z);
+    if (laid !== undefined) return laid;
     const on = bridge && deckAt(p, bridge);
     if (on !== undefined) return on;
     const walk = onRing(p.x, p.z, WALKS[0] + 1);
@@ -486,13 +592,58 @@ function connectRows(
   }
 }
 
+/** Asks a surface for its height at a place, undefined off it. */
+function surfaceAt(slab: T.BufferGeometry) {
+  const p = slab.getAttribute("position").array,
+    index = slab.index!.array,
+    size = 8;
+  // The triangles over each square of the map.
+  const cells = new Map<number, number[]>();
+  const cell = (x: number, z: number) =>
+    Math.floor(x / size) * 100000 + Math.floor(z / size);
+  for (let k = 0; k < index.length; k += 3) {
+    const [a, b, c] = [index[k] * 3, index[k + 1] * 3, index[k + 2] * 3];
+    const low = (o: number) => Math.min(p[a + o], p[b + o], p[c + o]),
+      high = (o: number) => Math.max(p[a + o], p[b + o], p[c + o]);
+    for (let x = Math.floor(low(0) / size); x <= high(0) / size; x++)
+      for (let z = Math.floor(low(2) / size); z <= high(2) / size; z++) {
+        const key = x * 100000 + z;
+        if (!cells.has(key)) cells.set(key, []);
+        cells.get(key)!.push(a, b, c);
+      }
+  }
+  return (x: number, z: number) => {
+    const over = cells.get(cell(x, z));
+    if (!over) return undefined;
+    for (let k = 0; k < over.length; k += 3) {
+      const a = over[k],
+        b = over[k + 1],
+        c = over[k + 2];
+      const u = p[b] - p[a],
+        v = p[b + 2] - p[a + 2],
+        s = p[c] - p[a],
+        t = p[c + 2] - p[a + 2],
+        d = u * t - v * s;
+      if (!d) continue;
+      const m = ((x - p[a]) * t - (z - p[a + 2]) * s) / d,
+        n = ((z - p[a + 2]) * u - (x - p[a]) * v) / d;
+      if (m >= 0 && n >= 0 && m + n <= 1)
+        return p[a + 1] * (1 - m - n) + p[b + 1] * m + p[c + 1] * n;
+    }
+  };
+}
+
 /**
  * How far to each side of every path point its level strip may reach: 10 m,
  * but never over another road at a different height, where it would stand as
  * an invisible step. Where it stops short for that reason, `ramp` slopes it to
  * the other road's edge, so a wheel over the kerb cannot hang the car up.
  */
-function reaches(paths: Path[], others: Path[]) {
+function reaches(
+  paths: Path[],
+  others: Path[],
+  pavings: ReturnType<typeof surfaceAt>[] = [], // wide junction surfaces
+) {
   type Piece = { a: T.Vector3; b: T.Vector3; path: Path; i: number };
   const cells = new Map<string, Piece[]>();
   for (const path of [...paths, ...others]) {
@@ -523,11 +674,32 @@ function reaches(paths: Path[], others: Path[]) {
             )
               near.push(piece);
           }
+      const { side } = path;
+      const beside = pavings.filter((paving) =>
+        [-9, -5, 0, 5, 9].some(
+          (w) => paving(p.x + side[k].x * w, p.z + side[k].z * w) !== undefined,
+        ),
+      );
       return [-1, 1].map((sign) => {
         const step = 0.25;
         // The other road lying under or over a place `w` out, with `margin`.
         const other = (w: number, margin: number) => {
           const q = p.clone().addScaledVector(path.side[k], w * sign);
+          // Also a row's length on and back, as the strip is straight between.
+          for (const paving of beside)
+            for (const on of [0, -3, 3]) {
+              const y = paving(
+                q.x - path.side[k].z * on,
+                q.z + path.side[k].x * on,
+              );
+              // The verge goes on at the road's own tilt.
+              const own = p.y + rise(path.slopes?.[k], w * sign);
+              if (
+                y !== undefined &&
+                Math.max(Math.abs(y - p.y), Math.abs(y - own)) > 0.04
+              )
+                return y;
+            }
           for (const { a, b, path: road, i } of near) {
             const x = b.x - a.x,
               z = b.z - a.z;
@@ -539,20 +711,16 @@ function reaches(paths: Path[], others: Path[]) {
               ),
             );
             const d = Math.hypot(q.x - a.x - x * t, q.z - a.z - z * t);
-            // The north approach is wider than the deck, for its turning lane.
-            const [nx, nz] = northAt(0, 0);
             const side = (q.x - a.x) * z - (q.z - a.z) * x >= 0 ? 1 : -1;
             const bridge = road.id === "bridge";
             const next = (i + 1) % road.pts.length;
-            const wide =
-              Math.abs(
-                T.MathUtils.lerp(
-                  roadEdge(road, i, side, bridge),
-                  roadEdge(road, next, side, bridge),
-                  t,
-                ),
-              ) +
-              (bridge ? northShift(Math.hypot(q.x - nx, q.z - nz)) * 1.15 : 0);
+            const wide = Math.abs(
+              T.MathUtils.lerp(
+                roadEdge(road, i, side, bridge),
+                roadEdge(road, next, side, bridge),
+                t,
+              ),
+            );
             const y = a.y + (b.y - a.y) * t;
             if (d < wide + margin && Math.abs(y - p.y) > 0.04) return y;
           }
@@ -576,58 +744,6 @@ function reaches(paths: Path[], others: Path[]) {
 }
 
 /**
- * Ground to drive on in the corner between the north bridge approach and the
- * ring, which closes in on it. The approach has its deck collider only, and the
- * ring's level strip ends 10 m out, half a metre higher: this ramps from the
- * one to the other, so a wheel off the road neither drops through the drawn
- * ground nor catches on a step.
- */
-export function cornerSlab(bridge: T.Vector3[], ring: T.Vector3[]) {
-  const nearest = (pts: T.Vector3[], x: number, z: number) =>
-    pts.reduce((best, p) =>
-      Math.hypot(p.x - x, p.z - z) < Math.hypot(best.x - x, best.z - z)
-        ? p
-        : best,
-    );
-  const near = ring.filter((p) => Math.hypot(p.x - 1570, p.z - 575) < 150);
-  const position: number[] = [],
-    index: number[] = [];
-  const DOWN = 37,
-    ACROSS = 20;
-  for (let i = 0; i <= DOWN; i++) {
-    const d = 22 + i * 2,
-      edge = 3.8 + northShift(d);
-    // Where the ring's strip begins, going out from the approach.
-    let top = edge + 1;
-    while (top < 12) {
-      const [x, z] = northAt(d, top);
-      const q = nearest(near, x, z);
-      if (Math.hypot(q.x - x, q.z - z) < 10) break;
-      top += 0.25;
-    }
-    for (let k = 0; k <= ACROSS; k++) {
-      const w = edge - 0.4 + ((12.4 - edge) * k) / ACROSS;
-      const [x, z] = northAt(d, w);
-      const low = nearest(bridge, x, z).y,
-        high = Math.max(low, nearest(near, x, z).y);
-      // Fading out at the far end, where the strips alone make a gentle rise.
-      const s =
-        T.MathUtils.clamp((w - edge) / (top - edge), 0, 1) *
-        T.MathUtils.clamp((94 - d) / 24, 0, 1);
-      position.push(x, low + (high - low) * s, z);
-      if (!i || !k) continue;
-      const a = i * (ACROSS + 1) + k,
-        b = a - ACROSS - 1;
-      index.push(a, b, b - 1, a, b - 1, a - 1);
-    }
-  }
-  const g = new T.BufferGeometry();
-  g.setAttribute("position", new T.Float32BufferAttribute(position, 3));
-  g.setIndex(index);
-  return g;
-}
-
-/**
  * Collision surfaces that carry the car: a banked strip along each road and a
  * disc at each junction.
  */
@@ -640,7 +756,15 @@ export function roadColliders(
   const vertices: number[] = [],
     triangles: number[] = [];
   const push = (p: T.Vector3) => vertices.push(p.x, p.y, p.z) / 3 - 1;
-  const reach = reaches(paths, others);
+  // The roads tilt and climb away from the bridge junctions' paving, so their
+  // verges stop short of it.
+  const pavings = slabs
+    .filter((slab) => !slab.userData.unseen)
+    .map(surfaceAt)
+    .filter((paving) =>
+      nodes.some((node) => paving(node.x, node.z) !== undefined),
+    );
+  const reach = reaches(paths, others, pavings);
   for (const [k, path] of paths.entries()) {
     const { pts, side, closed } = path;
     const base = vertices.length / 3;
@@ -693,7 +817,7 @@ export function roadColliders(
       for (const name of ["left", "right"] as const) {
         const base = vertices.length / 3;
         let count = 0;
-        const stations = stationsOf(stretch);
+        const stations = sideStations(path, stretch);
         for (const s of stations) {
           const place = placeAt(path, stretch, s);
           const row = Object.values(sideNodes(path, place, name));
@@ -740,32 +864,34 @@ export function roadColliders(
         }
       }
   for (const node of nodes) {
-    // Just under the road strips, to fill the corners between them.
-    const centre = push(new T.Vector3(node.x, node.y - 0.01, node.z));
-    // It draws back from the deck where that lies at another height.
-    const onDeck = (p: T.Vector3) =>
-      others.some((road) =>
-        road.pts.some((q, i) => {
-          const [nx, nz] = northAt(0, 0);
-          const wide =
-            Math.max(-roadEdge(road, i, -1, true), roadEdge(road, i, 1, true)) +
-            northShift(Math.hypot(q.x - nx, q.z - nz));
-          return flat(p, q) < wide + 0.5 && Math.abs(q.y - node.y) > 0.12;
-        }),
+    // Just under the road strips, to fill the corners between them. The north
+    // junction and the slip end beside it are paved right across.
+    if (node !== nodes[1]) continue;
+    // The roads slope through the south junction, so this follows them.
+    const near = [...paths, ...others].flatMap((path) =>
+      path.pts.filter((p) => flat(p, node) < 40),
+    );
+    const at = (r: number, k: number) => {
+      const p = new T.Vector3(
+        node.x + r * Math.cos((k * Math.PI) / 12),
+        Infinity,
+        node.z + r * Math.sin((k * Math.PI) / 12),
       );
-    const rim = Array.from({ length: 24 }, (_, k) => {
-      const a = (k * Math.PI) / 12;
-      let r = 21;
-      const at = () =>
-        new T.Vector3(
-          node.x + r * Math.cos(a),
-          node.y - 0.01,
-          node.z + r * Math.sin(a),
-        );
-      while (r > 6 && onDeck(at())) r -= 0.5;
-      return push(at());
-    });
-    rim.forEach((a, k) => triangles.push(centre, rim[(k + 1) % 24], a));
+      const nearest = Math.min(...near.map((q) => flat(p, q)));
+      for (const q of near)
+        if (flat(p, q) < nearest + 4) p.y = Math.min(p.y, q.y - 0.05);
+      return push(p);
+    };
+    let inner = Array.from({ length: 24 }, () => -1).fill(at(0, 0));
+    for (const r of [5.25, 10.5, 15.75, 21]) {
+      const rim = inner.map((_, k) => at(r, k));
+      rim.forEach((a, k) => {
+        const l = (k + 1) % 24;
+        triangles.push(inner[k], rim[l], a);
+        if (r > 5.25) triangles.push(inner[k], inner[l], rim[l]);
+      });
+      inner = rim;
+    }
   }
   for (const slab of slabs) {
     const base = vertices.length / 3,

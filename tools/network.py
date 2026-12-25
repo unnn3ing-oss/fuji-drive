@@ -19,12 +19,13 @@ for file in glob.glob(sys.argv[1] + "/osm*"):
             ways[e.get("id")] = [n.get("ref") for n in e.findall("nd")]
 
 # OSM runs the north junction's one-way legs a few metres off the road as
-# surveyed: these follow the centrelines and kerbs of the GSI vector map.
-# The ring between the signal and the slip end, the right turn into the slip,
-# and the bypass from where it leaves the OSM line.
+# surveyed. The ring between the signal and the slip end follows the centrelines
+# and kerbs of the GSI vector map; the right turn into the slip and the bypass
+# run down the middle of their lanes in the road scan (the lanes `slip` and
+# `bypass` of src/road-data/north-junction.json, a point every 3 or 6 m).
 LEG = [[1620.2, 548], [1623.3, 554.5], [1624.2, 560.5], [1624.0, 566.2], [1622.5, 571.5], [1619.0, 575.2], [1615.2, 578.0]]
-SLIP = [[1622.2, 543.6], [1628.2, 545.6], [1632.4, 550.3], [1634.8, 555.6], [1635.9, 561.6], [1634.6, 567.4], [1630.6, 572.6], [1624.2, 576.4], [1617, 579.6]]
-BYPASS = [[1654.8, 522.0], [1648.6, 540.0], [1644.6, 550.0], [1641.8, 557.0], [1640.6, 564.0], [1637.2, 569.3], [1631.2, 573.0], [1624.2, 576.4], [1617, 579.6]]
+SLIP = [[1620.6, 541.6], [1624.8, 543.2], [1628.5, 545.6], [1630.8, 547.5], [1632.9, 549.7], [1634.3, 552.3], [1635, 555.2], [1635.2, 558.2], [1635, 561], [1633.4, 567.1], [1629.3, 571.6], [1624.7, 575.4], [1619.7, 578.7], [1614.7, 582]]
+BYPASS = [[1709.9, 425.8], [1706.3, 430.6], [1702.8, 435.5], [1699.5, 440.5], [1696.2, 445.5], [1692.9, 450.5], [1689.7, 455.6], [1686.5, 460.6], [1683.2, 465.7], [1680, 470.8], [1676.8, 475.8], [1673.6, 480.9], [1670.4, 486], [1667.2, 491], [1664.3, 496.3], [1661.8, 501.7], [1659.8, 507.4], [1658, 513.1], [1656, 518.8], [1653.9, 524.4], [1652.1, 530.1], [1650.1, 535.8], [1648.1, 541.4], [1646.1, 547.1], [1643.8, 552.6], [1641, 557.9], [1637.5, 562.8], [1633.4, 567.1], [1629.3, 571.6], [1624.7, 575.4], [1619.7, 578.7], [1614.7, 582]]
 # The S-bend of old Route 21 by the museum of art, from the museum's signal to
 # Route 137: OSM ways 92868930, 1071372766 and 877534456, both carriageways'
 # places where they are divided. Three points were put between to keep the count.
@@ -59,11 +60,14 @@ if SOUTH_CURVE[0] not in bridge:
     bridge = bridge[:-1] + SOUTH_CURVE + [south]
 road[road.index(north) + 1 : road.index(slip_end)] = LEG
 a, b = road.index(MUSEUM[0]), road.index(MUSEUM[-1])
+# What the bend replaces is kept: the ring's points outside it are still spaced
+# along the old line (src/elevation.ts), so nothing beside them moves.
+paced = world.get("paced")
 if road[a : b + 1] != MUSEUM:
     assert b - a + 1 == len(MUSEUM), "the counts below hang on it"
+    paced = {"from": a, "points": road[a : b + 1]}
     road[a : b + 1] = MUSEUM
-bypass = way("109405226")
-bypass = bypass[: bypass.index([1657.3, 514.6]) + 1] + BYPASS + [slip_end]
+bypass = BYPASS + [slip_end]
 
 
 def along(points, distance):
@@ -83,6 +87,7 @@ beyond = way("26186122")
 stub = along(beyond[beyond.index(south) :], 40)
 world.update(
     road=road,
+    paced=paced,
     bridge=bridge,
     abutments=[way("26186130")[0], way("26186130")[-1]],
     nodes=[

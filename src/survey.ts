@@ -114,6 +114,21 @@ export function stationsOf(stretch: Stretch) {
   return [...Array(Math.floor(total) + 1).keys(), total];
 }
 
+/** Where the sides of a surveyed road are cut across: every metre, and at the
+ * ring's own points, where the paving's edge turns. A walk laid straight past
+ * one leaves a sliver open beside it. */
+export function sideStations(path: Path, stretch: Stretch) {
+  const total = lengthOf(stretch);
+  return [
+    ...stationsOf(stretch),
+    ...path.survey!.rows.flatMap((row) =>
+      row?.stretch === stretch && row.s > 0 && row.s < total ? [row.s] : [],
+    ),
+  ]
+    .sort((a, b) => a - b)
+    .filter((s, i, all) => !i || s - all[i - 1] > 0.02);
+}
+
 /** Values of a table at s, whose key column is evenly rising. */
 function sample(rows: number[][], s: number, key: number | undefined) {
   const at = (i: number) => (key === undefined ? i : rows[i][key]);
@@ -423,6 +438,29 @@ export function onSurvey(
     q = path.pts[j].clone().addScaledVector(path.side[j], w);
   p.lerp(q, t);
   p.y = lerp(path.pts[i].y, path.pts[j].y, t) + y;
+  return p;
+}
+
+/**
+ * As `onSurvey`, for paint: the ring's points are 3 m apart, and a line laid
+ * straight from one to the next shows each of them on a bend. This follows the
+ * curve through them, at most a few centimetres off the chord.
+ */
+export function onSurveyCurve(path: Path, place: Place, w: number) {
+  const { i, j, t } = place,
+    n = path.pts.length;
+  const p = onSurvey(path, place, w, 0);
+  const a = path.pts[(i - 1 + n) % n],
+    b = path.pts[i],
+    c = path.pts[j],
+    d = path.pts[(j + 1) % n];
+  // Catmull-Rom less the chord itself.
+  const bow = (k: "x" | "z") => {
+    const ends = ((1 - t) * (c[k] - a[k]) - t * (d[k] - b[k])) / 2;
+    return t * (1 - t) * (ends - (c[k] - b[k]) * (1 - 2 * t));
+  };
+  p.x += bow("x");
+  p.z += bow("z");
   return p;
 }
 

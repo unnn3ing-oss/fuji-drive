@@ -42,25 +42,31 @@ CHROMIUM="$(node -p "require('playwright').chromium.executablePath()")" URL=http
 |---|---|
 | src/main.ts | 遊戲迴圈、輸入、音量、狀態、鏡面相機、光照與攝影。固定 60 Hz 模擬，畫面可降解析度，切到背景或開對話框暫停。 |
 | src/sun.ts、src/night.ts、src/stars.ts | 太陽位置（tools/check-sun.mjs）與入夜處理。不受光的 MeshBasicMaterial 在啟動時換成白天相同、入夜受光的材質；燈號等要設 userData.glow（或 toneMapped: false），遠景網格設 userData.far。之後新增的不受光材質須在 nightfall() 之前建立。 |
+| src/lamps.ts、tools/check-lamps.mjs、tools/night.mjs | 夜間燈光。燈只存座標、朝向與光型名稱（`LampField.install()`），每幀挑最近幾盞（`BUDGETS`，經濟畫質減少 AI 車燈）送進同一個光源節點，所有受光材質自動計算；新光型加在 `PATTERNS`。左右頭燈合成一盞（`spread`）。車艙材質以 `shelter()` 排除，車艙新增材質須在該呼叫之前建立。光無遮蔽、無高光；角度與亮度為推估。AI 方向燈是 traffic.ts 車道上的區段（`signals`，單位公尺，負值表示進入該車道之前），白天也會閃。 |
 | src/menu.ts、src/touch.ts | 開始畫面與手機觸控。觸控走既有的鍵盤與轉向輸入。截圖或工具腳本要跳過開始畫面，網址加 `?autostart`。iOS Safari 與實機效能未驗證。 |
 | src/car.ts、src/cockpit.ts | Rapier 射線懸吊、車體、共用車艙、儀表與鏡座。車頭朝局部 −Z，右側為 +X。避免重複的前柱或寬度超過車門的內裝。兩側鏡需留在 A 柱底部，不能用長外伸桿補視角。 |
 | src/vehicles.ts | 四款車外型（玩家高模、AI 低模）。不放任何廠徽、車名。換車會重新載入頁面。車艙共用，尚未依車款分開。 |
 | src/rules.ts、src/markings.ts | 號誌、斑馬線、速限、超車禁止路段的座標，以及日本制式標線與標誌的畫法。只放有資料依據的項目；黃實線範圍為航照推定。 |
 | src/world.ts、src/roadside.ts、src/coast.ts | 封閉環線、道路與標線、植被與房屋分區、北岸設施。橫臂和線段共用接點。道路封口需要額外 UV 行。 |
 | src/scenery.ts、src/hills.ts | 沿線 6 座隧道（含碰撞）、大橋北端步道與欄杆；沿湖山體依 DEM 重建（15 m 網格，靠路切成草坡）。地形模組把湖周壓平，只有這裡補回高度。建置在主執行緒，改查詢方式前先量時間。隧道位置依 OSM，尺寸為估計。 |
-| src/elevation.ts、src/ground.ts、tools/elevation.py | 道路高低差。public/profile.json 是各路段沿弧長的實測標高，public/ground.bin 是道路周邊 15 m 地面格點（皆由 tools/elevation.py 從 GSI 圖磚產生，參數是圖磚快取目錄）。地面是一張無重疊的四分樹網格，近路加密；路塹一律是草坡，由地形推生成的擋土牆已移除（沿線實際擋土牆未查證）。改高度函式後跑 tools/check-profile.mjs（蓋住路面、破洞、裂縫、碎三角、坡度）。改道路、路口或碰撞後跑 tools/check-collision.mjs（碰撞面與路面高度一致、路口無破洞、路口轉向實車模擬）。 |
-| src/south.ts | 大橋南端路口：路口內標線、護欄、石牆、號誌桿（靜態）、標誌與轉角建物。建物輪廓依 OSM，其餘依 2024-10 街景與航照估計。路口座標（rules.ts 的 SOUTH）描自山梨縣車載掃描（MMS 08LE8519，座標系同遊戲），改標線先看該掃描的地面反射強度俯視圖，不要用街景目測。 |
-| src/north.ts、src/furniture.ts | 大橋北端路口設施、山側擋土牆（街景估計）；furniture.ts 是兩端路口共用的建模小工具。 |
-| src/northpaint.ts、tools/check-paint.mjs | 大橋北端路口的標線全部定義在這裡。改標線或車道後跑 check-paint（實線交叉重疊、白橘重疊、標線壓車道、引導線端點）。分隔島輪廓參考 GSI 向量圖磚道路緣；標線形狀依街景照片估計。分流島、大島西南側、湖側路緣與實測仍差數公尺。 |
+| src/elevation.ts、src/ground.ts、tools/elevation.py | 道路高低差。public/profile.json 是各路段沿弧長的實測標高，public/ground.bin 是道路周邊 15 m 地面格點（皆由 tools/elevation.py 從 GSI 圖磚產生，參數是圖磚快取目錄）。地面是一張無重疊的四分樹網格，近路加密；路塹一律是草坡，由地形推生成的擋土牆已移除（沿線實際擋土牆未查證）。大橋南端路口、整段橋面與南引道改用車載掃描高度（見下一列）。改高度函式後跑 tools/check-profile.mjs（蓋住路面、破洞、裂縫、碎三角、坡度）。改道路、路口或碰撞後跑 tools/check-collision.mjs（碰撞面與路面高度一致、路口無破洞、路口轉向實車模擬）。 |
+| tools/survey-traces/south-heights.json、tools/survey_heights.py、src/road-data/south-crossfall.json、tools/check-south.mjs | 大橋南端與橋面的實測高度：每約 3 m 一處、橫向 9 個讀數，直接讀自山梨縣 MMS（08LE8519、8509、8600、7690）。elevation.py 由此產生 profile.json 的對應路段與南端橫坡 south-crossfall.json，兩者都不要手改。環線只在節點兩側約 45 m 內看得到路面；45–125 m 為推定（GSI 雷射標高圖磚輕度平滑，重疊處與掃描差 0.06 m 內），再接回平滑輪廓。大橋北端前 90 m 仍依圖磚，90–125 m 漸變。南端路口不是水平面，節點高度只用於引道端點。check-south 檢查遊戲路面與掃描差 0.1 m 內、縱坡突變、實車模擬的垂直加速度；tools/drive.mjs 是它與 check-collision 共用的實車模擬。 |
+| src/south.ts | 大橋南端路口：路口內標線、護欄、石牆、號誌桿（靜態）、標誌與轉角建物。建物輪廓依 OSM，其餘依 2024-10 街景與航照估計。路口座標（rules.ts 的 SOUTH）描自山梨縣車載掃描（MMS 08LE8519，座標系同遊戲），改標線先看該掃描的地面反射強度俯視圖，不要用街景目測。斑馬線以南約 25 m 的路面與標線在 SOUTH.beyond，同樣描自該掃描；再往南未建置。 |
+| src/north.ts、src/furniture.ts | 大橋北端路口的設施：湖側步道（一條連續、只有一道欄杆）、轉角廣場、山側擋土牆、燈柱、標誌。位置與高度讀自車載掃描，桿件尺寸、欄杆柱距與顏色為估計，方向標誌板掛在湖側號誌桿上是推定。furniture.ts 是兩端路口共用的建模小工具。桿件、標誌、圍籬放進 `kit.props`，離整組外框超過樹木房屋的顯示距離就不畫，房屋、柳樹等較大的物件（`finish()` 的 big 參數）則為兩倍距離（長焦鏡頭會等比放遠）；鋪面、擋土牆與土坡（lasting 參數）和電線一直顯示。 |
+| src/northdata.ts、src/road-data/north-junction.json、tools/north_trace.py | 大橋北端路口的描繪資料：實線、島、路緣、步道、號誌桿位置、車道中線。JSON 由 north_trace.py 依 tools/survey-traces/north-guides.json 的引導點從掃描的反射強度與高度產生，不要手改；要改就改引導點再重跑。描繪範圍約為節點往東北 147 m、往西南 174 m、往大橋 165 m，各端再約 20 m 漸變回推定道路。bypassLeft 線磨損嚴重，只取走勢。山側鋪面止於外側線外約 1 m 的排水溝，溝與擋土牆之間在掃描中是土面與低矮植被，以草地表示。山側 (1700–1712, 424–447) 有圍籬場地，未建置。跑完一定要接著跑 north_paint.py（會補回 shapes）。 |
+| tools/north_paint.py、tools/survey-traces/north-paint.json | 箭頭、文字、山形導引、導流帶斜線與虛線。種類與大略位置人工判讀，位置、方向、大小由樣板對齊掃描亮度求得，外形一律是乾淨樣板，不取掃描輪廓。標 worn 的是磨損到只剩痕跡者，畫成灰色並壓在實線之下。被車輛遮住的山形由前後內插。 |
+| src/northpaint.ts、tools/check-paint.mjs | 把描繪資料整理成可畫的線段與形狀。改標線或車道後跑 check-paint。掃描顯示白線緊貼磨損的橘線，故白橘間隔的下限依實測放寬。也檢查形狀的種類、尺寸、直角與彼此重疊；引導線端點的缺口逐端比對實測值。 |
+| tools/check-lanes.mjs | AI 車道每公尺的轉向不得超過車輛能力（含車道接點，防止原地掉頭），車身不得壓實線、導流帶、島或中央線，並模擬 15 分鐘確認停在停止線前、不闖紅燈。可傳入 {車道: [[x, z]…]} 的 JSON 檢查別組車道。環線有四處 OSM 折角比車輛最小轉彎半徑還急，列出但不判定。 |
+| tools/check-visual.mjs、tools/scene.mjs | 在 Node 建出整個場景，檢查北端路口肉眼可見的瑕疵：路緣壓線、兩個鋪面重疊閃爍、雙欄杆、步道斷開或高低差、鋸齒線、標線互相重疊、鋪面尖角、南端斑馬線以南缺線、樹木位移、島上來源不明的物件。world.ts 在種完北端樹林後把亂數種子設回固定值，改北端樹林不會動到別處的樹。 |
 | tools/gsi.py | 把已下載的國土地理院向量圖磚（x-y.pbf）轉成遊戲座標，轉換方式同 world.py；本身不下載。不要用經緯度近似式換算。 |
-| src/route137.ts | 北端路口東北方的國道 137 號：第二車道、路面字、擋土牆、攤販、標誌架。位置依街景照片與航照估計。 |
+| src/route137.ts | 北端路口東北方的國道 137 號：第二車道、路面字、擋土牆、攤販、標誌架。位置依街景照片與航照估計；距節點約 205 m 以內的標線依掃描。橘色車道線 165–190 m 間漸磨損，白虛線在掃描中約 233 m 才再清楚出現，遊戲從 193 m 畫起。「富士吉田」比實際近約 21 m，因遊戲的左車道較短。 |
 | src/roadpaint.ts | 日本道路標線幾何（虛實線、接合、導流帶、停止線、斑馬線、箭頭）。尺寸依二手資料，未對照標識令原圖；目前只有路口實線與引導線使用。 |
 | src/survey.ts、src/road-data/ring-survey.json | 依山梨縣車載掃描（MMS）重建的環湖路段，目前只有頂點 500–527（約 340 m）。s 為沿中心線的公尺數，w 為向左的公尺數；兩端各 15 m 漸變回推定道路。`riseAt` 同時供路面、碰撞、步行與地面使用，不要另寫高度。JSON 由 tools/survey_trace.py 產生，不要手改；看不到而推定的項目記在 evidence 與 seen。 |
 | src/sidewalks.ts | 該路段的側溝、緣石、人行道、植栽帶、岔路口與標線的形狀，材質在 world.ts。植栽帶的土面高度與被灌木遮住的緣石高度為推定。 |
 | tools/check-survey.mjs、tools/survey_sections.py | 改測量路段後必跑（已含在 npm test）。除了比對追描資料，也比對直接從點雲讀出的 30 個橫斷面（tools/survey-traces/old-r21-sections.json），可抓出追描錯誤。新增路段時要另外補橫斷面。原始點雲不進版控。資料檔目前打包進主程式（340 m 約 60 kB），擴到更多路段前要改成另外載入。 |
 | src/tunnels.ts | 隧道洞口座標。tools/elevation.py 有同一份清單，需同步修改。 |
 | src/network.ts、src/junction.ts、tools/network.py | 橋面標高、道路查詢與重置容許值、路口鋪面與導流線。network.py 只改寫 world.json 兩端路口，需傳入 OSM 區塊目錄。 |
-| src/bridge.ts、src/traffic.ts | 升高橋面、橋墩、護欄、號誌與雙向環湖車流。車流走車道圖（traffic.ts）：南向直行走左轉專用匝道，轉上大橋的車走路口；大橋往南走小匝道。車輛索引按環線每約 3 m 一點換算，變更取樣密度需一起修改速度與停車距離。橋面不可首尾相接。 |
+| src/bridge.ts、src/traffic.ts | 升高橋面、橋墩、護欄、號誌與雙向環湖車流。車流走車道圖（traffic.ts），兩端路口的車道沿描繪的車道中線（northdata.ts 的 lanes、rules.ts 的 SOUTH.bridgeLanes 與 ringLanes），停在描繪的停止線前；小匝道先完全停住再讓行。南端號誌燈與 AI 同週期，時相為推定。車輛索引按環線每約 3 m 一點換算，變更取樣密度需一起修改速度與停車距離。橋面不可首尾相接。 |
 | src/worker.ts、src/terrain.ts | 背景讀取 world.json 和 dem.bin。地圖 X 向東，Y 向上，Z 向南，單位為公尺。標高為 801 × 801 小端序 uint16。 |
 | src/photo.ts | PNG 下載和 IndexedDB。本機照片依網頁來源隔離，localhost 與 GitHub Pages 不共用。 |
 | src/bench.ts、src/comparison.ts | 獨立合成效能測試。Babylon.js 是比較用途，實際遊戲走 Three.js。 |
@@ -73,7 +79,7 @@ CHROMIUM="$(node -p "require('playwright').chromium.executablePath()")" URL=http
 - `src/roadpaint.ts` 由規範資料取得共用標線樣式，`pathLine()` 沿橫斷面定位並以實際平面長度切分虛線，遮蔽的路口區段也會累計虛線相位。環湖主線、大橋和國道 137 號北段共用標線引擎，斑馬線、箭頭和菱形尺寸共用資料。實景路口的特殊導流形狀仍依專門模組，AI 號誌停車位置仍採原路口資料。
 - Phase 4 已整合國道 137 號北段。從大橋北路口往東北量距，112–262 m 為全寬段，262–292 m 漸縮。鋪面、碰撞與外側線共用 `route137Section()`，尺寸沿用遊戲資料，未經現地量測。環線依平面里程判定車道，漸變區不算完整車道。AI 往富士吉田會在 292–262 m 間逐步移入左側附加車道，再接入支道；往大橋留在內側，對向維持原車道。
 
-- Phase 5 的 `src/crossfall.ts` 依環線平面曲率估算超高，採約 30 m 的弦段及前後各約 30 m 的加權平滑。直線採雙向 2% 橫坡，彎道逐步轉為向彎內傾斜，超高上限 4%。這是遊戲推估，沒有逐段實測。大橋採雙向橫坡，橋頭、路口與短連接道保持橫向水平。正偏移朝左，正超高抬升左緣。玩家重置後由 Rapier 四輪懸吊決定姿態，AI 車體與碰撞箱共用插值側傾角。
+- Phase 5 的 `src/crossfall.ts` 依環線平面曲率估算超高，採約 30 m 的弦段及前後各約 30 m 的加權平滑。直線採雙向 2% 橫坡，彎道逐步轉為向彎內傾斜，超高上限 4%。這是遊戲推估，沒有逐段實測。大橋採雙向橫坡，橋頭、路口與短連接道保持橫向水平，南端路口例外，依車載掃描的實測橫坡。正偏移朝左，正超高抬升左緣。玩家重置後由 Rapier 四輪懸吊決定姿態，AI 車體與碰撞箱共用插值側傾角。
 - 併入 v0.5.0 時的取捨：南端路口保留車載掃描描出的幾何（rules.ts 的 SOUTH），規範尺寸不套用。橋面白色邊線走共用標線引擎，距南端節點 72 m 處截斷；橘色中央線仍是 bridgework.ts 的實例化網格 `centre-line`。貼著環線或橋面的新物件（停止線、護欄等）要加上橫坡高度（`rise()` 或 `roadHeight()`），test.mjs 會檢查停止線與湖側護欄。
 - 變更道路或標線時執行 `tools/check-standards.mjs`、`tools/check-network.mjs`、`tools/check-paint.mjs`、`tools/check-collision.mjs` 及完整 `npm test`。
 
@@ -87,7 +93,7 @@ CHROMIUM="$(node -p "require('playwright').chromium.executablePath()")" URL=http
 
 ## 尚未解決的風險
 
-- 地形在湖岸人工整平，鋪面是程式生成的深色透水柏油，號誌依日本慣例裝在路口對側（燈柱外形與時相未查證）。全線依 GSI 標高有高低差（環線約 832.6–842.2 m，起伏約 10 m，最大縱坡 7%），已平滑，非測量成果；隧道內為兩端洞口直線內插，路塹以草坡表示，實際擋土牆未查證、未建置。車輛只在道路兩側約 10 m 內有地面碰撞。大橋外觀依使用者提供的街景照片，橋墩間距、梁高、拱起量為目測推定；引道依標高圖磚，橋面兩端為實測橋台標高。橋上細部在 src/bridgework.ts。道路中心線和連通性來自 OSM，路寬、停車位置、號誌、速限、電桿與建物為示意，不能用於導航。更新 OSM 時需確認橋梁 way 26186130 和湖泊 relation 2313174 仍有效。
+- 地形在湖岸人工整平，鋪面是程式生成的深色透水柏油，號誌依日本慣例裝在路口對側（燈柱外形與時相未查證）。全線依 GSI 標高有高低差（環線約 832.6–842.2 m，起伏約 10 m，最大縱坡 7%，大橋南端東南側依掃描為 7.8%），已平滑，非測量成果；隧道內為兩端洞口直線內插，路塹以草坡表示，實際擋土牆未查證、未建置。車輛只在道路兩側約 10 m 內有地面碰撞。大橋外觀依使用者提供的街景照片，橋墩間距與梁高為目測推定；橋面縱斷面（最高約 845.9 m）與南引道依車載掃描，北引道依標高圖磚。橋上細部在 src/bridgework.ts。道路中心線和連通性來自 OSM，路寬、停車位置、號誌、速限、電桿與建物為示意，不能用於導航。更新 OSM 時需確認橋梁 way 26186130 和湖泊 relation 2313174 仍有效。
 - AI 只在大橋北端轉彎，大橋南端盡頭以消失再出現處理。固定號誌週期與簡化跟車沒有完整路權、換道或事故處理。車開到道路周邊地面的盡頭（約離中心 8 m，路口 18 m）會原地停住，由玩家倒車；撞到 AI 車時兩車停住。任何情況都不把車傳送走（景點按鈕除外）。建物與樹木仍沒有碰撞。建物、樹木和多數路邊設施尚無碰撞。步行無完整角色碰撞。
 - 實機 Safari、Firefox、MacBook 長時間幀率、手把與 4K 相片仍需驗證。相簿無匯出全部或雲端備份。音效為合成引擎音。新裝置預設靜音，音量存 localStorage 的 fuji-volume。
 - 資料授權見 public/ATTRIBUTIONS.md，地理資料和素材不套用程式碼 MIT 授權。未採用 PLATEAU 城市模型，後續先重查富士河口湖町資料覆蓋與授權。

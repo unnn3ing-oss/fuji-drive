@@ -5,6 +5,7 @@
  */
 import * as T from "three/webgpu";
 import { diffuseColor, mix, uniform, vec3 } from "three/tsl";
+import { retro } from "./lamps";
 
 /** 1 by day, 0 once the sun is well down. */
 export const daylight = uniform(1);
@@ -55,6 +56,7 @@ export function nightfall(root: T.Object3D) {
       const material = mesh.userData.far ? new Far() : new Surface();
       for (const key of KEPT) (material as any)[key] = old[key];
       material.color.copy(old.color);
+      if (old.userData.retro) retro(material);
       made.set(old, (next = material));
     }
     mesh.material = next;

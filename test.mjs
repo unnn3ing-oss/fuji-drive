@@ -1,6 +1,7 @@
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 import { sweep } from "./tools/sweep.mjs";
+import { beamOnWall, lampsInLoop, signsInBeam } from "./tools/night.mjs";
 const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM || "/usr/bin/chromium",
   args: [
@@ -199,7 +200,47 @@ try {
       [],
       `${blocking.length} on the road`,
     );
-    assert.match(await page.locator("header").innerText(), /v0\.5\.2/);
+    // The low beam: a cut-off that rises a little on the left, on walls and cars alike.
+    const beam = await page.evaluate(beamOnWall);
+    console.log("low beam", beam);
+    assert.ok(beam.right.ratio >= 5, "no cut-off on the right");
+    assert.ok(beam.left.ratio >= 5, "no cut-off on the left");
+    assert.ok(Math.abs(beam.right.height + 0.3) < 0.1, "right cut-off height");
+    assert.ok(beam.left.height - beam.right.height > 0.5, "no climb");
+    assert.ok(beam.above > 0.05, "no stray light above the cut-off");
+    // The raised part on the left levels off: tree crowns are not lit, and
+    // the brightest light stays low instead of climbing with it.
+    assert.ok(beam.highLeft < 0.12, "lit high up on the left");
+    assert.ok(beam.farLeft.height < 1.1, "the left cut-off keeps climbing");
+    assert.ok(beam.wedge < 0.9, "brightest along the raised cut-off");
+    // White paint in the beam is bright, not burnt out.
+    assert.ok(beam.below > 0.5 && beam.below < 1.3, "white wall overexposed");
+    assert.ok(beam.car.ratio >= 5, "no cut-off on the oncoming car");
+    assert.equal(beam.sheltered, 0, "lamps outside light the cabin");
+    assert.equal(beam.cabin, true, "a cabin material is not sheltered");
+    // Sign faces send the light of the lamps back, also from above the
+    // cut-off; nothing glows without a lamp on it.
+    const signs = await page.evaluate(signsInBeam);
+    console.log("signs in the beam", JSON.stringify(signs));
+    assert.ok(signs.high.added[0] > 0.25, "sign dark above the cut-off");
+    assert.ok(signs.traffic.added[0] > 0.25, "sign dark in traffic's lamps");
+    assert.ok(signs.far.added[0] > 0.1, "sign dark at 60 m");
+    assert.ok(signs.card.added[0] < 0.1, "plain card lit like a sign");
+    assert.deepEqual(signs.away.added, [0, 0, 0], "sign glows by itself");
+    assert.ok(signs.aside.added[0] < 0.1, "bright from well aside");
+    // Not washed out: yellow stays yellow, and no face burns.
+    assert.ok(signs.near.added[0] > 4 * signs.near.added[2], "colour lost");
+    assert.ok(signs.faces >= 20, "a sign face is not retroreflective");
+    for (const f of signs.all) {
+      assert.ok(f.most > 0.25 && f.most < 1.2, "sign " + JSON.stringify(f));
+      assert.ok(f.close < 1.2, "washed out " + JSON.stringify(f));
+      assert.ok(!(f.back > 0.1), "back of a sign shines " + JSON.stringify(f));
+    }
+    // The same lamps where the game's own loop puts them.
+    const loop = await page.evaluate(lampsInLoop);
+    console.log("lamps in the loop", JSON.stringify(loop));
+    assert.deepEqual(loop.wrong, []);
+    assert.match(await page.locator("header").innerText(), /v0\.5\.6/);
     await page.screenshot({ path: "/tmp/drive.png" });
     assert.equal(await page.locator("#car option").count(), 4);
     await page.locator("#level").fill("24");
@@ -349,6 +390,37 @@ try {
       Math.max(...banked.lines) < 0.025 && banked.rail < 0.04,
       `off the banked road: ${JSON.stringify(banked)}`,
     );
+    // The furniture of the junctions goes when the car is far from them, and is
+    // back beside them. Their paving is always drawn.
+    const drawn = (x, z) =>
+      page.evaluate(
+        async ([x, z]) => {
+          const { scene, road, v, T } = window.__check;
+          v.reset(road.closest(new T.Vector3(x, 0, z)));
+          for (let k = 0; k < 3; k++)
+            await new Promise((resolve) => requestAnimationFrame(resolve));
+          const shown = [],
+            paving = [];
+          scene.traverse((o) => {
+            if (o.name === "junction-furniture") shown.push(o.visible);
+            if (road.slabs.includes(o.geometry)) {
+              let all = true;
+              for (let q = o; q; q = q.parent) all &&= q.visible;
+              paving.push(all);
+            }
+          });
+          return { shown, paving };
+        },
+        [x, z],
+      );
+    const [north, south] = await page.evaluate(() =>
+      window.__check.road.junctions.map((p) => [p.x, p.z]),
+    );
+    const far = await drawn(-1870, 2020);
+    assert.ok(far.shown.length >= 3 && !far.shown.some(Boolean));
+    assert.ok(far.paving.length > 0 && far.paving.every(Boolean));
+    for (const junction of [north, south])
+      assert.ok((await drawn(...junction)).shown.every(Boolean));
     // Driving off the road stops the car there: it is never carried back.
     const off = await page.evaluate(() => {
       const { v, road } = window.__check;

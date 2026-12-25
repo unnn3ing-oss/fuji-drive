@@ -12,9 +12,11 @@ import {
   lengthOf,
   nearSurvey,
   onSurvey,
+  onSurveyCurve,
   placeAt,
   riseAt,
   sideNodes,
+  sideStations,
   stationsOf,
   type Mouth,
   type SideName,
@@ -113,7 +115,7 @@ export function sidewalkGeometry(path: Path) {
   const GUTTER = 0.5; // metres wide, as in the scan
   const SKIRT = 0.6; // reaches below the ground beside a walk
   for (const { stretch } of path.survey?.runs ?? []) {
-    const stations = stationsOf(stretch);
+    const stations = sideStations(path, stretch);
     const drop = (v: Vertex, by = SKIRT): Vertex => ({
       p: v.p.clone().setY(v.p.y - by),
       u: v.u,
@@ -431,7 +433,7 @@ export function surveyPaint(path: Path) {
     // Through a join the paint keeps its place on the road, which runs off
     // the surveyed line there.
     const at = ([s, w]: number[]): Point => {
-      const { x, z } = onSurvey(path, placeAt(path, stretch, s), w, 0);
+      const { x, z } = onSurveyCurve(path, placeAt(path, stretch, s), w);
       return [x, z];
     };
     const along = (from: number, to: number, w: (s: number) => number) => {

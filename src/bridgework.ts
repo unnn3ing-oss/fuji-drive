@@ -1,11 +1,11 @@
 import { rise, roadRoll } from "./crossfall";
-import { northShift } from "./rules";
 // Everything on and under the deck, modelled after street photos of the real
 // bridge. Dimensions not visible in a source are estimates.
 import * as T from "three/webgpu";
+import { retro } from "./lamps";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { junctionAreas } from "./junction";
-import { HATCH, MOUTH } from "./northpaint";
+import { TRACED } from "./northdata";
 import { LINES, roadPaint } from "./roadpaint";
 import {
   flat,
@@ -131,8 +131,9 @@ export function furnish(
   const piers = [1, 2, 3, 4].map((k) => at[0] + ((at[1] - at[0]) * k) / 5);
   const supports = [at[0], ...piers, at[1]];
   // Both bridge junctions are wide: their own outlines replace deck and walks,
-  // which begin at the mouth.
-  const radii = [23.5, 34, 16];
+  // which begin at the mouth. The north one reaches to the abutment.
+  const mouth = TRACED.bridge.eased;
+  const radii = [flat(junctions[0], pts[mouth]) - 0.01, 34, 16];
   const clear = (i: number) =>
     !junctions.some((j, k) => flat(j, pts[i]) < radii[k]);
   const wet = (i: number) => inLake(pts[i].x, pts[i].z);
@@ -156,21 +157,18 @@ export function furnish(
     steel = lambert(0xdde5ee);
   // Beside the south junction the kerbs and walks move out around its
   // widened surface. The bridge's +side is the south-east.
-  const areas = junctionAreas(junctions[1]),
-    surfaces = [areas[2], areas[3]];
+  const surface = junctionAreas(junctions[1])[1];
   const moved = [-1, 1].map((sign) =>
     pts.map((p, i) => {
       const kerb = Math.abs(kerbAt(path, i, sign));
       let w = kerb;
-      if (flat(p, junctions[1]) < 90 || flat(p, junctions[0]) < 100)
+      if (flat(p, junctions[1]) < 90)
         while (
           w < 16 &&
-          surfaces.some((o) =>
-            inPolygon(
-              p.x + side[i].x * sign * w,
-              p.z + side[i].z * sign * w,
-              o,
-            ),
+          inPolygon(
+            p.x + side[i].x * sign * w,
+            p.z + side[i].z * sign * w,
+            surface,
           )
         )
           w += 0.1;
@@ -178,24 +176,12 @@ export function furnish(
     }),
   );
   const out = (i: number, sign: number) => moved[sign < 0 ? 0 : 1][i];
-  // Beside the widened north approach the hill side has a bare kerb and
-  // gravel: no footway and no fence.
-  const bare = (i: number, sign: number) =>
-    sign > 0 && flat(pts[i], junctions[0]) < 135;
   for (const sign of [-1, 1]) {
     const kerb = (i: number) => kerbAt(path, i, sign) + sign * out(i, sign);
     const deck = (i: number) =>
       roadEdge(path, i, sign, true) + sign * out(i, sign);
     const web = (i: number) => deck(i) - sign * 0.6;
-    add(
-      ribbon(
-        path,
-        (i) => clear(i) && !bare(i, sign),
-        [kerb, top(0.16)],
-        [deck, top(0.16)],
-      ),
-      paving,
-    );
+    add(ribbon(path, clear, [kerb, top(0.16)], [deck, top(0.16)]), paving);
     add(ribbon(path, clear, [kerb, top(0)], [kerb, top(0.16)]), stone);
     add(ribbon(path, raised, [deck, top(0.16)], [deck, top(-0.45)]), stone);
     // Girder web, set back under the slab: abutment walls where on land.
@@ -215,7 +201,6 @@ export function furnish(
   const lists = {
     orange: [] as T.Matrix4[],
     rail: [] as T.Matrix4[],
-    fence: [] as T.Matrix4[],
     post: [] as T.Matrix4[],
     band: [] as T.Matrix4[],
     pier: [] as T.Matrix4[],
@@ -260,15 +245,11 @@ export function furnish(
   const offset = (i: number, w: number) => roadPoint(path, i, w);
   const barriers = [];
 
-  // Approach widening is a site-specific offset; dimensions and road surface
-  // come from the same shared marking engine as the ring.
+  // Dimensions and road surface come from the same shared marking engine as the
+  // ring. The north junction has the lines as far as the abutment.
   const marking = roadPaint(() => 0, 0.025);
-  const shift = (i: number) => northShift(flat(junctions[0], pts[i]));
   const lineOpen = (i: number) =>
-    clear(i) &&
-    clear(i + 1) &&
-    flat(junctions[0], pts[i]) > MOUTH &&
-    flat(junctions[1], pts[i]) >= 72;
+    clear(i) && clear(i + 1) && i >= mouth && flat(junctions[1], pts[i]) >= 72;
   // Share of the segment from i that lies at least 72 m from the south node.
   const southPart = (i: number) => {
     const far = flat(junctions[1], pts[i]),
@@ -278,7 +259,7 @@ export function furnish(
   for (const sign of [-1, 1])
     marking.pathLine(
       path,
-      (i) => roadEdge(path, i, sign) - sign * 0.45 + (sign > 0 ? shift(i) : 0),
+      (i) => roadEdge(path, i, sign) - sign * 0.45,
       LINES.edge,
       lineOpen,
       southPart,
@@ -291,26 +272,23 @@ export function furnish(
       b = pts[i + 1];
     // Towards the south junction the paint stops exactly 72 m out, where the
     // traced lines take over (rules.ts).
-    const end = (p: T.Vector3, q: T.Vector3) =>
-      p.clone().lerp(q, southPart(i));
+    const end = (p: T.Vector3, q: T.Vector3) => p.clone().lerp(q, southPart(i));
     // Solid orange centre line, stopping at the north junction's mouth. Each
     // end takes its height from its own point of the deck.
-    if (flat(junctions[0], pts[i]) > MOUTH && flat(junctions[1], pts[i]) >= 72)
+    if (i >= mouth && flat(junctions[1], pts[i]) >= 72)
       beam(
-        offset(i, (laneDividerAt(path, i) ?? 0) + shift(i)),
+        offset(i, laneDividerAt(path, i) ?? 0),
         end(
-          offset(i, (laneDividerAt(path, i) ?? 0) + shift(i)),
-          offset(i + 1, (laneDividerAt(path, i + 1) ?? 0) + shift(i + 1)),
+          offset(i, laneDividerAt(path, i) ?? 0),
+          offset(i + 1, laneDividerAt(path, i + 1) ?? 0),
         ),
         0.024,
         0.3,
         0.01,
         lists.orange,
       );
-    // Flexible posts stand on it, outside the hatched ends.
-    const north = flat(junctions[0], a);
-    const widened = north < HATCH[1] - 1;
-    if (!widened && flat(junctions[1], a) >= 72) {
+    // Flexible posts stand on it. The scan shows none on the north approach.
+    if (flat(junctions[1], a) >= 72) {
       if (i % 3 === 0) {
         block(lists.post, a.clone().setY(a.y + 0.38), i, 0.1, 0.75, 0.1);
         for (const y of [0.6, 0.7])
@@ -319,13 +297,8 @@ export function furnish(
     }
     // Kerb collision: taller than the visible kerb so the car cannot mount it.
     for (const sign of [-1, 1]) {
-      // A little outside the kerb face, clear of the widened paving.
-      const spare = bare(i, sign) ? 0.25 : 0,
-        p = offset(i, kerbAt(path, i, sign) + sign * (out(i, sign) + spare)),
-        q = offset(
-          i + 1,
-          kerbAt(path, i + 1, sign) + sign * (out(i + 1, sign) + spare),
-        );
+      const p = offset(i, kerbAt(path, i, sign) + sign * out(i, sign)),
+        q = offset(i + 1, kerbAt(path, i + 1, sign) + sign * out(i + 1, sign));
       if (p.y - land[i] > 1) barriers.push(beam(p, q, 0.45, 0.001, 0.001, []));
     }
     // Girder stiffeners every third segment.
@@ -373,16 +346,7 @@ export function furnish(
     )) {
       // White parapet on the bridge only; a dark fence carries on south.
       const along = s[nearest(sign, a)];
-      if (along > at[1] || (sign > 0 && flat(a, junctions[0]) < 135)) continue;
-      // The northern approach has a dark two-rail fence instead.
-      if (along < at[0]) {
-        barriers.push(beam(a, b, 0.8, 0.1, 0.1, []));
-        beam(a, b, 0.95, 0.07, 0.07, lists.fence);
-        beam(a, b, 0.62, 0.07, 0.07, lists.fence);
-        const end = a.clone().add(forward.clone().multiplyScalar(0.09));
-        beam(a, end, 0.57, 0.09, 0.85, lists.fence);
-        continue;
-      }
+      if (along > at[1]) continue;
       barriers.push(beam(a, b, 0.8, 0.1, 0.1, []));
       beam(a, b, 1.14, 0.12, 0.11, lists.rail);
       beam(a, b, 0.86, 0.07, 0.07, lists.rail);
@@ -431,7 +395,6 @@ export function furnish(
   const colors = {
     orange: 0xe89a2c,
     rail: 0xf1f3f4,
-    fence: 0x3a302b,
     post: 0x2b2f33,
     band: 0xf4f4f4,
     pier: 0xc3bfb4,
@@ -630,7 +593,7 @@ function southEnd(
   map.colorSpace = T.SRGBColorSpace;
   const face = new T.Mesh(
     new T.PlaneGeometry(2.8, 2.8),
-    new T.MeshBasicMaterial({ map, side: T.DoubleSide }),
+    retro(new T.MeshBasicMaterial({ map, side: T.DoubleSide })),
   );
   // Faces drivers heading south.
   const travel = pts[k + 1].clone().sub(pts[k]);

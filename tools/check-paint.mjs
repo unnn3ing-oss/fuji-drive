@@ -18,7 +18,7 @@ const {
   roadEdge,
 } = await import("../src/network.ts");
 const { trafficModel } = await import("../src/traffic.ts");
-const { northPaint, ringCovered, ringSpans, MOUTH } =
+const { northPaint, ringCovered, ringSpans } =
   await import("../src/northpaint.ts");
 const {
   snapLines,
@@ -28,7 +28,8 @@ const {
   roadPaint,
   arrowPolygons,
 } = await import("../src/roadpaint.ts");
-const { NORTH, northShift } = await import("../src/rules.ts");
+const { NORTH } = await import("../src/rules.ts");
+const { TRACED } = await import("../src/northdata.ts");
 
 // Check the actual road-marking mesh at uneven sample intervals. A missing
 // segment (junction) must clip paint without restarting the 5+5 m pattern.
@@ -179,7 +180,7 @@ const run = (segment) => {
   else white.push(segment);
 };
 const spans = ringSpans(ring),
-  areas = [NORTH.pad, NORTH.gore, NORTH.widen];
+  areas = [NORTH.paving];
 for (const s of [-1, 1]) {
   const at = (i) => ring.pts[i].clone().addScaledVector(ring.side[i], s * 3.3);
   const open = ring.pts.map(
@@ -193,11 +194,10 @@ for (const s of [-1, 1]) {
 }
 for (const w of [-3.25, 3.25])
   for (let i = 0; i < bridge.pts.length - 1; i++) {
-    if (flat(node, bridge.pts[i]) <= MOUTH) continue;
+    if (i < TRACED.bridge.eased) continue;
     run(
       [i, i + 1].map((k) => {
-        const off = w + (w > 0 ? northShift(flat(node, bridge.pts[k])) : 0);
-        const p = bridge.pts[k].clone().addScaledVector(bridge.side[k], off);
+        const p = bridge.pts[k].clone().addScaledVector(bridge.side[k], w);
         return [p.x, p.z];
       }),
     );
@@ -217,6 +217,23 @@ const dist = ([x, z], [a, b], [c, d]) => {
 };
 const toLine = (p, line) =>
   Math.min(...line.slice(1).map((b, i) => dist(p, line[i], b)));
+/** The nearest place to p on a line. */
+const foot = (p, line) => {
+  let best = Infinity,
+    found;
+  line.slice(1).forEach(([c, d], i) => {
+    const [a, b] = line[i],
+      u = c - a,
+      v = d - b;
+    const t = Math.min(
+      1,
+      Math.max(0, ((p[0] - a) * u + (p[1] - b) * v) / (u * u + v * v || 1)),
+    );
+    const q = [a + u * t, b + v * t];
+    if (gap(p, q) < best) [best, found] = [gap(p, q), q];
+  });
+  return found;
+};
 /** Points every `step` metres along a line. */
 const walk = (line, step = 0.25) =>
   line.slice(1).flatMap((b, i) => {
@@ -246,16 +263,20 @@ for (let i = 0; i < white.length; i++)
       if (toLine(p, white[j]) < 0.35) fault(`lines ${i} and ${j} touch`, p);
     }
   }
-// The ring's orange centre line stops 21 m short of the node (world.ts).
+// The ring's own orange centre line stops where the traced one begins
+// (world.ts).
 const nodeAt = closest(node);
 const ringCentre = [];
-for (let i = nodeAt - 30; i < nodeAt - 7; i++)
-  ringCentre.push([i, i + 1].map((k) => [ring.pts[k].x, ring.pts[k].z]));
-// Colour never lies over colour.
+for (let i = nodeAt - 80; i < nodeAt - 7; i++)
+  if (!ringCovered(spans, 0, i))
+    ringCentre.push([i, i + 1].map((k) => [ring.pts[k].x, ring.pts[k].z]));
+// Colour never lies over colour. In the scan a white line runs right along the
+// worn orange one up the north-east arm, and the median's bars start at its
+// edge: they may touch, less the 6 cm the trace can be out.
 for (const orange of [...paint.orange, ...ringCentre])
   for (const line of white)
     for (const p of walk(line))
-      if (dist(p, ...orange) < 0.15 + 0.075 + 0.02) fault("white on orange", p);
+      if (dist(p, ...orange) < 0.15 + 0.075 - 0.06) fault("white on orange", p);
 // The lake walk stays off the ring's carriageway, edge line included.
 for (const p of walk(NORTH.walk.inner, 0.5))
   if (
@@ -266,7 +287,7 @@ for (const p of walk(NORTH.walk.inner, 0.5))
 for (const bar of paint.bars)
   for (const orange of paint.orange)
     for (const p of walk(bar, 0.1))
-      if (dist(p, ...orange) < 0.15 + 0.1) fault("bar on orange", p);
+      if (dist(p, ...orange) < 0.15 + 0.02) fault("bar on orange", p);
 // A guide meets a line at its ends; it does not run along one.
 for (const [k, guide] of paint.guides.entries())
   for (const p of walk(guide))
@@ -278,7 +299,9 @@ for (const [k, guide] of paint.guides.entries())
       ).length > 8
     )
       fault(`guide ${k} runs along a line`, p);
-// Nothing solid or hatched within a lane's 1.4 m either side.
+// Nothing solid or hatched within a lane's 1.4 m either side. Where the scan
+// shows a narrower lane, paint on both sides, the car keeps to its middle.
+const NARROWEST = 2.3; // m between the lines: a car is 1.7 to 1.8 m wide
 const lanes = Object.values(flow.lanes).filter((l) =>
   l.pts.some((p) => near([p.x, p.z])),
 );
@@ -286,6 +309,7 @@ const solid = [
   ...white,
   ...paint.bars,
   ...paint.orange,
+  ...paint.dashed,
   ...paint.zones.flatMap(({ outline }) =>
     // The inside of each zone, a point every half metre.
     Array.from({ length: 80 * 80 }, (_, k) => [
@@ -304,16 +328,41 @@ for (const lane of lanes) {
       if (!near(p)) continue;
       const d = toLine(p, line);
       least = Math.min(least, d);
-      if (d < 1.38) fault(`paint in lane ${lane.id}`, p);
+      if (d >= 1.38) continue;
+      const [x, z] = foot(p, line),
+        u = (x - p[0]) / d,
+        v = (z - p[1]) / d;
+      let across = Infinity;
+      for (const other of solid)
+        other.slice(1).forEach((b, i) => {
+          const a = other[i],
+            c = b[0] - a[0],
+            e = b[1] - a[1],
+            turn = u * e - v * c;
+          if (Math.abs(turn) < 1e-9) return;
+          const s = ((a[0] - x) * e - (a[1] - z) * c) / turn,
+            t = ((a[0] - x) * v - (a[1] - z) * u) / turn;
+          if (s > 0 && t >= 0 && t <= 1) across = Math.min(across, s);
+        });
+      const width = d + across;
+      if (width > 2.9 || width < NARROWEST || d < width / 2 - 0.2)
+        fault(`paint in lane ${lane.id}`, p);
     }
 }
-// Guides start and end on a line or a corner of a zone, and keep off hatching.
+// Guides start and end beside a line or a zone, and keep off hatching. How far
+// short of it the outermost dash stops is measured in the scan, end by end.
+const SHORT = [
+  [0.64, 0.25],
+  [1.1, 1.06],
+];
 for (const [k, guide] of paint.guides.entries()) {
-  for (const e of ends(guide))
-    if (
-      Math.min(...[...white, ...paint.orange].map((l) => toLine(e, l))) > 0.15
-    )
-      fault(`guide ${k} ends on nothing`, e);
+  for (const [i, e] of ends(guide).entries()) {
+    const short = Math.min(
+      ...[...white, ...paint.solid, ...paint.orange].map((l) => toLine(e, l)),
+    );
+    if (Math.abs(short - SHORT[k][i]) > 0.1)
+      fault(`guide ${k} ends ${short.toFixed(2)} m from a line`, e);
+  }
   for (const p of walk(guide))
     for (const { outline } of paint.zones)
       if (
@@ -330,6 +379,141 @@ for (const [i, a] of paint.bars.entries())
   for (const b of paint.bars.slice(i + 1))
     if (Math.min(...walk(a, 0.1).map((p) => dist(p, ...b))) < 0.5)
       fault("bars run together", a[0]);
+// Arrows, letters, chevrons, dashes and bars are clean shapes of their real
+// size, not outlines of the scan's bright patches: few corners, no ragged
+// edges, no splinters. Sizes in metres: [least, most] length and breadth.
+const SIZES = {
+  arrow: [
+    [3.5, 6.2],
+    [0.3, 2.4],
+  ],
+  letter: [
+    [0.2, 5],
+    [0.1, 1.15],
+  ],
+  chevron: [
+    [2.2, 2.9],
+    [2.1, 2.75],
+  ],
+  dash: [
+    [0.7, 1.4],
+    [0.12, 0.36],
+  ],
+  bar: [
+    [0.35, 6.5],
+    [0.15, 1.1],
+  ],
+  nose: [
+    [0.2, 10],
+    [0.1, 5.1],
+  ],
+  piece: [
+    [0.8, 5.5],
+    [0.15, 2.6],
+  ],
+};
+const CORNERS = { arrow: 60, letter: 400, chevron: 12, dash: 4, bar: 24 };
+const shapes = paint.shapes.map((s) =>
+  Array.isArray(s) ? { outline: s[0], holes: [] } : s,
+);
+const span = (points, u, v) => {
+  const at = points.map(([x, z]) => x * u + z * v);
+  return Math.max(...at) - Math.min(...at);
+};
+/** Length and breadth of the narrowest box around the points. */
+const extent = (points) => {
+  let best = [Infinity, Infinity];
+  for (let k = 0; k < 90; k++) {
+    const u = Math.cos((k * Math.PI) / 90),
+      v = Math.sin((k * Math.PI) / 90);
+    const [a, b] = [span(points, u, v), span(points, -v, u)];
+    if (a * b < best[0] * best[1]) best = [Math.max(a, b), Math.min(a, b)];
+  }
+  return best;
+};
+/** Corners where a short edge turns one way and the next turns back. */
+const ragged = (points) => {
+  const m = points.length;
+  const turn = points.map((p, i) => {
+    const a = points[(i + m - 1) % m],
+      b = points[(i + 1) % m];
+    const [u, v, x, y] = [p[0] - a[0], p[1] - a[1], b[0] - p[0], b[1] - p[1]];
+    return {
+      by: Math.atan2(u * y - v * x, u * x + v * y),
+      edge: Math.hypot(x, y),
+    };
+  });
+  return turn.filter(({ by, edge }, i) => {
+    const next = turn[(i + 1) % m];
+    return (
+      edge < 0.2 &&
+      by * next.by < 0 &&
+      Math.min(Math.abs(by), Math.abs(next.by)) > 0.12
+    );
+  }).length;
+};
+const solidWhite = paint.solid;
+for (const { kind, outline } of shapes) {
+  const [long, broad] = extent(outline);
+  const size = SIZES[kind];
+  if (!size) fault("shape of no known kind", outline[0]);
+  else if (
+    long < size[0][0] ||
+    long > size[0][1] ||
+    broad < size[1][0] ||
+    broad > size[1][1]
+  )
+    fault(`${kind} of ${long.toFixed(2)} x ${broad.toFixed(2)} m`, outline[0]);
+  if (outline.length > (CORNERS[kind] ?? 40))
+    fault(`${kind} of ${outline.length} corners`, outline[0]);
+  if (kind !== "letter" && ragged(outline) > 2)
+    fault(`ragged ${kind}`, outline[0]);
+  // A sliver along a line that is drawn already. The slow-down dashes really
+  // lie beside the edge lines.
+  if (
+    kind !== "dash" &&
+    solidWhite.some((l) => outline.every((p) => toLine(p, l) < 0.3))
+  )
+    fault(`${kind} doubles a line`, outline[0]);
+}
+// No shape lies on another. Chevrons touch the dashes beside them, and the
+// dashes of two lanes each other, by up to 0.08 m² in the scan as well.
+{
+  const STEP = 0.05,
+    owner = new Map(),
+    shared = new Map();
+  shapes.forEach(({ outline, holes }, id) => {
+    const [xs, zs] = [0, 1].map((c) => outline.map((p) => p[c]));
+    for (
+      let i = Math.floor(Math.min(...xs) / STEP);
+      i * STEP < Math.max(...xs);
+      i++
+    )
+      for (
+        let j = Math.floor(Math.min(...zs) / STEP);
+        j * STEP < Math.max(...zs);
+        j++
+      ) {
+        const p = [(i + 0.5) * STEP, (j + 0.5) * STEP];
+        if (!inPolygon(...p, outline)) continue;
+        if (holes.some((h) => inPolygon(...p, h))) continue;
+        const cell = `${i},${j}`,
+          other = owner.get(cell);
+        if (other === undefined) owner.set(cell, id);
+        else {
+          const pair = `${other},${id}`,
+            seen = shared.get(pair) ?? { p, n: 0 };
+          seen.n++;
+          shared.set(pair, seen);
+        }
+      }
+  });
+  for (const [pair, { p, n }] of shared) {
+    const [a, b] = pair.split(",").map((id) => shapes[id].kind);
+    if (n * STEP * STEP > ([a, b].includes("dash") ? 0.1 : 0.02))
+      fault(`${b} over ${a}`, p);
+  }
+}
 assert(paint.bars.length > 5, "no hatched band");
 
 if (process.argv[2])
@@ -342,6 +526,7 @@ if (process.argv[2])
       zones: paint.zones,
       bars: paint.bars,
       lanes: lanes.map((l) => l.pts.map((p) => [p.x, p.z])),
+      names: lanes.map((l) => l.id),
       kerbs: [NORTH.gravel, ...NORTH.islands],
       faults,
     }),
