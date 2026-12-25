@@ -322,7 +322,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     if (r137.keepClear(x, z, s * 0.4)) return;
     if (model.height(x, z) < -0.3) return; // under water
     if (paved(x, z, s * 0.36 + 0.3)) return; // the crown clears the road
-    if (besideWalk(x, z, 0.8)) {
+    if (besideWalk(x, z, 0.8) || inPolygon(x, z, NORTH.apron)) {
       random(); // the trees after this one stay as they are
       return;
     }

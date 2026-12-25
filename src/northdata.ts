@@ -124,6 +124,8 @@ export const NORTH_STOPS = { northEast: 17, leg: 17, bridge: 24 };
 
 export const NORTH = {
   ...traced,
+  /** Soil and low growth between the paving and the wall. No tree in the scan. */
+  apron: [...hill.filter(([, z]) => z > 556), ...near(traced.wall)],
   /** Everything paved, from kerb to kerb, with what lies under the islands. */
   paving: [
     ...lakeKerb,

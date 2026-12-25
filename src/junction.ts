@@ -436,7 +436,8 @@ export function junctions(
   // The north junction's paint, as the scan shows it. The shapes are the
   // bars of the hatched zones, the arrows and the lettering.
   const north = northPaint(paths, centers[0]);
-  const traced = roadPaint(over, 0.035);
+  const traced = roadPaint(over, 0.035),
+    faded = roadPaint(over, 0.03); // older paint, under the lines
   for (const stroke of snapLines(north.solid, 0.3))
     traced.line(stroke, LINES.edge);
   for (const { outline } of north.zones)
@@ -444,7 +445,8 @@ export function junctions(
   for (const piece of snapLines(north.orange, 0.01))
     traced.line(piece, LINES.noPassing);
   for (const { outline, holes, orange, worn } of north.shapes)
-    traced.polygon(outline, orange ? YELLOW : worn ? WORN : WHITE, holes);
+    if (worn) faded.polygon(outline, WORN, holes);
+    else traced.polygon(outline, orange ? YELLOW : WHITE, holes);
   traced.stopLine(NORTH.stops.slip[0], NORTH.stops.slip[1]);
 
   // Solid lines are gathered first, so that ends meeting each other or the
@@ -516,7 +518,12 @@ export function junctions(
   for (const stroke of snapLines(solid, 0.6)) dashes.line(stroke, LINES.edge);
   scene.add(
     new T.Mesh(
-      mergeGeometries([dashes.geometry(), traced.geometry(), there.geometry()]),
+      mergeGeometries([
+        dashes.geometry(),
+        traced.geometry(),
+        faded.geometry(),
+        there.geometry(),
+      ]),
       new T.MeshBasicMaterial({ vertexColors: true }),
     ),
   );

@@ -50,14 +50,15 @@ CHROMIUM="$(node -p "require('playwright').chromium.executablePath()")" URL=http
 | src/scenery.ts、src/hills.ts | 沿線 6 座隧道（含碰撞）、大橋北端步道與欄杆；沿湖山體依 DEM 重建（15 m 網格，靠路切成草坡）。地形模組把湖周壓平，只有這裡補回高度。建置在主執行緒，改查詢方式前先量時間。隧道位置依 OSM，尺寸為估計。 |
 | src/elevation.ts、src/ground.ts、tools/elevation.py | 道路高低差。public/profile.json 是各路段沿弧長的實測標高，public/ground.bin 是道路周邊 15 m 地面格點（皆由 tools/elevation.py 從 GSI 圖磚產生，參數是圖磚快取目錄）。地面是一張無重疊的四分樹網格，近路加密；路塹一律是草坡，由地形推生成的擋土牆已移除（沿線實際擋土牆未查證）。大橋南端路口、整段橋面與南引道改用車載掃描高度（見下一列）。改高度函式後跑 tools/check-profile.mjs（蓋住路面、破洞、裂縫、碎三角、坡度）。改道路、路口或碰撞後跑 tools/check-collision.mjs（碰撞面與路面高度一致、路口無破洞、路口轉向實車模擬）。 |
 | tools/survey-traces/south-heights.json、tools/survey_heights.py、src/road-data/south-crossfall.json、tools/check-south.mjs | 大橋南端與橋面的實測高度：每約 3 m 一處、橫向 9 個讀數，直接讀自山梨縣 MMS（08LE8519、8509、8600、7690）。elevation.py 由此產生 profile.json 的對應路段與南端橫坡 south-crossfall.json，兩者都不要手改。環線只在節點兩側約 45 m 內看得到路面；45–125 m 為推定（GSI 雷射標高圖磚輕度平滑，重疊處與掃描差 0.06 m 內），再接回平滑輪廓。大橋北端前 90 m 仍依圖磚，90–125 m 漸變。南端路口不是水平面，節點高度只用於引道端點。check-south 檢查遊戲路面與掃描差 0.1 m 內、縱坡突變、實車模擬的垂直加速度；tools/drive.mjs 是它與 check-collision 共用的實車模擬。 |
-| src/south.ts | 大橋南端路口：路口內標線、護欄、石牆、號誌桿（靜態）、標誌與轉角建物。建物輪廓依 OSM，其餘依 2024-10 街景與航照估計。路口座標（rules.ts 的 SOUTH）描自山梨縣車載掃描（MMS 08LE8519，座標系同遊戲），改標線先看該掃描的地面反射強度俯視圖，不要用街景目測。 |
+| src/south.ts | 大橋南端路口：路口內標線、護欄、石牆、號誌桿（靜態）、標誌與轉角建物。建物輪廓依 OSM，其餘依 2024-10 街景與航照估計。路口座標（rules.ts 的 SOUTH）描自山梨縣車載掃描（MMS 08LE8519，座標系同遊戲），改標線先看該掃描的地面反射強度俯視圖，不要用街景目測。斑馬線以南約 25 m 的路面與標線在 SOUTH.beyond，同樣描自該掃描；再往南未建置。 |
 | src/north.ts、src/furniture.ts | 大橋北端路口的設施：湖側步道（一條連續、只有一道欄杆）、轉角廣場、山側擋土牆、燈柱、標誌。位置與高度讀自車載掃描，桿件尺寸、欄杆柱距與顏色為估計，方向標誌板掛在湖側號誌桿上是推定。furniture.ts 是兩端路口共用的建模小工具。 |
-| src/northdata.ts、src/road-data/north-junction.json、tools/north_trace.py | 大橋北端路口的描繪資料：標線、箭頭與文字、島、路緣、步道、號誌桿位置、車道中線。JSON 由 north_trace.py 依 tools/survey-traces/north-guides.json 的引導點從掃描的反射強度與高度產生，不要手改；要改就改引導點再重跑。描繪範圍約為節點往東北 147 m、往西南 174 m、往大橋 165 m，各端再約 20 m 漸變回推定道路。bypassLeft 線磨損嚴重，只取走勢。 |
-| src/northpaint.ts、tools/check-paint.mjs | 把描繪資料整理成可畫的線段與形狀。改標線或車道後跑 check-paint。掃描顯示白線緊貼磨損的橘線，故白橘間隔的下限依實測放寬。 |
-| tools/check-lanes.mjs | AI 車的車身不得壓實線、導流帶、島或中央線，並模擬 15 分鐘確認停在停止線前、不闖紅燈。可傳入 {車道: [[x, z]…]} 的 JSON 檢查別組車道。環線有兩處 OSM 折角比車輛最小轉彎半徑還急，列出但不判定。 |
-| tools/check-visual.mjs、tools/scene.mjs | 在 Node 建出整個場景，檢查北端路口肉眼可見的瑕疵：路緣壓線、兩個鋪面重疊閃爍、雙欄杆、步道斷開或高低差、鋸齒線、島上來源不明的物件。 |
+| src/northdata.ts、src/road-data/north-junction.json、tools/north_trace.py | 大橋北端路口的描繪資料：實線、島、路緣、步道、號誌桿位置、車道中線。JSON 由 north_trace.py 依 tools/survey-traces/north-guides.json 的引導點從掃描的反射強度與高度產生，不要手改；要改就改引導點再重跑。描繪範圍約為節點往東北 147 m、往西南 174 m、往大橋 165 m，各端再約 20 m 漸變回推定道路。bypassLeft 線磨損嚴重，只取走勢。山側鋪面止於外側線外約 1 m 的排水溝，溝與擋土牆之間在掃描中是土面與低矮植被，以草地表示。山側 (1700–1712, 424–447) 有圍籬場地，未建置。跑完一定要接著跑 north_paint.py（會補回 shapes）。 |
+| tools/north_paint.py、tools/survey-traces/north-paint.json | 箭頭、文字、山形導引、導流帶斜線與虛線。種類與大略位置人工判讀，位置、方向、大小由樣板對齊掃描亮度求得，外形一律是乾淨樣板，不取掃描輪廓。標 worn 的是磨損到只剩痕跡者，畫成灰色並壓在實線之下。被車輛遮住的山形由前後內插。 |
+| src/northpaint.ts、tools/check-paint.mjs | 把描繪資料整理成可畫的線段與形狀。改標線或車道後跑 check-paint。掃描顯示白線緊貼磨損的橘線，故白橘間隔的下限依實測放寬。也檢查形狀的種類、尺寸、直角與彼此重疊；引導線端點的缺口逐端比對實測值。 |
+| tools/check-lanes.mjs | AI 車道每公尺的轉向不得超過車輛能力（含車道接點，防止原地掉頭），車身不得壓實線、導流帶、島或中央線，並模擬 15 分鐘確認停在停止線前、不闖紅燈。可傳入 {車道: [[x, z]…]} 的 JSON 檢查別組車道。環線有兩處 OSM 折角比車輛最小轉彎半徑還急，列出但不判定。 |
+| tools/check-visual.mjs、tools/scene.mjs | 在 Node 建出整個場景，檢查北端路口肉眼可見的瑕疵：路緣壓線、兩個鋪面重疊閃爍、雙欄杆、步道斷開或高低差、鋸齒線、標線互相重疊、鋪面尖角、南端斑馬線以南缺線、樹木位移、島上來源不明的物件。world.ts 在種完北端樹林後把亂數種子設回固定值，改北端樹林不會動到別處的樹。 |
 | tools/gsi.py | 把已下載的國土地理院向量圖磚（x-y.pbf）轉成遊戲座標，轉換方式同 world.py；本身不下載。不要用經緯度近似式換算。 |
-| src/route137.ts | 北端路口東北方的國道 137 號：第二車道、路面字、擋土牆、攤販、標誌架。位置依街景照片與航照估計。 |
+| src/route137.ts | 北端路口東北方的國道 137 號：第二車道、路面字、擋土牆、攤販、標誌架。位置依街景照片與航照估計；距節點約 205 m 以內的標線依掃描。橘色車道線 165–190 m 間漸磨損，白虛線在掃描中約 233 m 才再清楚出現，遊戲從 193 m 畫起。「富士吉田」比實際近約 21 m，因遊戲的左車道較短。 |
 | src/roadpaint.ts | 日本道路標線幾何（虛實線、接合、導流帶、停止線、斑馬線、箭頭）。尺寸依二手資料，未對照標識令原圖；目前只有路口實線與引導線使用。 |
 | src/survey.ts、src/road-data/ring-survey.json | 依山梨縣車載掃描（MMS）重建的環湖路段，目前只有頂點 500–527（約 340 m）。s 為沿中心線的公尺數，w 為向左的公尺數；兩端各 15 m 漸變回推定道路。`riseAt` 同時供路面、碰撞、步行與地面使用，不要另寫高度。JSON 由 tools/survey_trace.py 產生，不要手改；看不到而推定的項目記在 evidence 與 seen。 |
 | src/sidewalks.ts | 該路段的側溝、緣石、人行道、植栽帶、岔路口與標線的形狀，材質在 world.ts。植栽帶的土面高度與被灌木遮住的緣石高度為推定。 |

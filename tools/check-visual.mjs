@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import * as T from "three/webgpu";
 import { gameScene, stack, trianglesIn } from "./scene.mjs";
 const { NORTH } = await import("../src/rules.ts");
+const { WORN } = await import("../src/roadpaint.ts");
 
 const BOX = [1500, 420, 1720, 670];
 const { scene, road } = gameScene();
@@ -25,12 +26,11 @@ const flatness = ({ t: [a, b, c] }) => {
   ];
   return Math.abs(n[1]) / (Math.hypot(...n) || 1);
 };
-// Road paint: unlit, white or orange, lying flat.
+// Road paint: unlit, white, worn grey or orange, lying flat.
 const isPaint = ({ mesh, color }) =>
   mesh.material.isMeshBasicMaterial &&
   !mesh.material.map &&
-  color.r > 0.6 &&
-  color.g > 0.3;
+  ((color.r > 0.6 && color.g > 0.3) || color.getHex() === WORN);
 const level = all.filter((tri) => flatness(tri) > 0.9);
 const paint = level.filter(isPaint);
 const at = stack(level);
@@ -200,6 +200,34 @@ const WALK = walk.kerb.map((p) => {
   }
 }
 
+// 4b2. What is left of the old dashes lies under the orange line, as in the scan.
+{
+  const { NORTH } = await import("../src/northdata.ts");
+  const hits = stack(
+    trianglesIn(scene, [1600, 400, 1720, 540]).filter(
+      (tri) =>
+        flatness(tri) > 0.9 &&
+        tri.mesh.material.isMeshBasicMaterial &&
+        isPaint(tri),
+    ),
+  );
+  let looked = 0;
+  for (const line of Object.values(NORTH.orange))
+    for (let i = 1; i < line.length; i++)
+      for (const f of [0.25, 0.5, 0.75]) {
+        const [x, z] = [0, 1].map(
+          (c) => line[i - 1][c] + (line[i][c] - line[i - 1][c]) * f,
+        );
+        const found = hits(x, z);
+        if (!found.length) continue;
+        looked++;
+        const top = found.reduce((a, b) => (b.y > a.y ? b : a));
+        if (top.tri.color.r < top.tri.color.b * 2)
+          fault("paint over the orange line", [x, z]);
+      }
+  if (looked < 50) fault("orange line not looked at", [0, 0], `${looked}`);
+}
+
 // 4c. The walk goes on along Route 137: neither grass nor bare ground in it.
 {
   const top = stack(
@@ -340,6 +368,9 @@ for (const { points } of snapLines(drawn.solid, 0.6)) {
   ])
     if (!standing.some(([a, b]) => Math.hypot(a - x, b - z) < 0.2))
       fault("tree gone from its place", [x, z]);
+  const { inPolygon } = await import("../src/network.ts");
+  for (const [x, z] of standing)
+    if (inPolygon(x, z, NORTH.apron)) fault("tree before the wall", [x, z]);
 }
 
 // 6. What stands on the islands is listed with where it was seen.
