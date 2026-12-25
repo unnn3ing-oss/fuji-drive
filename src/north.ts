@@ -50,10 +50,17 @@ function beside(line: Point[], [x, z]: Point): Point {
 
 type Foot = { x: number; y: number; z: number; out: T.Vector3 };
 
-/** Places every 3 m along the feet of the two walls under the hill. */
+/**
+ * Places every 3 m along the foot of the hill: at its two walls, and past the
+ * paved apron up the north-east arm, where the scan shows trees but no wall.
+ */
 export function hillFoot(paths: Path[]): Foot[] {
   const height = southHeight(paths, { x: 0, z: 0 });
-  return [NORTH.foot, NORTH.wall].flatMap((line) => footOf(line, height));
+  const corner = NORTH.hill.findIndex(([, z]) => z > NORTH.foot[0][1]);
+  const apron: Point[] = [[1717, 420], ...NORTH.hill.slice(0, corner)];
+  return [apron, NORTH.foot, NORTH.wall].flatMap((line) =>
+    footOf(line, height),
+  );
 }
 
 function footOf(

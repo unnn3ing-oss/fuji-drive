@@ -171,7 +171,8 @@ export const NORTH = {
     ["boardRight", [1630.1, 538.8], [1, -0.4], -0.6],
     ["oneWay", [1608.8, 557.6], [0.9, 0.45], 0],
     ["keepLeft", [1629.7, 564], [0, -1], 0],
-    ["noEntry", [1631.5, 564.5], [0.1, -1], 0],
+    // Read 0.4 m off the kerb, over the road; stood on the island (estimate).
+    ["noEntry", [1630.4, 564.3], [0.1, -1], 0],
   ] as [Face, Point, Point, number][],
   /** Signal posts, for the approaches from the north-east, leg and bridge. */
   signals: [
