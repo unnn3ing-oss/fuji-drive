@@ -216,7 +216,7 @@ for (const from of [
   );
   assert.equal(approaches.length, 3 + 2 * SIGNALS.length);
   for (const [k, a] of approaches.entries()) {
-    const paved = roadway(roads, [NORTH.pad, NORTH.gore]);
+    const paved = roadway(roads, [NORTH.paving]);
     const site = signalSite(a.from, a.node, roads, a.heading, (x, z) =>
       paved(x, z, 0.6),
     );
@@ -335,6 +335,15 @@ const { throughF, inF, ringF } = full.lanes;
 for (const approach of [throughF, inF]) {
   assert.ok(approach.pts[0].distanceTo(ringF.pts.at(-1)) < 1e-6);
 }
+const offSegment = (p, [a, b], [c, d]) => {
+  const u = c - a,
+    v = d - b;
+  const t = Math.min(
+    1,
+    Math.max(0, ((p.x - a) * u + (p.z - b) * v) / (u * u + v * v)),
+  );
+  return Math.hypot(p.x - a - u * t, p.z - b - v * t);
+};
 let divided = 0;
 for (let k = 1; k < inF.pts.length; k++) {
   const i = (inF.ring.start + k) % ring.pts.length;
@@ -359,8 +368,15 @@ for (let k = 1; k < inF.pts.length; k++) {
   ]) {
     const point = approach.pts[k];
     assert.equal(nearestRoad(point, [...paths, bypass]).lane.id, id);
+    // Up to d 147 the scan shows the lanes themselves, and they lie up to 1 m
+    // off the estimated section; the cars keep to the painted ones.
+    const traced = NORTH.lanes[id === "forward" ? "toBridge" : "bypass"];
     assert.ok(
-      point.distanceTo(roadPoint(ring, i, laneAtPoint(ring, i, 1, id))) < 0.8,
+      point.distanceTo(roadPoint(ring, i, laneAtPoint(ring, i, 1, id))) < 0.8 ||
+        (d < 148 &&
+          traced.some(
+            (q, j) => j && offSegment(point, traced[j - 1], q) < 0.3,
+          )),
     );
   }
 }

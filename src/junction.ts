@@ -3,16 +3,19 @@ import { rise, type Crossfall } from "./crossfall";
 // in rules.ts.
 import * as T from "three/webgpu";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { flat, inPolygon, type Path } from "./network";
+import { flat, inPolygon, roadway, type Path } from "./network";
 import {
   LINES,
+  WHITE,
+  YELLOW,
   roadPaint,
   snapLines,
   paintedIntervals,
 } from "./roadpaint";
 import { northPaint } from "./northpaint";
 import { roadPavement } from "./roadside";
-import { fromSouth, NORTH, northAt, SOUTH, type Point } from "./rules";
+import { ISLAND_TOP, WALK_TOP } from "./northdata";
+import { fromSouth, NORTH, SOUTH, type Point } from "./rules";
 
 type Height = (x: number, z: number) => number;
 
@@ -77,19 +80,14 @@ function abreast(paths: Path[]) {
 
 /** The outlines of both junctions as map polygons. */
 export function junctionAreas(south: { x: number; z: number }) {
-  return [
-    NORTH.pad,
-    NORTH.gore,
-    SOUTH.pad.map((p) => fromSouth(south, p)),
-    NORTH.widen,
-  ];
+  return [NORTH.paving, SOUTH.pad.map((p) => fromSouth(south, p))];
 }
 
-/** The paved surfaces of both junctions, with what lies under the islands. */
+const FADE = 1.5; // metres over which a road's tilt gives way past its edge
 /**
- * Height for the south junction's paving and paint. The roads slope through it,
+ * Height for the junctions' paving and paint. The roads slope through them,
  * so the paving runs smoothly from one to the next, and over any road's own
- * ribbon. At the north-west corner a higher road is farther off.
+ * ribbon. At the south one's north-west corner a higher road is farther off.
  */
 export function southHeight(
   paths: Path[],
@@ -107,34 +105,99 @@ export function southHeight(
       },
       6,
     );
-    const reach = Math.hypot(x - cx, z - cz) < 9 ? 6 : 4.2;
+    // At the north one the scanned roads keep their tilt to their very edges,
+    // and past them fade into one surface.
+    const away = Math.hypot(x - cx, z - cz);
+    const [reach, fade] = away < 9 ? [6, 0] : away < 100 ? [4.2, 0] : [5, FADE];
     let sum = 0,
-      weights = 0,
-      top = -Infinity;
+      weights = 0;
     // Skips the holes left by roads out of sight.
     roads.forEach(({ d, h }) => {
       const weight = 1 / (d ** 4 + 0.01);
       sum += h * weight;
       weights += weight;
-      if (d < reach) top = Math.max(top, h);
     });
-    return Math.max(sum / weights, top);
+    const mean = sum / weights;
+    let top = mean;
+    roads.forEach(({ d, h }) => {
+      const share = fade
+        ? 1 - T.MathUtils.smoothstep(d, reach, reach + fade)
+        : +(d < reach);
+      top = Math.max(top, mean + (h - mean) * share);
+    });
+    return top;
   };
 }
 
+/** The paved surfaces of both junctions, with what lies under the islands. */
 export function junctionSurfaces(
   south: { x: number; z: number },
-  height: Height,
-  over = height, // for the south junction, where another road runs higher
+  _nearest: Height,
+  over: Height, // southHeight(): the roads tilt, each its own way
 ) {
-  const areas = junctionAreas(south);
-  return [...areas, ...NORTH.fill].map((outline, i) =>
-    area(outline, i === 2 ? over : height, i < areas.length ? -0.006 : -0.009),
+  return junctionAreas(south).map((outline, i) =>
+    area(outline, over, -0.006, i ? 5 : 3),
   );
 }
 
+/**
+ * The north junction's ground: `under` is the paving's height wherever it or
+ * its walk lies, and 4 m around; `top` that of what one stands on there.
+ */
+export function northGround(paths: Path[]) {
+  const over = southHeight(paths, { x: 0, z: 0 });
+  const { inner, outer } = NORTH.walk;
+  const walk = [...inner, ...[...outer].reverse()];
+  // The walk is level across, at its kerb.
+  const kerb = (x: number, z: number) => {
+    let best = Infinity,
+      at: Point = inner[0];
+    inner.slice(1).forEach(([c, d], i) => {
+      const [a, b] = inner[i],
+        u = c - a,
+        v = d - b;
+      const t = T.MathUtils.clamp(
+        ((x - a) * u + (z - b) * v) / (u * u + v * v),
+        0,
+        1,
+      );
+      const gap = Math.hypot(x - a - u * t, z - b - v * t);
+      if (gap < best) [best, at] = [gap, [a + u * t, b + v * t]];
+    });
+    return over(...at);
+  };
+  const xs = NORTH.paving.map(([x]) => x),
+    zs = NORTH.paving.map(([, z]) => z);
+  const box = [
+    Math.min(...xs) - 6,
+    Math.max(...xs) + 6,
+    Math.min(...zs) - 6,
+    Math.max(...zs) + 6,
+  ];
+  const far = (x: number, z: number) =>
+    x < box[0] || x > box[1] || z < box[2] || z > box[3];
+  const near = roadway([], [NORTH.paving, walk]);
+  return {
+    under: (x: number, z: number) =>
+      far(x, z) || !near(x, z, 4) ? undefined : over(x, z),
+    top(x: number, z: number) {
+      if (far(x, z) || !near(x, z)) return undefined;
+      if (inPolygon(x, z, walk)) return kerb(x, z) + WALK_TOP;
+      const raised = [...NORTH.islands, NORTH.gravel].some((o) =>
+        inPolygon(x, z, o),
+      );
+      return over(x, z) + (raised ? ISLAND_TOP : 0);
+    },
+  };
+}
+
 /** A flat area following the road heights, with its edge every 3 m. */
-export function area(outline: Point[], height: Height, lift = -0.006) {
+export function area(
+  outline: Point[],
+  height: Height,
+  lift = -0.006,
+  longest = 5, // metres of an edge inside it
+) {
   const edge: T.Vector2[] = [];
   outline.forEach(([x, z], i) => {
     const [u, v] = outline[(i + 1) % outline.length];
@@ -156,7 +219,7 @@ export function area(outline: Point[], height: Height, lift = -0.006) {
   // Halve long edges until the surface can follow the roads under it. Both
   // triangles on an edge split it alike, so no seam opens; a long thin outline
   // does not get its short edges split along with its long ones.
-  const long = (p: T.Vector2, q: T.Vector2) => p.distanceTo(q) > 5;
+  const long = (p: T.Vector2, q: T.Vector2) => p.distanceTo(q) > longest;
   const mid = (p: T.Vector2, q: T.Vector2) => p.clone().lerp(q, 0.5);
   for (let split = true; split;) {
     split = false;
@@ -342,25 +405,7 @@ export function painter(height: Height, lift = 0.025) {
     }
     close(outline);
   }
-  /** Chevrons with their points towards the approaching traffic. */
-  function chevrons(outline: Point[], tip: Point, way: Point, gap = 2) {
-    const heading = Math.atan2(way[0], way[1]);
-    for (let d = 1.5; d < 40; d += gap) {
-      const a: Point = [tip[0] + way[0] * d, tip[1] + way[1] * d];
-      for (const turn of [-0.8, 0.8])
-        clipped(
-          a,
-          [
-            a[0] + Math.sin(heading + turn) * 14,
-            a[1] + Math.cos(heading + turn) * 14,
-          ],
-          outline,
-          0.45,
-          0.8,
-        );
-    }
-  }
-  return { out, bar, line, hatch, chevrons };
+  return { out, bar, line, hatch };
 }
 
 export function junctions(
@@ -369,9 +414,8 @@ export function junctions(
   grass: T.Material,
   paths: Path[],
   centers: T.Vector3[],
-  open137: Point[][] = [], // paving elsewhere that no link's edge line crosses
 ) {
-  const [ring, , , , bypass] = paths;
+  const [ring] = paths;
   const height = roadHeight(paths);
   const south = { x: centers[1].x, z: centers[1].z };
   const areas = junctionAreas(south);
@@ -385,30 +429,32 @@ export function junctions(
   }
   const paint = painter(height);
 
+  // The north junction's paint, as the scan shows it. The patches carry the
+  // bars of the hatched zones, the arrows and the lettering.
+  const north = northPaint(paths, centers[0]);
+  const traced = roadPaint(over, 0.035);
+  for (const stroke of snapLines(north.solid, 0.3))
+    traced.line(stroke, LINES.edge);
+  for (const { outline } of north.zones)
+    traced.line([...outline, outline[0]], LINES.edge);
+  for (const line of north.broken)
+    traced.line(line, { width: 0.15, dash: 1, gap: 1 });
+  for (const piece of snapLines(north.orange, 0.01))
+    traced.line(piece, LINES.noPassing);
+  for (const shape of north.shapes) {
+    const outlines = shape.filter(Array.isArray) as Point[][];
+    traced.polygon(
+      outlines[0],
+      outlines.length < shape.length ? YELLOW : WHITE,
+      outlines.slice(1),
+    );
+  }
+  traced.stopLine(NORTH.stops.slip[0], NORTH.stops.slip[1]);
+
   // Solid lines are gathered first, so that ends meeting each other or the
   // side of another line are joined.
-  const north = northPaint(paths, centers[0], open137);
-  const solid: Point[][] = [...north.solid];
+  const solid: Point[][] = [];
   const dashes = roadPaint(height);
-  for (const guide of north.guides) dashes.line(guide, LINES.northGuide);
-  for (const bar of north.bars) dashes.line(bar, { width: 0.45 });
-  // The road edge lines on both sides frame the gore; only its base is drawn.
-  paint.chevrons(NORTH.gore, NORTH.gore[0], [-0.55, 0.835]);
-  // The long hatched strip on the right of the bypass, pointed at both ends.
-  const run = bypass.pts
-    .map((p, i) => ({ p, s: bypass.side[i] }))
-    .filter(({ p }) => p.z > NORTH.strip[0] && p.z < NORTH.strip[1]);
-  const offset = (k: number): Point[] =>
-    run.map(({ p, s }, i) => {
-      const w = -2.6 + k * 0.8 * Math.min(1, i / 2, (run.length - 1 - i) / 2);
-      return [p.x + s.x * w, p.z + s.z * w];
-    });
-  paint.hatch(
-    [...offset(-1), ...offset(1).reverse().slice(1, -1)],
-    Math.atan2(-0.34, 0.94) - 0.8,
-    1.4,
-    0.35,
-  );
 
   // South junction: hatched zones, stop line and zebra crossing.
   const at = (t: number, w: number) => fromSouth(south, [t, w]);
@@ -456,12 +502,10 @@ export function junctions(
 
   paint.out.push(...southPaint.out);
 
-  for (const { outline, along } of north.zones)
-    dashes.hatch(outline, along, { pitch: 1.4 });
   for (const stroke of snapLines(solid, 0.6)) dashes.line(stroke, LINES.edge);
   scene.add(
     new T.Mesh(
-      dashes.geometry(),
+      mergeGeometries([dashes.geometry(), traced.geometry()]),
       new T.MeshBasicMaterial({ vertexColors: true }),
     ),
   );
@@ -473,19 +517,15 @@ export function junctions(
   );
   paint.out.forEach((m, i) => mesh.setMatrixAt(i, m));
   scene.add(mesh);
-  islands(scene, grass, height);
-  // The gravel corner: a grass bed in the middle of crushed stone.
-  const stone = new T.MeshLambertMaterial({ color: 0x77776f });
-  scene.add(new T.Mesh(area(NORTH.gravel, height, 0.14), stone));
-  const bed = Array.from({ length: 16 }, (_, i): Point => {
-    const [x, z] = northAt(27, 11),
-      a = (i / 16) * Math.PI * 2;
-    return [x + Math.cos(a) * 3.2, z + Math.sin(a) * 2.4];
-  });
-  scene.add(new T.Mesh(area(bed, height, 0.165), grass));
-  kerbRing(scene, NORTH.gravel, height);
-  // Unseen ground just past the south junction's kerbs, so a wheel that
-  // strays over one still has something under it before the fence.
+  islands(scene, grass, over);
+  slabs.push(...unseenGround(south, over));
+  return slabs;
+}
+
+/** Ground for the colliders only, past the kerbs: nothing counts it as paving. */
+export function unseenGround(south: { x: number; z: number }, over: Height) {
+  // Just past the south junction's kerbs, so a wheel that strays over one still
+  // has something under it before the fence.
   const shoulder = area(
     SOUTH.pad.map(([t, w], i) =>
       fromSouth(south, [t, w + (i < SOUTH.northWest ? -1.5 : 1.5)]),
@@ -493,56 +533,121 @@ export function junctions(
     over,
     -0.03,
   );
-  // For the colliders only: nothing counts it as paving.
-  shoulder.userData.unseen = true;
-  slabs.push(shoulder);
-  return slabs;
+  // Likewise under the lake walk, up to its rail, and past the north
+  // junction's edge under the hill, where the roads' own verges stop.
+  const { inner, outer } = NORTH.walk;
+  const bank = area([...inner, ...[...outer].reverse()], over, -0.03);
+  const rim = skirt(NORTH.paving, NORTH.hill, 1.6, over, -0.03);
+  for (const slab of [shoulder, bank, rim]) slab.userData.unseen = true;
+  return [shoulder, bank, rim];
 }
 
-/** A kerb stone face round an outline. */
-function kerbRing(scene: T.Scene, outline: Point[], height: Height) {
-  const kerbs: number[] = [];
-  outline.forEach(([x, z], i) => {
-    const [u, v] = outline[(i + 1) % outline.length];
-    const a = height(x, z),
-      b = height(u, v);
-    kerbs.push(
-      ...[x, a - 0.1, z, u, b - 0.1, v, x, a + 0.19, z],
-      ...[x, a + 0.19, z, u, b - 0.1, v, u, b + 0.19, v],
-    );
+/** The outline moved inwards by `by` metres. */
+function inset(outline: Point[], by: number): Point[] {
+  const n = outline.length;
+  const turn = Math.sign(
+    outline.reduce((sum, [x, z], i) => {
+      const [u, v] = outline[(i + 1) % n];
+      return sum + x * v - u * z;
+    }, 0),
+  );
+  return outline.map(([x, z], i) => {
+    const [a, b] = outline[(i + n - 1) % n],
+      [c, d] = outline[(i + 1) % n];
+    const e = Math.hypot(x - a, z - b) || 1,
+      f = Math.hypot(c - x, d - z) || 1;
+    const u = (x - a) / e + (c - x) / f,
+      v = (z - b) / e + (d - z) / f,
+      length = Math.hypot(u, v) || 1;
+    return [x - ((v * turn) / length) * by, z + ((u * turn) / length) * by];
   });
+}
+
+/** A band of ground outside the `part` of an outline, `wide` metres across. */
+function skirt(
+  outline: Point[],
+  part: Point[],
+  wide: number,
+  height: Height,
+  lift: number,
+) {
+  const outer = inset(outline, -wide),
+    n = outline.length;
   const g = new T.BufferGeometry();
-  g.setAttribute("position", new T.Float32BufferAttribute(kerbs, 3));
-  g.computeVertexNormals();
-  scene.add(
-    new T.Mesh(
-      g,
-      new T.MeshLambertMaterial({ color: 0xb9b7ae, side: T.DoubleSide }),
+  g.setAttribute(
+    "position",
+    new T.Float32BufferAttribute(
+      [...outline, ...outer].flatMap(([x, z], i) => [
+        x,
+        // Level across, so that it meets the paving's edge.
+        height(...outline[i % n]) + lift,
+        z,
+      ]),
+      3,
     ),
   );
+  g.setIndex(
+    outline.flatMap((_, i) => {
+      const j = (i + 1) % n;
+      if (!part.includes(outline[i]) || !part.includes(outline[j])) return [];
+      return [i, j, n + j, i, n + j, n + i];
+    }),
+  );
+  return g;
 }
 
-/** Raised islands: a pale kerb round a grass top. */
+/**
+ * The raised parts of the north junction: a kerb with a stone top round planted
+ * islands, and round the paved corner with its two beds.
+ */
 function islands(scene: T.Scene, grass: T.Material, height: Height) {
   const kerbs: number[] = [],
-    tops: T.BufferGeometry[] = [];
-  for (const outline of NORTH.islands) {
-    const top = area(outline, height, 0.16);
-    const uv = top.getAttribute("uv");
-    for (let i = 0; i < uv.count; i++)
-      uv.setXY(i, (uv.getX(i) * 3) / 14.47, (uv.getY(i) * 3) / 14.47);
-    tops.push(top);
-    outline.forEach(([x, z], i) => {
-      const [u, v] = outline[(i + 1) % outline.length];
-      const a = height(x, z),
-        b = height(u, v);
-      kerbs.push(
-        ...[x, a - 0.1, z, u, b - 0.1, v, x, a + 0.19, z],
-        ...[x, a + 0.19, z, u, b - 0.1, v, u, b + 0.19, v],
+    planted: T.BufferGeometry[] = [],
+    TOP = ISLAND_TOP + 0.035;
+  const quad = (a: number[], b: number[], c: number[], d: number[]) =>
+    kerbs.push(...a, ...b, ...c, ...a, ...c, ...d);
+  const kerb = (outline: Point[], base: number) => {
+    const inner = inset(outline, 0.15);
+    outline.forEach((p, i) => {
+      const j = (i + 1) % outline.length,
+        q = outline[j];
+      const at = ([x, z]: Point, from: Point, y: number) => [
+        x,
+        height(...from) + y,
+        z,
+      ];
+      quad(at(p, p, base), at(q, q, base), at(q, q, TOP), at(p, p, TOP));
+      quad(
+        at(p, p, TOP),
+        at(q, q, TOP),
+        at(inner[j], q, TOP),
+        at(inner[i], p, TOP),
       );
     });
+  };
+  const bed = (outline: Point[], lift: number) => {
+    const top = area(outline, height, lift, 3),
+      uv = top.getAttribute("uv");
+    for (let i = 0; i < uv.count; i++)
+      uv.setXY(i, (uv.getX(i) * 3) / 14.47, (uv.getY(i) * 3) / 14.47);
+    planted.push(top);
+  };
+  for (const outline of NORTH.islands) {
+    bed(outline, ISLAND_TOP);
+    kerb(outline, -0.1);
   }
-  scene.add(new T.Mesh(mergeGeometries(tops), grass));
+  kerb(NORTH.gravel, -0.1);
+  // The corner's surface is as grey as the road's in the scan's photographs;
+  // what it is made of cannot be told.
+  scene.add(
+    new T.Mesh(
+      area(inset(NORTH.gravel, 0.13), height, ISLAND_TOP, 3),
+      new T.MeshLambertMaterial({ color: 0x74736c }),
+    ),
+  );
+  for (const outline of Object.values(NORTH.beds))
+    bed(outline, ISLAND_TOP + 0.03);
+  scene.add(new T.Mesh(mergeGeometries(planted), grass));
   const g = new T.BufferGeometry();
   g.setAttribute("position", new T.Float32BufferAttribute(kerbs, 3));
   g.computeVertexNormals();

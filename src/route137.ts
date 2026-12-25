@@ -24,8 +24,6 @@ const {
   wideToM: WIDE_TO,
   taperM: TAPER,
   wideEdgeM: OUTER,
-  edgeStartM,
-  joinLengthM,
 } = ROUTE137_NORTH;
 /** The stretch this file furnishes and paints. */
 const FROM = 140,
@@ -38,8 +36,10 @@ const WALLS: [number, number, number, number][] = [
   [146, 205, 4.5, OUTER + 1.5],
   [266, 300, 3, 9.5],
 ];
-/** Where the walk along the lake from the junction ends (north.ts). */
-const WALK_FROM = 91;
+/** Where the junction's own walk and lines, traced from the scan, end. */
+const JOIN = 165;
+/** The lake-side railing. */
+const RAIL = -6.2;
 /** The produce stall's gravel lot. */
 const LOT = { from: 208, to: 244, far: 17 };
 /** Overhead truss sign. */
@@ -158,7 +158,7 @@ export function route137Layout(ring: Path, junction: T.Vector3) {
     /** Ring points whose centre line this file paints. */
     owns(p: T.Vector3) {
       const at = locate(p.x, p.z);
-      return !!at && Math.abs(at.w) < 2 && at.d > 116 && at.d < TO + 6;
+      return !!at && Math.abs(at.w) < 2 && at.d > JOIN - 5 && at.d < TO + 6;
     },
     /** The hill foot this file walls itself, in place of north.ts's wall. */
     walled(x: number, z: number) {
@@ -171,7 +171,7 @@ export function route137Layout(ring: Path, junction: T.Vector3) {
       if (!at || at.d > TO + margin) return false;
       // Short of the stretch only the walk's strip along the lake.
       if (at.d < FROM - margin)
-        return at.d > WALK_FROM && at.w < -3 && at.w > -7 - margin;
+        return at.d > 0 && at.w < -3 && at.w > -8 - margin;
       const lot = at.d > LOT.from - margin && at.d < LOT.to + margin;
       const hill = lot ? LOT.far + 2 : 11.5;
       return at.w > -13 - margin && at.w < hill + margin;
@@ -246,9 +246,7 @@ export function route137(
   };
 
   // Lake side: kerbed footway and a dark railing, on from the junction's walk.
-  const rail = (d: number) =>
-    -5.6 - 0.6 * ease((d - WALK_FROM) / (FROM - WALK_FROM));
-  for (let d = WALK_FROM; d < TO; d += 2) {
+  for (let d = JOIN; d < TO; d += 2) {
     const e = Math.min(TO, d + 2);
     const [a, b] = [at(d, -3.9), at(e, -3.9)];
     if (free(a, 0.1) && free(b, 0.1)) {
@@ -257,13 +255,13 @@ export function route137(
         [
           at(d, -4, 0.16),
           at(e, -4, 0.16),
-          at(e, rail(e) + 0.1, 0.16),
-          at(d, rail(d) + 0.1, 0.16),
+          at(e, RAIL + 0.1, 0.16),
+          at(d, RAIL + 0.1, 0.16),
         ],
         walk,
       );
     }
-    const [p, q] = [at(d, rail(d)), at(e, rail(e))];
+    const [p, q] = [at(d, RAIL), at(e, RAIL)];
     if (!free(p) || !free(q)) continue;
     beam(p, q, -0.1, 0.35, 0.3, concrete);
     for (const y of [0.55, 1.15]) beam(p, q, y, 0.08, 0.07, railing);
@@ -619,19 +617,18 @@ export function route137(
     out.push(point(to, w(to)));
     return out;
   };
-  // From where the ring's own yellow line stops.
+  // From where the junction's own lines stop.
   lines.line(
-    along(WIDE_FROM, TO + 6, () => 0),
+    along(JOIN, TO + 6, () => 0),
     LINES.noPassing,
   );
   // Between the two south-west bound lanes, and the hill-side edge line.
   lines.line(
-    along(edgeStartM + joinLengthM, WIDE_TO - 1, () => ROUTE137_NORTH.dividerM),
+    along(JOIN, WIDE_TO - 1, () => ROUTE137_NORTH.dividerM),
     LINES.laneShort,
   );
-  // The hill-side edge line picks up where the bypass's runs into the new lane.
   lines.line(
-    along(edgeStartM, WIDE_TO + TAPER, (d) => route137Section(d).edgeLineM),
+    along(JOIN, WIDE_TO + TAPER, (d) => route137Section(d).edgeLineM),
     LINES.edge,
   );
   scene.add(

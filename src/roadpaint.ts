@@ -346,12 +346,30 @@ export function roadPaint(height: Height, lift = 0.025) {
     }
   }
 
-  /** A filled polygon, for small shapes. */
-  function polygon(points: Point[], hex = WHITE) {
+  /** A triangle cut up until no side is over 1.2 m, to follow the road. */
+  function fine(a: Point, b: Point, c: Point, hex: number) {
+    const [ab, bc, ca] = [
+      length(add(b, a, -1)),
+      length(add(c, b, -1)),
+      length(add(a, c, -1)),
+    ];
+    const most = Math.max(ab, bc, ca);
+    if (most < 1.2) return triangle(a, b, c, hex);
+    const [p, q, r] =
+      most === ab ? [a, b, c] : most === bc ? [b, c, a] : [c, a, b];
+    const m: Point = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+    fine(p, m, r, hex);
+    fine(m, q, r, hex);
+  }
+
+  /** A filled polygon, for small shapes, with any holes in it. */
+  function polygon(points: Point[], hex = WHITE, holes: Point[][] = []) {
     if (points.length < 3) return;
-    const flat = points.map((p) => new T.Vector2(...p));
-    for (const [a, b, c] of T.ShapeUtils.triangulateShape(flat, []))
-      triangle(
+    const outline = points.map((p) => new T.Vector2(...p)),
+      inner = holes.map((hole) => hole.map((p) => new T.Vector2(...p)));
+    const flat = [outline, ...inner].flat();
+    for (const [a, b, c] of T.ShapeUtils.triangulateShape(outline, inner))
+      fine(
         [flat[a].x, flat[a].y],
         [flat[b].x, flat[b].y],
         [flat[c].x, flat[c].y],

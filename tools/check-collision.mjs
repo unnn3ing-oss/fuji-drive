@@ -10,13 +10,13 @@ registerHooks({
   resolve: (name, context, next) =>
     next(/^\.{1,2}\/[a-z]+$/.test(name) ? name + ".ts" : name, context),
 });
-const { lift, roadNetwork, roadColliders, deckCollider, cornerSlab } =
+const { lift, roadNetwork, roadColliders, deckCollider } =
   await import("../src/elevation.ts");
 const { makePath, raiseDeck, half, flat, inPolygon } =
   await import("../src/network.ts");
-const { junctionSurfaces, southHeight, roadHeight } =
+const { junctionSurfaces, southHeight, roadHeight, unseenGround } =
   await import("../src/junction.ts");
-const { NORTH, northAt, northShift } = await import("../src/rules.ts");
+const { NORTH, northAt } = await import("../src/rules.ts");
 const { roadPavement } = await import("../src/roadside.ts");
 const { surveyed } = await import("../src/survey.ts");
 const { trafficModel } = await import("../src/traffic.ts");
@@ -99,7 +99,7 @@ const colliders = [
   roadColliders(
     [ring, ...links],
     centers,
-    [...slabs, cornerSlab(bridge.pts, ring.pts)],
+    [...slabs, ...unseenGround(centers[1], southHeight(paths, centers[1]))],
     [bridge],
   ),
   deckCollider(bridge),
@@ -122,6 +122,7 @@ const flow = trafficModel(
     to: nearest(ring, slip.pts.at(-1)),
     direction: 1,
     pts: bypass.pts,
+    road: bypass,
   },
   {
     at: nearest(ring, centers[0]),
@@ -150,6 +151,9 @@ for (const id of ["ringF", "ringB", "throughF", "inF", "north", "south"]) {
     const k = nearest(ring, l.pts[i]),
       row = flat(ring.pts[k], l.pts[i]) < 4 && ring.survey.rows[k];
     let most = 0.041;
+    // The roads of the north junction lean up to 6.3 per cent in the scan
+    // (src/road-data/north-crossfall.json).
+    if (flat(l.pts[i], centers[0]) < 190) most = Math.atan(0.063) + 0.005;
     if (row?.k) {
       const { leftSlope, rightSlope } = surveyed(row.stretch, row.s);
       const steepest = Math.max(Math.abs(leftSlope), Math.abs(rightSlope));
@@ -215,7 +219,7 @@ for (const [id, l] of Object.entries(flow.lanes))
 // Something to drive on all across the corner beside the north approach.
 const gaps = [];
 for (let d = 24; d <= 94; d += 2)
-  for (let w = 3 + northShift(d); w <= 11.5; w += 0.5) {
+  for (let w = 3; w <= 11.5; w += 0.5) {
     const [x, z] = northAt(d, w);
     const hit = world.castRay(
       new R.Ray({ x, y: 30, z }, { x: 0, y: -1, z: 0 }),

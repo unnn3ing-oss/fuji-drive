@@ -3,6 +3,7 @@
 // where there is one, a walk that breaks off, lines that zigzag, and things
 // standing on the islands that nothing accounts for.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { gameScene, stack, trianglesIn } from "./scene.mjs";
 
 const BOX = [1500, 420, 1720, 670];
@@ -38,8 +39,7 @@ const fault = (kind, p, note = "") => {
   if (!list.some((f) => Math.hypot(f[0] - p[0], f[1] - p[1]) < 3))
     list.push([+p[0].toFixed(1), +p[1].toFixed(1), note]);
 };
-const inside = ([x, z]) =>
-  x > BOX[0] && x < BOX[2] && z > BOX[1] && z < BOX[3];
+const inside = ([x, z]) => x > BOX[0] && x < BOX[2] && z > BOX[1] && z < BOX[3];
 
 // 1. Nothing lies on the paint: a kerb, an island or a slab over it.
 let samples = 0;
@@ -66,7 +66,9 @@ for (const { t } of paint) {
 
 // 2. No two road or walk surfaces of different kinds within a centimetre: they
 // flicker, and their edges show as stray strips.
-const surface = level.filter((tri) => !isPaint(tri) && !tri.mesh.material.transparent);
+const surface = level.filter(
+  (tri) => !isPaint(tri) && !tri.mesh.material.transparent,
+);
 const over = stack(surface);
 for (let x = BOX[0] + 0.25; x < BOX[2]; x += 0.5)
   for (let z = BOX[1] + 0.25; z < BOX[3]; z += 0.5) {
@@ -89,7 +91,13 @@ const rails = road.barriers
         2 * (bar.q.w * bar.q.y + bar.q.x * bar.q.z),
         1 - 2 * (bar.q.x ** 2 + bar.q.y ** 2),
       );
-    return { x: bar.p.x, z: bar.p.z, u: Math.sin(angle), v: Math.cos(angle), length: bar.length };
+    return {
+      x: bar.p.x,
+      z: bar.p.z,
+      u: Math.sin(angle),
+      v: Math.cos(angle),
+      length: bar.length,
+    };
   })
   .filter((bar) => inside([bar.x, bar.z]) && bar.length > 0.5);
 rails.forEach((one, i) =>
@@ -105,35 +113,33 @@ rails.forEach((one, i) =>
 );
 
 // 4. The walk along the lake is one piece from the bridge deck to Route 137's.
-// Its line is the middle of the real one, read from the road scan.
-const WALK = [
-  [1512.4, 641.3],
-  [1530.6, 618.4],
-  [1550.7, 595.7],
-  [1571.6, 573.9],
-  [1593.2, 552.2],
-  [1604.4, 541.3],
-  [1615.1, 530.7],
-  [1626.5, 519.3],
-  [1637.4, 507.4],
-  [1648.2, 494.6],
-  [1658.3, 481.4],
-  [1668.6, 467.1],
-  [1677.4, 454.6],
-  [1688.2, 438.4],
-];
+// Its line is the middle of the traced one, halfway from kerb to upstand.
+const { walk } = JSON.parse(
+  readFileSync(
+    new URL("../src/road-data/north-junction.json", import.meta.url),
+  ),
+);
+const WALK = walk.kerb.map((p) => {
+  const q = walk.upstand.reduce((a, b) =>
+    Math.hypot(b[0] - p[0], b[1] - p[1]) < Math.hypot(a[0] - p[0], a[1] - p[1])
+      ? b
+      : a,
+  );
+  return [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+});
 {
-  const asphalt = over(road.pts[4040].x, road.pts[4040].z)[0]?.tri.mesh.material;
+  const asphalt = over(road.pts[4040].x, road.pts[4040].z)[0]?.tri.mesh
+    .material;
   const spots = WALK.slice(1).flatMap(([x, z], i) => {
     const [a, c] = WALK[i],
       n = Math.ceil(Math.hypot(x - a, z - c) / 0.5);
     return Array.from({ length: n }, (_, k) => [
-      a + ((x - a) * k) / n,
-      c + ((z - c) * k) / n,
+      a + ((x - a) * (k + 0.5)) / n,
+      c + ((z - c) * (k + 0.5)) / n,
     ]);
   });
   let last;
-  for (const [x, z] of spots) {
+  for (const [x, z] of spots.filter(inside)) {
     const top = over(x, z).find(({ y }) => y < (last ?? 7) + 0.6);
     const y = top?.y;
     // Grass and ground are unlit; asphalt is the ring's own material.
@@ -163,20 +169,57 @@ for (const { points } of snapLines(drawn.solid, 0.6)) {
       Math.min(Math.abs(turns[i]), Math.abs(turns[i - 1])) > 0.2
     )
       fault("zigzag line", points[i + 1]);
+  // Nor do they swing out and back within a few metres, as a trace does that
+  // slips off its paint.
+  const even = points.slice(1).flatMap((b, i) => {
+    const a = points[i],
+      n = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.5));
+    return Array.from({ length: n }, (_, k) =>
+      [0, 1].map((c) => a[c] + ((b[c] - a[c]) * k) / n),
+    );
+  });
+  const REACH = 6;
+  const bow = even.map((p, i) => {
+    const [a, b] = [even[i - REACH], even[i + REACH]];
+    if (!a || !b) return 0;
+    const [u, v] = [b[0] - a[0], b[1] - a[1]];
+    return (u * (p[1] - a[1]) - v * (p[0] - a[0])) / (Math.hypot(u, v) || 1);
+  });
+  bow.forEach((d, i) => {
+    const s = Math.sign(d),
+      [a, b] = [bow[i - REACH * 1.5], bow[i + REACH * 1.5]];
+    if (Math.abs(d) > 0.15 && a * s < -0.05 && b * s < -0.05)
+      fault("line swings out", even[i], `${d.toFixed(2)} m`);
+  });
 }
 
 // 6. What stands on the islands is listed with where it was seen.
 const { NORTH } = await import("../src/rules.ts");
 const { inPolygon } = await import("../src/network.ts");
 const solid = stack(all.filter((tri) => !isPaint(tri)));
-const known = NORTH.standing ?? [];
+const known = [
+  ...(NORTH.standing ?? []).map(({ at, reach }) => ({ at, reach: reach ?? 1 })),
+  ...(NORTH.trees ?? []).map(([x, z]) => ({ at: [x, z], reach: 2.4 })),
+  // The railing along the paved corner.
+  ...(NORTH.guard ?? []).flatMap((p, i, line) =>
+    i
+      ? Array.from({ length: 40 }, (_, k) => ({
+          at: [0, 1].map((c) => p[c] + ((line[i - 1][c] - p[c]) * k) / 40),
+          reach: 0.4,
+        }))
+      : [],
+  ),
+];
 for (const island of [...NORTH.islands, NORTH.gravel])
   for (let x = BOX[0]; x < BOX[2]; x += 0.4)
     for (let z = BOX[1]; z < BOX[3]; z += 0.4) {
       if (!inPolygon(x, z, island)) continue;
       const base = ground.surface({ x, y: 0, z });
       const thing = solid(x, z).find(({ y }) => y > base + 0.6 && y < base + 2);
-      if (thing && !known.some(({ at: [a, c], reach }) => Math.hypot(a - x, c - z) < reach))
+      if (
+        thing &&
+        !known.some(({ at: [a, c], reach }) => Math.hypot(a - x, c - z) < reach)
+      )
         fault("unaccounted for on an island", [x, z]);
     }
 

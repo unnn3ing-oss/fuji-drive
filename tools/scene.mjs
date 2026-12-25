@@ -80,9 +80,7 @@ export function trianglesIn(scene, [x0, z0, x1, z1], skip = () => false) {
       }
       for (let i = 0; i < n; i += 3) {
         const ids = [0, 1, 2].map((c) => (index ? index[i + c] : i + c));
-        ids.forEach((id, c) =>
-          v[c].fromBufferAttribute(p, id).applyMatrix4(m),
-        );
+        ids.forEach((id, c) => v[c].fromBufferAttribute(p, id).applyMatrix4(m));
         const xs = v.map((q) => q.x),
           zs = v.map((q) => q.z);
         if (

@@ -10,6 +10,7 @@ registerHooks({
 });
 const { groundModel, lift, roadNetwork, steepest } =
   await import("../src/elevation.ts");
+const { measuredFall } = await import("../src/crossfall.ts");
 const { surveyed } = await import("../src/survey.ts");
 const { groundGeometry } = await import("../src/ground.ts");
 const { makePath, raiseDeck, flat, WATER_Y, roadPoint, crossSectionAt } =
@@ -41,6 +42,9 @@ const paths = [ring, bridge, ...links];
 for (const path of [ring, bridge]) {
   let maxStep = 0,
     maxSurveyed = 0;
+  // Around the bridge's ends the road scan gives the tilt.
+  const scanned = measuredFall(path);
+  const scanAt = (i) => scanned?.(path.pts[i])?.weight > 0;
   for (const [i, slope] of path.slopes.entries()) {
     const j = (i + 1) % path.pts.length;
     const section = crossSectionAt(path, path.stations[i]);
@@ -64,12 +68,16 @@ for (const path of [ring, bridge]) {
       // No ordinary road leans more than this: a fault in the data.
       assert.ok(Math.abs(measured.leftSlope) < 8);
       assert.ok(Math.abs(measured.rightSlope) < 8);
+    } else if (scanAt(i)) {
+      // Each half as measured, with the same bound as above.
+      const { crownPercent: crown, superelevationPercent: lean } = slope;
+      assert.ok(Math.max(Math.abs(lean - crown), Math.abs(lean + crown)) < 8);
     } else assert.ok(slope.crownPercent >= 0 && slope.crownPercent <= 2);
     // The two ends of the bridge are no neighbours.
     if (!path.closed && !j) continue;
     for (const w of [-3.7, 3.7]) {
       const delta = (k) => roadPoint(path, k, w).y - path.pts[k].y;
-      if (!measured) assert.ok(Math.abs(delta(i)) <= 0.148001);
+      if (!measured && !scanAt(i)) assert.ok(Math.abs(delta(i)) <= 0.148001);
       const step = Math.abs(delta(i) - delta(j));
       // The scan itself turns by up to 0.035 m in 3 m, and at the joins it
       // meets a crowned estimate.

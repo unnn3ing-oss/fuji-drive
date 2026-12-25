@@ -2,6 +2,7 @@ import { MathUtils } from "three/webgpu";
 import type { Vector3 } from "three/webgpu";
 import type { Path } from "./network";
 import { JP_ROAD_STRUCTURE } from "./roadstandards";
+import NORTH_FALL from "./road-data/north-crossfall.json" with { type: "json" };
 import SOUTH_FALL from "./road-data/south-crossfall.json" with { type: "json" };
 
 export type Crossfall = {
@@ -10,7 +11,7 @@ export type Crossfall = {
 };
 
 const crown = JP_ROAD_STRUCTURE.crossSlopePercent.standardPavement.max;
-// Game estimates, not surveyed cant, but for the roads at the south end of the
+// Game estimates, not surveyed cant, but for the roads at both ends of the
 // bridge (measured, below). Blend out the crown before full bank.
 // A 3 m row spacing is used by both the ring and the bridge.
 export function crossfalls(path: Path, junctions: Vector3[] = []): Crossfall[] {
@@ -34,7 +35,7 @@ export function crossfalls(path: Path, junctions: Vector3[] = []): Crossfall[] {
     const k = after.normalize().sub(before.normalize()).dot(side[i]) / run;
     return -Math.sign(k) * MathUtils.smoothstep(Math.abs(k), 1 / 400, 1 / 75);
   });
-  const measured = southFall(path);
+  const measured = measuredFall(path);
   return pts.map((p, i) => {
     let sum = 0,
       weights = 0;
@@ -69,19 +70,21 @@ export function crossfalls(path: Path, junctions: Vector3[] = []): Crossfall[] {
 }
 
 /**
- * The crossfall read from the road scan around the bridge's south junction, at
- * rows [x, z, crown, superelevation, weight] along a road. The roads cross at a
- * narrow angle there, and only with their real tilt do they form one surface.
+ * The crossfall read from the road scan around the bridge's two junctions, at
+ * rows [x, z, crown, superelevation, weight] along a road. The roads cross at
+ * narrow angles there, and only with their real tilt do they form one surface.
  */
-function southFall({ id }: Path) {
-  const rows = (SOUTH_FALL.paths as Record<string, number[][]>)[id];
-  if (!rows) return undefined;
+export function measuredFall({ id }: Pick<Path, "id">) {
+  const pairs = [NORTH_FALL, SOUTH_FALL].flatMap(({ paths }) => {
+    const rows = (paths as Record<string, number[][]>)[id] ?? [];
+    return rows.slice(1).map((row, i) => [rows[i], row]);
+  });
+  if (!pairs.length) return undefined;
   return (p: Vector3): (Crossfall & { weight: number }) | undefined => {
     let best = 3,
       found: number[] | undefined;
-    for (let i = 1; i < rows.length; i++) {
-      const [a, b] = [rows[i - 1], rows[i]],
-        u = b[0] - a[0],
+    for (const [a, b] of pairs) {
+      const u = b[0] - a[0],
         v = b[1] - a[1];
       const t = MathUtils.clamp(
         ((p.x - a[0]) * u + (p.z - a[1]) * v) / (u * u + v * v),

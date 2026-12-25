@@ -18,7 +18,7 @@ const {
   roadEdge,
 } = await import("../src/network.ts");
 const { trafficModel } = await import("../src/traffic.ts");
-const { northPaint, ringCovered, ringSpans, MOUTH } =
+const { northPaint, ringCovered, ringSpans } =
   await import("../src/northpaint.ts");
 const {
   snapLines,
@@ -28,7 +28,8 @@ const {
   roadPaint,
   arrowPolygons,
 } = await import("../src/roadpaint.ts");
-const { NORTH, northShift } = await import("../src/rules.ts");
+const { NORTH } = await import("../src/rules.ts");
+const { TRACED } = await import("../src/northdata.ts");
 
 // Check the actual road-marking mesh at uneven sample intervals. A missing
 // segment (junction) must clip paint without restarting the 5+5 m pattern.
@@ -179,7 +180,7 @@ const run = (segment) => {
   else white.push(segment);
 };
 const spans = ringSpans(ring),
-  areas = [NORTH.pad, NORTH.gore, NORTH.widen];
+  areas = [NORTH.paving];
 for (const s of [-1, 1]) {
   const at = (i) => ring.pts[i].clone().addScaledVector(ring.side[i], s * 3.3);
   const open = ring.pts.map(
@@ -193,11 +194,10 @@ for (const s of [-1, 1]) {
 }
 for (const w of [-3.25, 3.25])
   for (let i = 0; i < bridge.pts.length - 1; i++) {
-    if (flat(node, bridge.pts[i]) <= MOUTH) continue;
+    if (i < TRACED.bridge.eased) continue;
     run(
       [i, i + 1].map((k) => {
-        const off = w + (w > 0 ? northShift(flat(node, bridge.pts[k])) : 0);
-        const p = bridge.pts[k].clone().addScaledVector(bridge.side[k], off);
+        const p = bridge.pts[k].clone().addScaledVector(bridge.side[k], w);
         return [p.x, p.z];
       }),
     );
@@ -217,6 +217,23 @@ const dist = ([x, z], [a, b], [c, d]) => {
 };
 const toLine = (p, line) =>
   Math.min(...line.slice(1).map((b, i) => dist(p, line[i], b)));
+/** The nearest place to p on a line. */
+const foot = (p, line) => {
+  let best = Infinity,
+    found;
+  line.slice(1).forEach(([c, d], i) => {
+    const [a, b] = line[i],
+      u = c - a,
+      v = d - b;
+    const t = Math.min(
+      1,
+      Math.max(0, ((p[0] - a) * u + (p[1] - b) * v) / (u * u + v * v || 1)),
+    );
+    const q = [a + u * t, b + v * t];
+    if (gap(p, q) < best) [best, found] = [gap(p, q), q];
+  });
+  return found;
+};
 /** Points every `step` metres along a line. */
 const walk = (line, step = 0.25) =>
   line.slice(1).flatMap((b, i) => {
@@ -246,16 +263,20 @@ for (let i = 0; i < white.length; i++)
       if (toLine(p, white[j]) < 0.35) fault(`lines ${i} and ${j} touch`, p);
     }
   }
-// The ring's orange centre line stops 21 m short of the node (world.ts).
+// The ring's own orange centre line stops where the traced one begins
+// (world.ts).
 const nodeAt = closest(node);
 const ringCentre = [];
-for (let i = nodeAt - 30; i < nodeAt - 7; i++)
-  ringCentre.push([i, i + 1].map((k) => [ring.pts[k].x, ring.pts[k].z]));
-// Colour never lies over colour.
+for (let i = nodeAt - 80; i < nodeAt - 7; i++)
+  if (!ringCovered(spans, 0, i))
+    ringCentre.push([i, i + 1].map((k) => [ring.pts[k].x, ring.pts[k].z]));
+// Colour never lies over colour. In the scan a white line runs right along the
+// worn orange one up the north-east arm, and the median's bars start at its
+// edge: they may touch, less the 6 cm the trace can be out.
 for (const orange of [...paint.orange, ...ringCentre])
   for (const line of white)
     for (const p of walk(line))
-      if (dist(p, ...orange) < 0.15 + 0.075 + 0.02) fault("white on orange", p);
+      if (dist(p, ...orange) < 0.15 + 0.075 - 0.06) fault("white on orange", p);
 // The lake walk stays off the ring's carriageway, edge line included.
 for (const p of walk(NORTH.walk.inner, 0.5))
   if (
@@ -266,7 +287,7 @@ for (const p of walk(NORTH.walk.inner, 0.5))
 for (const bar of paint.bars)
   for (const orange of paint.orange)
     for (const p of walk(bar, 0.1))
-      if (dist(p, ...orange) < 0.15 + 0.1) fault("bar on orange", p);
+      if (dist(p, ...orange) < 0.15 + 0.02) fault("bar on orange", p);
 // A guide meets a line at its ends; it does not run along one.
 for (const [k, guide] of paint.guides.entries())
   for (const p of walk(guide))
@@ -278,7 +299,9 @@ for (const [k, guide] of paint.guides.entries())
       ).length > 8
     )
       fault(`guide ${k} runs along a line`, p);
-// Nothing solid or hatched within a lane's 1.4 m either side.
+// Nothing solid or hatched within a lane's 1.4 m either side. Where the scan
+// shows a narrower lane, paint on both sides, the car keeps to its middle.
+const NARROWEST = 2.3; // m between the lines: a car is 1.7 to 1.8 m wide
 const lanes = Object.values(flow.lanes).filter((l) =>
   l.pts.some((p) => near([p.x, p.z])),
 );
@@ -304,15 +327,32 @@ for (const lane of lanes) {
       if (!near(p)) continue;
       const d = toLine(p, line);
       least = Math.min(least, d);
-      if (d < 1.38) fault(`paint in lane ${lane.id}`, p);
+      if (d >= 1.38) continue;
+      const [x, z] = foot(p, line),
+        u = (x - p[0]) / d,
+        v = (z - p[1]) / d;
+      let across = Infinity;
+      for (const other of solid)
+        other.slice(1).forEach((b, i) => {
+          const a = other[i],
+            c = b[0] - a[0],
+            e = b[1] - a[1],
+            turn = u * e - v * c;
+          if (Math.abs(turn) < 1e-9) return;
+          const s = ((a[0] - x) * e - (a[1] - z) * c) / turn,
+            t = ((a[0] - x) * v - (a[1] - z) * u) / turn;
+          if (s > 0 && t >= 0 && t <= 1) across = Math.min(across, s);
+        });
+      const width = d + across;
+      if (width > 2.9 || width < NARROWEST || d < width / 2 - 0.2)
+        fault(`paint in lane ${lane.id}`, p);
     }
 }
-// Guides start and end on a line or a corner of a zone, and keep off hatching.
+// Guides start and end beside a line or a zone, and keep off hatching. In the
+// scan their outermost dashes stop up to 1.3 m short of it.
 for (const [k, guide] of paint.guides.entries()) {
   for (const e of ends(guide))
-    if (
-      Math.min(...[...white, ...paint.orange].map((l) => toLine(e, l))) > 0.15
-    )
+    if (Math.min(...[...white, ...paint.orange].map((l) => toLine(e, l))) > 1.4)
       fault(`guide ${k} ends on nothing`, e);
   for (const p of walk(guide))
     for (const { outline } of paint.zones)
@@ -342,6 +382,7 @@ if (process.argv[2])
       zones: paint.zones,
       bars: paint.bars,
       lanes: lanes.map((l) => l.pts.map((p) => [p.x, p.z])),
+      names: lanes.map((l) => l.id),
       kerbs: [NORTH.gravel, ...NORTH.islands],
       faults,
     }),
