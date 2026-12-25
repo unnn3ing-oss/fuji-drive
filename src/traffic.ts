@@ -5,8 +5,23 @@ import {
   ROUTE137_NORTH,
   route137Section,
 } from "./crosssection";
-import { laneAtPoint, northDistance, roadPoint, type Path } from "./network";
-import { NORTH_STOPS, northShift, southSwing } from "./rules";
+import {
+  flat,
+  laneAtPoint,
+  makePath,
+  northDistance,
+  roadPoint,
+  type Path,
+} from "./network";
+import { southHeight } from "./junction";
+import {
+  fromSouth,
+  NORTH,
+  NORTH_STOPS,
+  SOUTH,
+  inSouthLane,
+  type Point,
+} from "./rules";
 
 export type Lane = Pick<Path, "pts" | "side"> & Partial<Path>;
 export function signalPhase(t: number, bridge = false) {
@@ -18,6 +33,7 @@ export type Detour = {
   to: number;
   direction: number;
   pts: T.Vector3[];
+  road?: Path; // the same road, for its crossfall
 };
 export function sampleLane(
   path: Lane,
@@ -82,29 +98,48 @@ const MODELS = ["tallwagon", "hatch", "offroad", "crossover"] as const;
 const UP = new T.Vector3(0, 1, 0);
 // Lanes split this many ring points (3 m each) before the branch junction.
 const CUT = 4;
-// Bridge points from the north node at which the right-turn lane parts.
-const SPLIT = 22;
-// The bow of the southbound movement through the north junction: metres to the
-// hill, between these distances down the bridge approach.
-const SWING = { by: 2.2, from: -22, to: 12 };
+// Road points over which a lane traced from the scan eases into the estimated
+// one beyond it.
+const EASE = 8;
+// Points up the north-east arm at which both ways into it have become one: past
+// the hatched wedge and the median's nose.
+const MERGE = 9;
+// Radians a lane turns in a metre at most, a circle of about 8 m. The ring's
+// points are 3 m apart, so it is held to a little less.
+const SHARPEST = 0.13,
+  RING_SHARPEST = 0.12;
 
-// `gate` marks a stop line of the bridge junction: a green there also waits
-// for the other group's cars to have left it.
-type Stop = { s: number; bridge: boolean; gate?: "leg" | "main" };
+// `gate` names the group a stop line at a bridge junction belongs to: a green
+// there also waits for the cars of the group it crosses to have left. A `sign`
+// has no signal: cars halt at it, then give way to those on `into`.
+type Gate = "leg" | "main" | "southRing" | "southBridge";
+const CROSSES: Record<Gate, Gate> = {
+  leg: "main",
+  main: "leg",
+  southRing: "southBridge",
+  southBridge: "southRing",
+};
+type Stop = { s: number; bridge: boolean; gate?: Gate; sign?: TrafficLane[] };
 export type TrafficLane = {
   id: string;
   pts: T.Vector3[];
   at: number[]; // metres along the lane for each point
   rolls?: number[];
+  // The directions in which it leaves and reaches its neighbours.
+  start?: T.Vector3;
+  finish?: T.Vector3;
   stops: Stop[];
   next: TrafficLane[];
   ring?: { start: number; direction: number };
-  turn?: number; // degrees from the approach heading, right positive
   // Turn signals, -1 left and 1 right, between two places in metres along the
   // lane. One before the start is shown on the lane that leads here.
   signals?: { from: number; to: number; side: -1 | 1 }[];
+  // Metres of the lane that lie inside a junction, by group.
+  box?: { gate: Gate; from: number; to: number };
   // Oncoming movement this one crosses: its approach and the lane it takes.
   yieldTo?: { approach: TrafficLane; movement: TrafficLane };
+  // It gives way there, if not where the lane begins.
+  yieldAt?: number;
 };
 export type Car = {
   model: (typeof MODELS)[number];
@@ -113,6 +148,7 @@ export type Car = {
   plan: TrafficLane;
   trips: number;
   speed: number;
+  obeyed?: Stop; // the stop sign it last halted at
   halt?: number; // seconds left standing after the player ran into it
   roll: number;
   pos: T.Vector3;
@@ -138,6 +174,8 @@ function lane(id: string, pts: T.Vector3[], unit?: number): TrafficLane {
     at.push(at[i - 1] + (unit ?? pts[i].distanceTo(pts[i - 1])));
   return { id, pts, at, stops: [], next: [] };
 }
+const gapOf = (a: T.Vector3, b: T.Vector3) =>
+  Math.hypot(b.x - a.x, b.z - a.z) || 1e-6;
 function locate(l: TrafficLane, s: number) {
   let lo = 0,
     hi = l.at.length - 2;
@@ -146,15 +184,100 @@ function locate(l: TrafficLane, s: number) {
     if (l.at[mid] <= s) lo = mid;
     else hi = mid - 1;
   }
-  const a = l.pts[lo],
-    b = l.pts[lo + 1];
-  const f = Math.min(1, (s - l.at[lo]) / (l.at[lo + 1] - l.at[lo] || 1));
+  const { pts, at } = l;
+  const [z, a, b, c] = [-1, 0, 1, 2].map((k) => pts[lo + k]);
+  const span = at[lo + 1] - at[lo] || 1;
+  // At a join it goes on in the direction shared with the neighbouring lane.
+  const chord = gapOf(a, b);
+  const joint = (way?: T.Vector3) => way?.clone().multiplyScalar(chord);
+  const first = z ? undefined : joint(l.start),
+    final = c ? undefined : joint(l.finish);
+  const f = Math.min(1, (s - at[lo]) / span);
   const roll = l.rolls ? T.MathUtils.lerp(l.rolls[lo], l.rolls[lo + 1], f) : 0;
-  return {
-    pos: a.clone().lerp(b, f),
-    forward: b.clone().sub(a).normalize(),
-    roll,
-  };
+  // A smooth curve through the points on the map; straight between heights.
+  const g = 1 - f,
+    pos = a.clone().lerp(b, f),
+    forward = b.clone().sub(a);
+  for (const k of ["x", "z"] as const) {
+    const own = b[k] - a[k];
+    const u = z
+        ? ((b[k] - z[k]) * chord) / (gapOf(z, a) + chord)
+        : (first?.[k] ?? own),
+      v = c
+        ? ((c[k] - a[k]) * chord) / (chord + gapOf(b, c))
+        : (final?.[k] ?? own);
+    pos[k] =
+      a[k] * g * g * (1 + 2 * f) +
+      u * f * g * g +
+      b[k] * f * f * (3 - 2 * f) -
+      v * f * f * g;
+    forward[k] = 6 * f * g * own + u * g * (1 - 3 * f) + v * f * (3 * f - 2);
+  }
+  return { pos, forward: forward.normalize(), roll };
+}
+/** Where a car `s` metres along a lane is, and which way it faces. */
+export const placeOn = locate;
+/** Eases bends no car could steer round, such as the corners of OSM's line. */
+function relax({ pts, ring }: TrafficLane) {
+  const most = ring ? RING_SHARPEST : SHARPEST;
+  for (let round = 0; round < 400; round++) {
+    let sharp = false;
+    for (let i = 1; i < pts.length - 1; i++) {
+      const [a, p, b] = [pts[i - 1], pts[i], pts[i + 1]];
+      const [u, v, x, y] = [p.x - a.x, p.z - a.z, b.x - p.x, b.z - p.z];
+      const turn = Math.abs(Math.atan2(u * y - v * x, u * x + v * y));
+      if (turn <= (most * (Math.hypot(u, v) + Math.hypot(x, y))) / 2) continue;
+      sharp = true;
+      p.x += ((a.x + b.x) / 2 - p.x) * 0.2;
+      p.z += ((a.z + b.z) / 2 - p.z) * 0.2;
+    }
+    if (!sharp) break;
+  }
+}
+
+/** Metres from p to the nearest place on a lane. */
+const metresOff = (l: TrafficLane, p: T.Vector3) =>
+  flat(locate(l, metresTo(l, p)).pos, p);
+
+/** Metres along a lane to the place on it nearest to p. */
+function metresTo({ pts, at }: TrafficLane, p: T.Vector3) {
+  let best = Infinity,
+    s = 0;
+  pts.slice(1).forEach((b, i) => {
+    const a = pts[i],
+      [u, v] = [b.x - a.x, b.z - a.z];
+    const t = T.MathUtils.clamp(
+      ((p.x - a.x) * u + (p.z - a.z) * v) / (u * u + v * v || 1),
+      0,
+      1,
+    );
+    const d = Math.hypot(p.x - a.x - u * t, p.z - a.z - v * t);
+    if (d < best) [best, s] = [d, at[i] + (at[i + 1] - at[i]) * t];
+  });
+  return s;
+}
+
+/** Gives lanes that meet one direction where they do. */
+function join(lanes: TrafficLane[]) {
+  const meet = (a: TrafficLane, b: TrafficLane) =>
+    flat(a.pts[a.pts.length - 1], b.pts[0]) < 0.5;
+  for (const first of lanes) {
+    // Every lane that ends or starts at this one's end.
+    const outs = first.next.filter((l) => meet(first, l));
+    if (!outs.length || first.finish) continue;
+    const ins = lanes.filter((l) =>
+      l.next.some((m) => outs.includes(m) && meet(l, m)),
+    );
+    const way = new T.Vector3();
+    const add = (a: T.Vector3, b: T.Vector3, share: number) =>
+      way.addScaledVector(b.clone().sub(a).setY(0).normalize(), share);
+    for (const { pts } of ins)
+      add(pts[pts.length - 2], pts[pts.length - 1], 1 / ins.length);
+    for (const { pts } of outs) add(pts[0], pts[1], 1 / outs.length);
+    way.normalize();
+    for (const l of ins) l.finish = way;
+    for (const l of outs) l.start = way;
+  }
 }
 const length = (l: TrafficLane) => l.at[l.at.length - 1];
 
@@ -192,14 +315,65 @@ function connector(id: string, from: TrafficLane, to: TrafficLane) {
   return l;
 }
 
-/** Change of heading through a movement, in degrees, right turns positive. */
-function heading(approach: TrafficLane, movement: TrafficLane) {
-  const end = (p: T.Vector3[]) => p[p.length - 1].clone().sub(p[p.length - 2]);
-  const u = end(approach.pts),
-    v = end(movement.pts);
-  return T.MathUtils.radToDeg(
-    Math.atan2(u.x * v.z - u.z * v.x, u.x * v.x + u.z * v.z),
+/** Offset from road point i at which a line [x, z] passes abreast of it. */
+function abreastOf(line: Point[], { pts, side }: Lane, i: number) {
+  const p = pts[i],
+    s = side[i];
+  let best: number | undefined;
+  line.slice(1).forEach((b, k) => {
+    const a = line[k];
+    // Metres ahead of the road point, and to its left.
+    const ahead = ([x, z]: Point) => (x - p.x) * -s.z + (z - p.z) * s.x,
+      left = ([x, z]: Point) => (x - p.x) * s.x + (z - p.z) * s.z;
+    const [u, v] = [ahead(a), ahead(b)];
+    if (u * v > 0 || u === v) return;
+    const w = left(a) + ((left(b) - left(a)) * u) / (u - v);
+    if (Math.abs(w) < Math.abs(best ?? 20)) best = w;
+  });
+  return best;
+}
+
+/** Points every 2 m along a line, from and to places near two others. */
+function stretchOf(line: Point[], from?: T.Vector3, to?: T.Vector3) {
+  const curve = new T.CatmullRomCurve3(
+    line.map(([x, z]) => new T.Vector3(x, 0, z)),
+    false,
+    "centripetal",
   );
+  const fine = curve.getSpacedPoints(Math.ceil(curve.getLength() / 0.25));
+  const nearest = (p: T.Vector3) =>
+    fine.reduce((b, q, i) => (flat(q, p) < flat(fine[b], p) ? i : b), 0);
+  const a = from ? nearest(from) : 0,
+    b = to ? nearest(to) : fine.length - 1;
+  const count = Math.max(1, Math.round((b - a) / 8));
+  return Array.from({ length: count + 1 }, (_, k) =>
+    fine[Math.round(a + ((b - a) * k) / count)].clone(),
+  );
+}
+
+/** A line with a straight piece of so many metres added at its end. */
+function extended(line: Point[], metres: number): Point[] {
+  const [[a, b], [c, d]] = line.slice(-2),
+    more = metres / Math.hypot(c - a, d - b);
+  return [...line, [c + (c - a) * more, d + (d - b) * more]];
+}
+
+/** Metres along a lane at which it crosses a painted stroke. */
+function crossingOf(l: TrafficLane, [a, b]: Point[]) {
+  const u = b[0] - a[0],
+    v = b[1] - a[1];
+  const beyond = (p: T.Vector3) => (p.x - a[0]) * v - (p.z - a[1]) * u,
+    along = (p: T.Vector3) =>
+      ((p.x - a[0]) * u + (p.z - a[1]) * v) / (u * u + v * v);
+  for (let i = 1; i < l.pts.length; i++) {
+    const [p, q] = [l.pts[i - 1], l.pts[i]],
+      [d, e] = [beyond(p), beyond(q)];
+    if (d * e > 0 || d === e) continue;
+    const t = d / (d - e),
+      at = along(p.clone().lerp(q, t));
+    if (at > -0.4 && at < 1.4) return l.at[i - 1] + (l.at[i] - l.at[i - 1]) * t;
+  }
+  throw new Error(`lane ${l.id} misses its stop line`);
 }
 
 export function trafficModel(
@@ -214,6 +388,35 @@ export function trafficModel(
     spacing = 3;
   const wrap = (i: number) => ((i % n) + n) % n;
   const lanes: Record<string, TrafficLane> = {};
+  // Around the north junction the cars follow the lanes traced between the
+  // painted lines (NORTH.lanes), at the height of its paving.
+  const paving = branch
+    ? southHeight(
+        [
+          path,
+          branch.bridge,
+          branch.slip,
+          ...(detour ? [detour.road ?? makePath("bypass", detour.pts)] : []),
+        ] as Path[],
+        { x: 0, z: 0 },
+      )
+    : undefined;
+  const laid = (pts: T.Vector3[]) => {
+    for (const p of pts) p.y = paving!(p.x, p.z);
+    return pts;
+  };
+  const shaped = (id: string, pts: T.Vector3[]) =>
+    (lanes[id] = lane(
+      id,
+      pts.filter((p, i) => !i || p.distanceTo(pts[i - 1]) > 0.3),
+    ));
+  const closestTo = ([x, z]: Point) => {
+    const p = new T.Vector3(x, 0, z);
+    return path.pts.reduce(
+      (b, q, i) => (flat(q, p) < flat(path.pts[b], p) ? i : b),
+      0,
+    );
+  };
   const ringLane = (
     id: string,
     start: number,
@@ -235,6 +438,36 @@ export function trafficModel(
     const l = lane(id, pts, spacing);
     l.ring = { start, direction };
     return (lanes[id] = l);
+  };
+  /** Sets ring lane points on a traced line, easing on and off it. */
+  const trace = (
+    pts: T.Vector3[],
+    line: Point[],
+    index: (k: number) => number,
+    ease: number,
+    level = laid,
+  ) => {
+    const offsets = pts.map((_, k) => abreastOf(line, path, index(k)));
+    /** Points to where the traced run ends; there is none past the lane's. */
+    const left = (k: number, step: number) => {
+      for (let m = 1; m <= ease; m++) {
+        if (!pts[k + m * step]) return ease;
+        if (offsets[k + m * step] === undefined) return m - 1;
+      }
+      return ease;
+    };
+    const weights = pts.map((_, k) =>
+      offsets[k] === undefined
+        ? 0
+        : T.MathUtils.smoothstep(Math.min(left(k, 1), left(k, -1)), 0, ease),
+    );
+    pts.forEach((p, k) => {
+      if (weights[k])
+        p.lerp(
+          level([roadPoint(path as Path, index(k), offsets[k]!)])[0],
+          weights[k],
+        );
+    });
   };
   for (const [k, direction] of [1, -1].entries()) {
     const name = direction > 0 ? "F" : "B";
@@ -283,26 +516,67 @@ export function trafficModel(
           );
         }
       }
+      // On along the traced lanes from where the road divides.
+      const { toBridge, bypass } = NORTH.lanes;
+      const carry = (l: TrafficLane, line: Point[], to?: T.Vector3) => {
+        let k = wrap(fork - split);
+        const start = l.pts[k + EASE];
+        trace(l.pts, line, (j) => wrap(split + j), 3);
+        while (k < l.pts.length && k < wrap(fork - split) + EASE) k++;
+        l.pts = [...l.pts.slice(0, k), ...laid(stretchOf(line, start, to))];
+        l.at = lane(l.id, l.pts).at;
+      };
+      trace(main.pts.slice(0, 80), bypass, (k) => wrap(join + k), 3);
+      carry(through, bypass, main.pts[0]);
+      through.pts[through.pts.length - 1].copy(main.pts[0]);
+      // Just past the stop line, where the traced lane ends.
+      carry(into, extended(toBridge, 2));
       main.next = [through, into];
-      // Lanes end CUT points before the node; the stop lines are further back.
       into.stops.push({
-        s: length(into) - (NORTH_STOPS.northEast - CUT * 3),
+        s: crossingOf(into, NORTH.stops.northEast),
         bridge: false,
         gate: "main",
       });
+      into.box = { gate: "main", from: into.stops[0].s, to: Infinity };
       through.next = [main];
     } else if (branch) {
-      const before = wrap(branch.at + CUT),
-        after = wrap(branch.at - CUT);
-      main = ringLane("ringB", after, n - 2 * CUT, -1);
-      const through = ringLane("throughB", before, 2 * CUT, -1);
-      main.next = [through];
-      main.stops.push({
-        s: length(main) - (NORTH_STOPS.leg - CUT * 3),
-        bridge: true,
-        gate: "leg",
-      });
-      through.next = [main];
+      // Northbound the ring leg is one lane, then two to choose from.
+      const { leg, legLeft, legRight, legToNorthEast, toNorthEast } =
+        NORTH.lanes;
+      const after = wrap(branch.at - MERGE);
+      const before = closestTo(leg[leg.length - 1]);
+      main = ringLane("ringB", after, wrap(after - before), -1);
+      const at = (k: number) => wrap(after - k);
+      // Each at its own end: the bridge's lanes run close to the leg.
+      trace(main.pts.slice(0, 80), toNorthEast, at, 3);
+      const tail = main.pts.length - 80;
+      trace(main.pts.slice(tail), leg, (k) => at(tail + k), 3);
+      const end = main.pts[main.pts.length - 1];
+      const left = shaped("onB", [
+        end.clone(),
+        ...laid(stretchOf(extended(legLeft, 4))).slice(1),
+      ]);
+      const right = shaped("throughB", [
+        end.clone(),
+        // Short of the ring lane's start, which the traced line runs past.
+        ...laid(
+          stretchOf(
+            [...legRight, ...legToNorthEast.slice(1)],
+            undefined,
+            main.pts[0],
+          ),
+        ).slice(1, -4),
+      ]);
+      const across = connector("throughB", right, main);
+      right.pts.push(...laid(across.pts.slice(1, -1)), across.pts[16]);
+      right.at = lane("throughB", right.pts).at;
+      main.next = [right, left];
+      for (const l of main.next) {
+        const s = crossingOf(l, NORTH.stops.leg);
+        l.stops.push({ s, bridge: true, gate: "leg" });
+        l.box = { gate: "leg", from: s, to: Infinity };
+      }
+      right.next = [main];
     } else {
       main = ringLane("ring" + name, 0, n, direction);
       main.next = [main];
@@ -314,6 +588,23 @@ export function trafficModel(
       const s = wrap((index - main.ring!.start) * direction) * spacing - back;
       if (s > 0 && s <= length(main)) main.stops.push({ s, bridge: false });
     }
+    if (branch) {
+      // Between the painted lozenges of the bridge's south junction, from the
+      // stop line painted on this arm.
+      const node = closestTo([branch.south.x, branch.south.z]),
+        back = Math.abs(SOUTH.sideStop[k]),
+        there = wrap((node - main.ring!.start) * direction);
+      trace(
+        main.pts.slice(there - 12, there + 12),
+        SOUTH.ringLanes[k].map((p) => fromSouth(branch.south, p)),
+        (j) => wrap(main.ring!.start + (there - 12 + j) * direction),
+        3,
+        (pts) => pts,
+      );
+      const s = there * spacing - back;
+      main.stops.push({ s, bridge: true, gate: "southRing" });
+      main.box = { gate: "southRing", from: s, to: s + back + 14 };
+    }
   }
   if (branch) {
     const offset = (p: Lane, i: number, direction: number) =>
@@ -322,176 +613,244 @@ export function trafficModel(
         i,
         laneAtPoint(p, i, direction) ?? LEGACY_LANE_OFFSET * direction,
       );
-    // Metres from the north node; the southbound lane moves out near it.
-    const node = branch.bridge.pts[0];
-    const reach = (i: number) => branch.bridge.pts[i].distanceTo(node);
+    const { bridge: deck, stub } = branch,
+      node = deck.pts[0];
+    const { ontoBridge, toNorthEast, pocket, slip } = NORTH.lanes;
+    /** The deck's lane from where a traced line leaves off. */
+    const onward = (line: Point[], end: Point, direction: number) => {
+      const [x, z] = end;
+      const p = new T.Vector3(x, 0, z);
+      const from = deck.pts.reduce(
+        (b, q, i) => (flat(q, p) < flat(deck.pts[b], p) ? i : b),
+        0,
+      );
+      let known = from;
+      while (abreastOf(line, deck, known) === undefined) known--;
+      const start = abreastOf(line, deck, known)!;
+      return deck.pts.slice(from + 1).map((_, k) => {
+        const i = from + 1 + k;
+        const w =
+          laneAtPoint(deck, i, direction) ?? LEGACY_LANE_OFFSET * direction;
+        const t = T.MathUtils.smoothstep(i, from, from + EASE);
+        return roadPoint(deck, i, T.MathUtils.lerp(start, w, t));
+      });
+    };
     // South over the bridge and into the stub beyond the south junction.
     const down = [
-      ...branch.bridge.pts.slice(CUT).map((_, i) => {
-        const k = i + CUT;
-        return offset(branch.bridge, k, 1).addScaledVector(
-          branch.bridge.side[k],
-          northShift(reach(k)),
-        );
-      }),
-      ...branch.stub.pts.slice(2).map((_, i) => offset(branch.stub, i + 2, 1)),
-    ].map((p, i, all) => {
-      const [before, after] = [all[i - 1] ?? p, all[i + 1] ?? p];
-      // To the driver's left.
-      const out = after.clone().sub(before).setY(0).normalize();
-      return p
-        .clone()
-        .add(
-          new T.Vector3(out.z, 0, -out.x).multiplyScalar(
-            southSwing(branch.south, p),
-          ),
-        );
-    });
-    const up = [
-      ...branch.stub.pts.slice(2).map((_, i) => offset(branch.stub, i + 2, -1)),
-    ]
-      .reverse()
-      .concat(
-        branch.bridge.pts
-          .slice(SPLIT)
-          .map((_, i) => offset(branch.bridge, i + SPLIT, -1))
-          .reverse(),
-      );
-    const south = (lanes.south = lane("south", down)),
-      north = (lanes.north = lane("north", up));
-    // Short of the junction the approach parts: straight on in the left lane,
-    // and a waiting lane for those turning right.
-    const tail = branch.bridge.pts
-      .slice(CUT, SPLIT + 1)
-      .map((_, i) => i + CUT)
-      .reverse();
-    const northS = (lanes.northS = lane(
-      "northS",
-      tail.map((i) => offset(branch.bridge, i, -1)),
-    ));
-    const pocket = lane(
-      "pocket",
-      tail
-        .slice(3, -2)
-        .map((i) =>
-          offset(branch.bridge, i, 1).addScaledVector(
-            branch.bridge.side[i],
-            -0.1,
-          ),
-        ),
-    );
-    // It waits short of the hatched wedge.
-    const northR = (lanes.northR = connector("northR", north, pocket));
-    northR.pts = [...northR.pts, ...pocket.pts.slice(1)];
+      ...laid(stretchOf(ontoBridge)),
+      ...onward(ontoBridge, ontoBridge[ontoBridge.length - 1], 1),
+      ...stub.pts.slice(2).map((_, i) => offset(stub, i + 2, 1)),
+    ].map((p) => inSouthLane(branch.south, p, 1));
+    const south = shaped("south", down);
+    // North again. Short of the junction the approach parts: straight on, and
+    // a pocket for those turning right, who wait beside the wedge.
+    // The pocket is wide enough for a car from its seventh point on.
+    const room = pocket.slice(7);
+    const begins = new T.Vector3(room[0][0], 0, room[0][1]);
+    const main = laid(stretchOf(toNorthEast));
+    const parts =
+      main.reduce(
+        (b, q, i) => (flat(q, begins) < flat(main[b], begins) ? i : b),
+        0,
+      ) - 6;
+    const north = shaped("north", [
+      ...stub.pts
+        .slice(2)
+        .map((_, i) => inSouthLane(branch.south, offset(stub, i + 2, -1), -1))
+        .reverse(),
+      ...onward(toNorthEast, toNorthEast[0], -1)
+        .map((p) => inSouthLane(branch.south, p, -1))
+        .reverse(),
+      ...main.slice(0, parts + 1),
+    ]);
+    const mouth = lanes.ringB.pts[0];
+    const rest = laid(stretchOf(toNorthEast, main[parts], mouth));
+    // Metres to the north node at which the straight lane ends.
+    const last = rest.findIndex((p) => flat(p, node) < NORTH_STOPS.bridge - 3);
+    const northS = shaped("northS", rest.slice(0, last + 1));
+    const offB = shaped("offB", [...rest.slice(last, -1), mouth.clone()]);
+    const wait = lane("pocket", laid(stretchOf(room)));
+    const northR = connector("northR", north, wait);
+    lanes.northR = northR;
+    northR.pts = [...laid(northR.pts), ...wait.pts.slice(1)];
     northR.at = lane("northR", northR.pts).at;
     north.next = [northS, northR];
-    for (const [l, end] of [
-      [northS, CUT],
-      [northR, CUT + 2],
-    ] as const)
-      l.stops.push({
-        s: length(l) - (NORTH_STOPS.bridge - end * 3),
-        bridge: false,
-        gate: "main",
-      });
+    for (const l of [northS, northR]) {
+      const k = l.pts.findIndex((p) => flat(p, node) < NORTH_STOPS.bridge);
+      const [a, b] = [l.pts[k - 1], l.pts[k]].map((p) => flat(p, node));
+      const s =
+        l.at[k - 1] +
+        ((l.at[k] - l.at[k - 1]) * (a - NORTH_STOPS.bridge)) / (a - b);
+      l.stops.push({ s, bridge: false, gate: "main" });
+      l.box = { gate: "main", from: s, to: Infinity };
+    }
+    offB.box = { gate: "main", from: 0, to: Infinity };
+    northS.next = [offB];
+    offB.next = [lanes.ringB];
     south.next = [north];
-    // The bridge approach curves through the slip before rejoining the ring.
+    // The stop lines of the south junction.
+    for (const [l, t, from, to] of [
+      [south, SOUTH.stopLine, 1.2, 8.9],
+      [north, SOUTH.northStop, -3.4, 1.3],
+    ] as const) {
+      const s = crossingOf(
+        l,
+        [from, to].map((w) => fromSouth(branch.south, [t, w])),
+      );
+      l.stops.push({ s, bridge: false, gate: "southBridge" });
+      l.box = { gate: "southBridge", from: s, to: s + 38 };
+    }
     const into = lanes.inF,
       onF = (lanes.onF = connector("onF", into, south));
+    laid(onF.pts);
     into.next = [onF];
-    // Through the junction it swings towards the hill, leaving room for the
-    // hatched wedge beside the northbound lane.
-    {
-      const node = branch.bridge.pts[0];
-      const down = branch.bridge.pts[1].clone().sub(node).setY(0).normalize();
-      for (const l of [into, onF]) {
-        for (const q of l.pts) {
-          // Metres down the bridge approach from the node.
-          const d = (q.x - node.x) * down.x + (q.z - node.z) * down.z;
-          if (d > SWING.from && d < SWING.to)
-            q.addScaledVector(
-              branch.bridge.side[0],
-              SWING.by *
-                Math.sin(
-                  (Math.PI * (d - SWING.from)) / (SWING.to - SWING.from),
-                ) **
-                  2,
-            );
-        }
-      }
-      onF.at = lane("onF", onF.pts).at;
-      into.at = lane(into.id, into.pts).at;
-    }
-    // The ramp is a single lane; its last metres ease into the ring lane.
-    const ramp = lane(
-      "slipF",
-      // Joined past the node, so the right turn stays clear of those
-      // carrying straight on.
-      branch.slip.pts.slice(2, -2).map((p) => p.clone()),
+    onF.box = { gate: "main", from: 0, to: Infinity };
+    // Left off the ring leg, on to the bridge.
+    const onB = lanes.onB,
+      turn = connector("onB", onB, south);
+    onB.pts.push(...laid(turn.pts.slice(1, -1)), turn.pts[16]);
+    onB.at = lane("onB", onB.pts).at;
+    onB.next = [south];
+    // Right off the bridge into the slip road, which ends at a stop line.
+    const slipEnd = slip[slip.length - 1];
+    const { bypass } = NORTH.lanes;
+    // It joins the bypass's lane about 10 m past the slip lane's traced end.
+    const joins = bypass.findIndex(
+      ([x, z]) =>
+        z > slipEnd[1] && Math.hypot(x - slipEnd[0], z - slipEnd[1]) > 9,
     );
-    const bend = (lanes.bendF = connector("bendF", ramp, lanes.ringF));
+    const whole = laid(
+      stretchOf(
+        [...slip, ...bypass.slice(joins)],
+        undefined,
+        lanes.ringF.pts[0],
+      ),
+    );
+    const ramp = shaped("slipF", whole.slice(0, -4));
+    const bend = shaped("bendF", [
+      ...whole.slice(-5, -1),
+      lanes.ringF.pts[0].clone(),
+    ]);
+    bend.next = [lanes.ringF];
     ramp.next = [bend];
-    lanes.slipF = ramp;
-    lanes.offF = connector("offF", northR, ramp);
-    const onB = (lanes.onB = connector("onB", lanes.ringB, south));
-    lanes.ringB.next.push(onB);
-    const offB = (lanes.offB = connector("offB", northS, lanes.ringB));
-    northS.next = [offB];
-    northR.next = [lanes.offF];
+    ramp.box = { gate: "main", from: 0, to: 8 };
+    ramp.stops.push({
+      s: crossingOf(ramp, NORTH.stops.slip),
+      bridge: false,
+      sign: [lanes.throughF, lanes.ringF],
+    });
+    const offF = shaped("offF", laid(stretchOf(NORTH.lanes.turnRight)));
+    offF.pts[0].copy(northR.pts[northR.pts.length - 1]);
+    offF.pts[offF.pts.length - 1].copy(ramp.pts[0]);
+    offF.next = [ramp];
+    offF.box = { gate: "main", from: 0, to: Infinity };
+    northR.next = [offF];
     // Turning right off the bridge gives way to those coming the other way.
-    lanes.offF.yieldTo = { approach: into, movement: onF };
-    // A right turn gives way to the oncoming movement that goes straight on.
-    for (const movement of lanes.ringB.next)
-      if (heading(lanes.ringB, movement) > 45)
-        movement.yieldTo = { approach: into, movement: onF };
+    offF.yieldTo = { approach: into, movement: onF };
+    // So does the right turn off the ring leg, though its signal already keeps
+    // the two apart.
+    lanes.throughB.yieldTo = { approach: into, movement: onF };
+    lanes.throughB.yieldAt = lanes.throughB.stops[0].s;
+  }
 
-    // Turns at the junction, from the change of heading.
-    for (const approach of [lanes.ringB, into, northS, northR])
-      for (const movement of approach.next) {
-        const turn = heading(approach, movement);
-        if (Math.abs(turn) < 45) continue;
-        const side = turn > 0 ? 1 : -1;
-        movement.signals = [{ from: -NOTICE, to: length(movement), side }];
-      }
+  for (const l of Object.values(lanes)) {
+    // Its stop lines stay where they are painted.
+    const lines = l.stops.map(({ s }) => locate(l, s).pos);
+    relax(l);
+    if (l.ring) continue;
+    l.at = lane(l.id, l.pts).at;
+    l.stops.forEach((stop, i) => {
+      const s = metresTo(l, lines[i]);
+      if (l.box?.from === stop.s) l.box.from = s;
+      if (l.yieldAt === stop.s) l.yieldAt = s;
+      stop.s = s;
+    });
+  }
+  join(Object.values(lanes));
+  if (branch) signalTurns();
+
+  /** Turn signals at the north junction, on the lanes as the cars drive them.
+   *  Both ways through the south junction go straight on. */
+  function signalTurns() {
+    const { onB, throughB, northR, offF, throughF, inF } = lanes;
+    const slip = lanes.slipF;
+    // Left or right off the ring leg, from short of its stop line.
+    for (const [l, side, over] of [
+      [onB, -1, 0],
+      [throughB, 1, 8],
+    ] as const)
+      l.signals = [{ from: l.stops[0].s - NOTICE, to: length(l) - over, side }];
     // Into the waiting lane for the right turn, and on until it is made.
-    northR.signals = [{ from: -NOTICE, to: length(northR), side: 1 }];
-    // The turn ends on the ramp, which joins the slip road from its right.
-    ramp.signals = [
-      { from: 0, to: length(ramp) - NOTICE, side: 1 },
-      { from: length(ramp) - NOTICE, to: length(ramp), side: -1 },
+    for (const l of [northR, offF])
+      l.signals = [{ from: -NOTICE, to: length(l), side: 1 }];
+    // The turn goes on down the slip road; from its stop line the car moves
+    // over to the left into the lane it joins, and is done once in it.
+    const halt = slip.stops[0].s - 4,
+      merged = slip.at.find(
+        (s, k) => s > halt && metresOff(throughF, slip.pts[k]) < 0.5,
+      )!;
+    slip.signals = [
+      { from: 0, to: halt, side: 1 },
+      { from: halt, to: merged + 6, side: -1 },
     ];
-    bend.signals = [{ from: 0, to: length(bend), side: -1 }];
-    // Out to the left-hand lane, then off the ring by the slip road.
-    const through = lanes.throughF;
-    const leave = wrap(branch.fork - through.ring!.start) * spacing;
-    through.signals = [
+    // Out to the left-hand lane, then off the ring by the slip road, which is
+    // where the two lanes come more than a lane apart.
+    const leave = throughF.at.find(
+      (s, k) => s > 60 && metresOff(inF, throughF.pts[k]) > 4.5,
+    )!;
+    throughF.signals = [
       { from: -NOTICE, to: ROUTE137_NORTH.taperM, side: -1 },
       { from: leave - NOTICE, to: leave + 12, side: -1 },
     ];
   }
 
-  // Sample after the destination-specific lane changes have been applied.
-  // Connector curves and slip roads meet on the level junction pads.
-  const bankAt = (road: Lane, i: number, p: T.Vector3, direction: number) => {
-    const w = p.clone().sub(road.pts[i]).dot(road.side[i]);
-    return roadRoll(road.slopes?.[i], w, direction);
-  };
-  for (const l of Object.values(lanes)) {
-    const ring = l.ring;
-    if (ring && path.slopes)
+  // Cars lean as the road under them does.
+  if (path.slopes) {
+    const roads = [path, ...(branch ? [branch.bridge] : [])];
+    const bankAt = (p: T.Vector3, way: T.Vector3, last: number[]) => {
+      if (branch && flat(p, branch.bridge.pts[0]) < 175) {
+        const [x, z] = [way.z * 0.75, -way.x * 0.75];
+        return Math.atan(
+          (paving!(p.x - x, p.z - z) - paving!(p.x + x, p.z + z)) / 1.5,
+        );
+      }
+      let best = 12,
+        roll = 0;
+      roads.forEach(({ pts, side, slopes }, r) => {
+        // Points of a lane follow one another, so look near the last find.
+        const from = last[r] === undefined ? 0 : last[r] - 12,
+          to = last[r] === undefined ? pts.length : last[r] + 13;
+        let near = Infinity;
+        for (let j = from; j < to; j++) {
+          const i = r ? j : wrap(j);
+          if (!pts[i] || flat(pts[i], p) >= near) continue;
+          near = flat(pts[i], p);
+          last[r] = i;
+        }
+        if (near >= best) return;
+        best = near;
+        const i = last[r];
+        // The road's direction lies to the right of its left side.
+        const direction = Math.sign(way.z * side[i].x - way.x * side[i].z);
+        const w = p.clone().sub(pts[i]).dot(side[i]);
+        roll = roadRoll(slopes?.[i], w, direction || 1);
+      });
+      return roll;
+    };
+    for (const l of Object.values(lanes)) {
+      const last: number[] = [];
       l.rolls = l.pts.map((p, k) =>
-        bankAt(path, wrap(ring.start + k * ring.direction), p, ring.direction),
+        bankAt(
+          p,
+          (l.pts[k + 1] ?? p)
+            .clone()
+            .sub(l.pts[k + 1] ? p : l.pts[k - 1])
+            .setY(0)
+            .normalize(),
+          last,
+        ),
       );
-  }
-  if (branch?.bridge.slopes) {
-    const bridge = branch.bridge;
-    lanes.south.rolls = lanes.south.pts.map((p, k) =>
-      k + CUT < bridge.pts.length ? bankAt(bridge, k + CUT, p, 1) : 0,
-    );
-    lanes.north.rolls = lanes.north.pts.map((p, k) => {
-      const i = SPLIT + lanes.north.pts.length - 1 - k;
-      return i < bridge.pts.length ? bankAt(bridge, i, p, -1) : 0;
-    });
+    }
   }
 
   const spawn = (i: number) => {
@@ -585,18 +944,20 @@ export function trafficModel(
   function advance(dt: number, obstacles: T.Vector3[]) {
     time += dt;
     const routes = cars.map(ahead);
-    // Which groups still have a car beyond their stop line in the junction.
-    const busy = { leg: false, main: false };
-    for (const c of cars) {
-      const { id, stops } = c.lane;
-      if (id === "throughB" || id === "onB") busy.leg = true;
-      if (["onF", "offF", "offB"].includes(id) || (id === "slipF" && c.s < 12))
-        busy.main = true;
-      for (const o of stops) if (o.gate && c.s >= o.s - 1) busy[o.gate] = true;
-    }
+    // Which groups still have a car beyond their stop line in a junction.
+    const busy = new Set<Gate>();
+    for (const { lane, s } of cars)
+      if (lane.box && s >= lane.box.from - 1 && s <= lane.box.to)
+        busy.add(lane.box.gate);
     const held = (o: Stop) =>
-      !green(o) ||
-      (o.gate !== undefined && busy[o.gate === "leg" ? "main" : "leg"]);
+      !green(o) || (o.gate !== undefined && busy.has(CROSSES[o.gate]));
+    /** Whether cars on the road a stop sign faces leave room to join it. */
+    const open = ([road, on]: TrafficLane[]) =>
+      cars.every(
+        (c) =>
+          (c.lane !== road || length(road) - c.s > 45) &&
+          (c.lane !== on || c.s > 12),
+      );
     /** Metres along car i's path to car j, or Infinity if it is not in it. */
     const sees = (i: number, j: number) => {
       const a = cars[i],
@@ -618,11 +979,25 @@ export function trafficModel(
       let gap = Infinity;
       for (const stop of car.lane.stops) {
         const d = stop.s - car.s;
+        if (stop.sign) {
+          if (d < 3 && car.speed < 0.05 && open(stop.sign)) car.obeyed = stop;
+          if (d > 1 && car.obeyed !== stop) gap = Math.min(gap, d - 2.5);
+          continue;
+        }
         // Past the line a car clears the junction.
         if (d > 1 && held(stop)) gap = Math.min(gap, d - 2.5);
       }
+      const { yieldTo, yieldAt } = car.lane;
+      const line = (yieldAt ?? -1) - car.s;
+      if (yieldTo && line > 1 && line < 12 && oncoming(yieldTo))
+        gap = Math.min(gap, line - 2.5);
       const end = length(car.lane) - car.s;
-      if (car.plan.yieldTo && end < 12 && oncoming(car.plan.yieldTo))
+      if (
+        car.plan.yieldTo &&
+        car.plan.yieldAt === undefined &&
+        end < 12 &&
+        oncoming(car.plan.yieldTo)
+      )
         gap = Math.min(gap, end - 1);
       cars.forEach((other, j) => {
         if (i === j) return;
@@ -675,6 +1050,7 @@ export function trafficModel(
         s -= length(car.lane);
         car.lane = car.plan;
         car.plan = choose(car, i);
+        car.obeyed = undefined;
       }
       car.s = s;
       Object.assign(car, locate(car.lane, s));

@@ -654,6 +654,7 @@ async function start() {
     clouds.rotation.y = t * 0.000002;
     if (frame % 12 === 0) tiles = road.update(camera.position, range);
     traffic.update(camera.position, t, dark);
+    road.furniture(camera.position, range, camera.fov);
     v.aimLamps();
     lamps.update(camera.position);
     camera.visible = false;

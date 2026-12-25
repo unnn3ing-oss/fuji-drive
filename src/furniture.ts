@@ -5,7 +5,36 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 export type Barrier = { p: T.Vector3; angle: number; length: number };
 
+/**
+ * Hides each group once the view is `range` from its bounds, so nothing in it
+ * is ever nearer than that when it goes. `range` is for the 64° lens of the
+ * driving view; a longer lens moves it out, and things leave the picture at
+ * the same size. A group of larger things sets userData.reach, a multiple of
+ * the range. The bounds are taken now: the groups must be complete.
+ */
+export function distant(groups: T.Object3D[]) {
+  const bounds = groups.map((group) => new T.Box3().setFromObject(group));
+  const lens = (fov: number) => Math.tan((fov * Math.PI) / 360);
+  return (view: T.Vector3, range: number, fov = 64) => {
+    const reach = range * Math.max(1, lens(64) / lens(fov));
+    groups.forEach((group, i) => {
+      group.visible =
+        bounds[i].distanceToPoint(view) < reach * (group.userData.reach ?? 1);
+    });
+  };
+}
+
+/**
+ * `finish` puts the furniture in `props`, which is hidden far away; what is
+ * made of a `big` material (buildings, trees) in `large`, hidden at twice that
+ * distance; and what is of a `lasting` one (walls, banks, paving) in the scene.
+ * It returns the groups to hide.
+ */
 export function builder(scene: T.Scene, ground: (p: T.Vector3) => number) {
+  const props = new T.Group(),
+    large = new T.Group();
+  props.name = large.name = "junction-furniture";
+  large.userData.reach = 2;
   const barriers: Barrier[] = [];
   const parts = new Map<T.Material, T.BufferGeometry[]>();
   const add = (g: T.BufferGeometry, m: T.Material) => {
@@ -52,11 +81,27 @@ export function builder(scene: T.Scene, ground: (p: T.Vector3) => number) {
       angle: Math.atan2(b.x - a.x, b.z - a.z),
       length: a.distanceTo(b),
     });
-  const finish = () => {
+  const finish = (lasting: T.Material[] = [], big: T.Material[] = []) => {
     for (const [m, list] of parts)
-      scene.add(new T.Mesh(mergeGeometries(list), m));
+      (lasting.includes(m) ? scene : big.includes(m) ? large : props).add(
+        new T.Mesh(mergeGeometries(list), m),
+      );
+    const groups = [props, large].filter((group) => group.children.length);
+    scene.add(...groups);
+    return groups;
   };
-  return { barriers, add, flat, height, spot, box, beam, block, finish };
+  return {
+    props,
+    barriers,
+    add,
+    flat,
+    height,
+    spot,
+    box,
+    beam,
+    block,
+    finish,
+  };
 }
 
 export function canvas(

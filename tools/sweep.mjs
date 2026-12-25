@@ -15,10 +15,9 @@ export function sweep() {
         x = a.x + (b.x - a.x) * t,
         y = a.y + (b.y - a.y) * t,
         z = a.z + (b.z - a.z) * t;
-      const i = Math.floor(x / CELL),
-        j = Math.floor(z / CELL);
-      for (let u = i - 1; u <= i + 1; u++)
-        for (let v = j - 1; v <= j + 1; v++) {
+      const near = (v) => Math.floor(v / CELL);
+      for (let u = near(x - half); u <= near(x + half); u++)
+        for (let v = near(z - half); v <= near(z + half); v++) {
           if (!cells.has(key(u, v))) cells.set(key(u, v), []);
           cells.get(key(u, v)).push(x, y, z, half);
         }
@@ -26,7 +25,9 @@ export function sweep() {
   }
   for (const path of road.paths) {
     const n = path.pts.length,
-      half = path.id === "slip-south" ? 2.75 : 3.7;
+      // The scanned bypass has the hill's wall 2.25 m from its line at the
+      // narrowest; its paving is covered as part of the slab below.
+      half = { "slip-south": 2.75, bypass: 2.3 }[path.id] ?? 3.7;
     for (let i = 0; i < n - (path.closed ? 0 : 1); i++)
       lane(path.pts[i], path.pts[(i + 1) % n], half - 0.2);
   }
@@ -39,7 +40,13 @@ export function sweep() {
       );
       lane(a, b, 0.1);
       lane(b, c, 0.1);
-      lane(a.add(b).add(c).divideScalar(3), c, 0.1);
+      const steps = Math.ceil(
+        Math.max(a.distanceTo(b), b.distanceTo(c), c.distanceTo(a)) / 0.5,
+      );
+      for (let u = 0; u <= steps; u++) {
+        const t = u / steps;
+        lane(a.clone().lerp(b, t), a.clone().lerp(c, t), 0.1);
+      }
     }
   }
   const found = new Map();

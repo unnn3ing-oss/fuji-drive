@@ -22,7 +22,7 @@ const bridge = makePath(
   span.getSpacedPoints(Math.ceil(span.getLength() / 3)),
 );
 lift(bridge.pts, profile.paths.bridge);
-raiseDeck(bridge.pts, map.abutments, true);
+raiseDeck(bridge.pts, map.abutments);
 const [slip, stub, bypass] = links;
 const nearest = (p) =>
   ring.pts.reduce((b, q, i) => (flat(q, p) < flat(ring.pts[b], p) ? i : b), 0);
@@ -32,7 +32,7 @@ const flow = trafficModel(
   ring,
   [],
   0,
-  { from: fork, to: join, direction: 1, pts: bypass.pts },
+  { from: fork, to: join, direction: 1, pts: bypass.pts, road: bypass },
   {
     at: nearest(centers[0]),
     bridge,
@@ -114,39 +114,70 @@ const { lanes } = flow;
 const span_of = (l) => l.at.at(-1);
 const signal = (lane, plan, s) => turnSignal({ lane, plan, s });
 const L = lanes;
-for (const [lane, plan, side] of [
-  [L.ringB, L.onB, -1], // Left onto the bridge
-  [L.ringB, L.throughB, 1], // Right along the ring
-  [L.north, L.northR, 1], // Into the right-turn lane
-  [L.northR, L.offF, 1],
-  [L.ringF, L.throughF, -1], // Out to the left-hand lane
-  [L.ringF, L.inF, 0],
-  [L.inF, L.onF, 0],
-  [L.north, L.northS, 0],
-  [L.northS, L.offB, 0],
-  [L.south, L.north, 0],
+/** Degrees a lane turns from `from` metres on, right positive. */
+const turned = (l, from = 0) => {
+  let sum = 0,
+    last;
+  for (let i = 1; i < l.pts.length; i++) {
+    if (l.at[i] <= from) continue;
+    const u = l.pts[i].x - l.pts[i - 1].x,
+      v = l.pts[i].z - l.pts[i - 1].z;
+    if (last)
+      sum += Math.atan2(last[0] * v - last[1] * u, last[0] * u + last[1] * v);
+    last = [u, v];
+  }
+  return (sum * 180) / Math.PI;
+};
+const line = (l) => l.stops[0].s;
+// Each way off the ring leg: on from 30 m short of its stop line, to the side
+// that it turns to beyond the line.
+for (const [plan, side] of [
+  [L.onB, -1], // Left onto the bridge
+  [L.throughB, 1], // Right, on round the lake
 ]) {
-  const end = span_of(lane),
-    name = `${lane.id} to ${plan.id}`;
-  assert.equal(signal(lane, plan, end - 25), side, name);
-  if (lane !== L.northR)
-    assert.equal(signal(lane, plan, Math.max(0, end - 35)), 0, name);
+  assert(side * turned(plan, line(plan)) > 20, plan.id + " turns that way");
+  assert.equal(signal(L.ringB, plan, span_of(L.ringB) - 5), 0, plan.id);
+  assert.equal(signal(plan, plan.next[0], line(plan) - 35), 0, plan.id);
+  for (const back of [28, 14, -5])
+    assert.equal(signal(plan, plan.next[0], line(plan) - back), side, plan.id);
 }
-for (const [lane, side] of [
-  [L.onB, -1],
-  [L.throughB, 1],
-  [L.offF, 1],
-  [L.bendF, -1], // Joining from the right
+// The right turn off the bridge, by the waiting lane.
+assert(turned(L.offF) > 45, "offF turns right");
+assert.equal(signal(L.north, L.northR, span_of(L.north) - 25), 1);
+assert.equal(signal(L.north, L.northR, span_of(L.north) - 35), 0);
+assert.equal(signal(L.northR, L.offF, span_of(L.northR) - 25), 1);
+assert.equal(signal(L.offF, L.slipF, span_of(L.offF) / 2), 1);
+// On down the slip road, then over to the left while it waits to join.
+assert.equal(signal(L.slipF, L.bendF, 1), 1);
+assert.equal(signal(L.slipF, L.bendF, line(L.slipF) - 2.5), -1);
+assert.equal(signal(L.slipF, L.bendF, span_of(L.slipF) - 20), -1);
+assert.equal(signal(L.bendF, L.ringF, span_of(L.bendF) / 2), 0, "joined");
+for (const [lane, plan] of [
+  [L.ringF, L.inF],
+  [L.inF, L.onF],
+  [L.onF, L.south],
+  [L.north, L.northS],
+  [L.northS, L.offB],
+  [L.offB, L.ringB],
+  [L.south, L.north], // Straight through the south junction and back
+  [L.ringB, L.onB],
 ])
-  assert.equal(signal(lane, lane.next[0], span_of(lane) / 2), side, lane.id);
-for (const id of ["ringF", "ringB", "south", "onF", "offB"])
-  assert.equal(signal(L[id], L[id].next[0], 20), 0, id + " is straight");
-// Leaving by the slip road: signal again before the fork, and off beyond it.
-const forked =
-  ((fork - L.throughF.ring.start + ring.pts.length) % ring.pts.length) * 3;
-assert.equal(signal(L.throughF, L.ringF, forked - 20), -1);
-assert.equal(signal(L.throughF, L.ringF, forked - 60), 0);
-assert.equal(signal(L.throughF, L.ringF, forked + 30), 0);
+  for (const back of [25, 5])
+    assert.equal(
+      signal(lane, plan, span_of(lane) - back),
+      0,
+      `${lane.id} to ${plan.id} is straight`,
+    );
+// Out to the left-hand lane where the road widens.
+assert.equal(signal(L.ringF, L.throughF, span_of(L.ringF) - 25), -1);
+assert.equal(signal(L.ringF, L.throughF, span_of(L.ringF) - 35), 0);
+// Leaving by the slip road: signal again before the roads part, off beyond.
+const apart = L.throughF.at.find(
+  (s, k) => s > 60 && L.inF.pts.every((p) => flat(p, L.throughF.pts[k]) > 5.5),
+);
+assert.equal(signal(L.throughF, L.ringF, apart - 25), -1);
+assert.equal(signal(L.throughF, L.ringF, apart - 60), 0);
+assert.equal(signal(L.throughF, L.ringF, apart + 35), 0);
 const used = { "-1": 0, 0: 0, 1: 0 };
 for (let i = 0; i < 60 * 300; i++) {
   flow.advance(1 / 60, []);

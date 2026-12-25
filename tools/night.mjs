@@ -168,13 +168,21 @@ export async function lampsInLoop() {
     }
     check(sent, `${name}: lamp does not reach the materials`);
   }
-  /** Which way a route bends: 1 right, -1 left, by its own points. */
-  function bend({ pts }, plan) {
-    const n = pts.length,
-      m = plan.pts.length;
-    const u = pts[n - 1].clone().sub(pts[n - 2]),
-      w = plan.pts[m - 1].clone().sub(plan.pts[m - 2]);
-    return Math.sign(u.x * w.z - u.z * w.x);
+  /** Which way a route bends beyond its stop line: 1 right, -1 left. */
+  function bend({ pts, at, stops }) {
+    let sum = 0,
+      last;
+    for (let i = 1; i < pts.length; i++) {
+      if (at[i] <= stops[0].s) continue;
+      const way = pts[i].clone().sub(pts[i - 1]);
+      if (last)
+        sum += Math.atan2(
+          last.x * way.z - last.z * way.x,
+          last.x * way.x + last.z * way.z,
+        );
+      last = way;
+    }
+    return Math.sign(sum);
   }
   /** Where a car wears an indicator: 1 on its right, -1 on its left. */
   function worn({ mesh, car }, material) {
@@ -196,26 +204,35 @@ export async function lampsInLoop() {
     seen.day = lamps.active.value;
     check(seen.day === 0, `${seen.day} lamps lit at noon`);
     setTime(1290);
-    // Both turns leave the ring's northbound lane, a car's length apart. The
+    // The two turns off the ring leg, each short of its own stop line. The
     // second round swaps the cars and moves the player: a lamp left behind,
     // or a light that never changes, cannot be right twice.
-    const node = lanes.throughB.ring.start;
+    // Just south of the north junction.
+    const node = lanes.ringB.ring.start + 29;
     for (const [round, order] of [
       [0, 1, 2],
       [1, 0, 2],
     ].entries()) {
       const cars = order.map((i) => traffic.cars[i]);
+      // Name, lane, the one after it, metres along, and the signal due.
+      const short = (l, back) => l.stops[0].s - back;
       const routes = [
-        ["left turn", lanes.ringB, lanes.onB, 14, -1],
-        ["right turn", lanes.ringB, lanes.throughB, 27, 1],
-        ["straight on", lanes.north, lanes.northS, 20, 0],
+        ["left turn", lanes.onB, lanes.south, short(lanes.onB, 14), -1],
+        [
+          "right turn",
+          lanes.throughB,
+          lanes.ringB,
+          short(lanes.throughB, 20),
+          1,
+        ],
+        ["straight on", lanes.north, lanes.northS, end(lanes.north) - 20, 0],
       ];
       // The others wait across the lake, or their lamps might be the nearer.
       for (const car of flow.cars)
         Object.assign(car, { lane: lanes.ringF, s: end(lanes.ringF) / 2 });
-      routes.forEach(([name, lane, plan, back, side], i) => {
-        Object.assign(cars[i].car, { lane, plan, s: end(lane) - back });
-        if (side) check(bend(lane, plan) === side, `${name}: not that way`);
+      routes.forEach(([name, lane, plan, s, side], i) => {
+        Object.assign(cars[i].car, { lane, plan, s });
+        if (side) check(bend(lane) === side, `${name}: not that way`);
       });
       // No time passes; it only brings the cars to their places.
       advance(1e-6, []);
