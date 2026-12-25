@@ -52,13 +52,24 @@ type Foot = { x: number; y: number; z: number; out: T.Vector3 };
 
 /**
  * Places every 3 m along the foot of the hill: at its two walls, and past the
- * paved apron up the north-east arm, where the scan shows trees but no wall.
+ * paved apron up the north-east arm, where the scan shows trees but no wall,
+ * and on along the road for as far again as v0.5.3 planted it.
  */
 export function hillFoot(paths: Path[]): Foot[] {
   const height = southHeight(paths, { x: 0, z: 0 });
   const corner = NORTH.hill.findIndex(([, z]) => z > NORTH.foot[0][1]);
   const apron: Point[] = [[1717, 420], ...NORTH.hill.slice(0, corner)];
-  return [apron, NORTH.foot, NORTH.wall].flatMap((line) =>
+  // The rest of the arm, about where v0.5.3 had the foot. It comes last: each
+  // tree is placed by chance, so those of the lines before it stay put.
+  const arm: Point[] = [
+    [1841, 354],
+    [1800, 371],
+    [1770, 382],
+    [1748, 394],
+    [1730, 409],
+    apron[0],
+  ];
+  return [apron, NORTH.foot, NORTH.wall, arm].flatMap((line) =>
     footOf(line, height),
   );
 }

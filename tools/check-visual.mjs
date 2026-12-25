@@ -368,6 +368,11 @@ for (const { points } of snapLines(drawn.solid, 0.6)) {
   ])
     if (!standing.some(([a, b]) => Math.hypot(a - x, b - z) < 0.2))
       fault("tree gone from its place", [x, z]);
+  // 5e. The hill beside Route 137 stays wooded: v0.5.3 had 410 crowns here.
+  const woods = standing.filter(
+    ([x, z]) => x > 1705 && x < 1851 && z > 350 && z < 450,
+  ).length;
+  if (woods < 410 * 0.85) fault("woods thinned", [1778, 400], `${woods}`);
   const { inPolygon } = await import("../src/network.ts");
   for (const [x, z] of standing)
     if (inPolygon(x, z, NORTH.apron)) fault("tree before the wall", [x, z]);
