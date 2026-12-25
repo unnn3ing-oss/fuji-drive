@@ -189,7 +189,7 @@ export function route137(
 ) {
   const { frame, place, point } = layout;
   const kit = builder(scene, ground);
-  const { add, flat, box, beam, block } = kit;
+  const { props, add, flat, box, beam, block } = kit;
   const height = roadHeight([ring]);
 
   // The widening, also handed back as a collision slab.
@@ -208,7 +208,8 @@ export function route137(
     blue = flat(0x2d68b0),
     crate = flat(0x2f7a4a),
     carton = flat(0xb0804c),
-    black = flat(0x20201f);
+    black = flat(0x20201f),
+    leaves = flat(0x7d9448);
   const earth = new T.MeshLambertMaterial({
       color: 0x42602f,
       side: T.DoubleSide,
@@ -575,6 +576,7 @@ export function route137(
     }
     const g = new T.BufferGeometry();
     g.setAttribute("position", new T.Float32BufferAttribute(wires, 3));
+    // Always drawn, as the ring's wires are: a line is a pixel wide however far.
     scene.add(
       new T.LineSegments(g, new T.LineBasicMaterial({ color: 0x262933 })),
     );
@@ -582,7 +584,6 @@ export function route137(
 
   // Willows on the lake bank.
   {
-    const leaves = flat(0x7d9448);
     for (const [d, w] of [
       [154, -10],
       [166, -12],
@@ -675,8 +676,12 @@ export function route137(
   // Towards the fork, where the ring turns left.
   letter("大石方面", 288, -1.65, false);
 
-  kit.finish();
-  return { barriers: kit.barriers, slabs: [slab] };
+  // The banks, walls, walk and lot are part of the land.
+  const furniture = kit.finish(
+    [earth, stone, concrete, walk, gravel],
+    [leaves, pole, white, steel],
+  );
+  return { furniture, barriers: kit.barriers, slabs: [slab] };
 
   /** A flat board at p, read by those travelling `travel`. */
   function sheet(
@@ -693,7 +698,7 @@ export function route137(
     );
     front.position.copy(p);
     front.rotation.y = yaw;
-    scene.add(front);
+    props.add(front);
     const rear = new T.PlaneGeometry(w, h)
       .rotateY(yaw + Math.PI)
       .translate(p.x + travel.x * 0.02, p.y, p.z + travel.z * 0.02);

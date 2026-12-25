@@ -1,6 +1,12 @@
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-import { CatmullRomCurve3, Vector3 } from "three/webgpu";
+import {
+  BoxGeometry,
+  CatmullRomCurve3,
+  Group,
+  Mesh,
+  Vector3,
+} from "three/webgpu";
 import { registerHooks } from "node:module";
 // The sources import each other without extensions, as the bundler allows.
 registerHooks({
@@ -139,6 +145,41 @@ for (let i = 1; i < bridgeData.pts.length - 1; i++)
     }
   }
   assert(inside > 1000 && asked - inside > 1000);
+}
+
+// Junction furniture goes only when all of it is out of range, whichever way
+// the view (or a mirror) faces, and a long lens keeps it in sight for longer.
+{
+  const { distant } = await import("../src/furniture.ts");
+  const post = (x) => {
+    const mesh = new Mesh(new BoxGeometry(0.2, 6, 0.2));
+    mesh.position.set(x, 3, 0);
+    return mesh;
+  };
+  const wide = new Group().add(post(0), post(300)),
+    small = new Group().add(post(5000)),
+    houses = new Group().add(post(0));
+  houses.userData.reach = 2;
+  const update = distant([wide, small, houses]);
+  const seen = (x, range, fov) => {
+    update(new Vector3(x, 1.3, 0), range, fov);
+    return [wide.visible, small.visible];
+  };
+  // Larger things stay for twice as far.
+  seen(1999, 1000);
+  assert.equal(houses.visible, true);
+  seen(2001, 1000);
+  assert.equal(houses.visible, false);
+  assert.deepEqual(seen(150, 1000), [true, false]);
+  // Measured from the nearest post, not from the middle.
+  assert.deepEqual(seen(1299, 1000), [true, false]);
+  assert.deepEqual(seen(-999, 1000), [true, false]);
+  assert.deepEqual(seen(1301, 1000), [false, false]);
+  assert.deepEqual(seen(4500, 1000), [false, true]);
+  assert.deepEqual(seen(1301, 1000, 84), [false, false]);
+  // A 200 mm lens reaches some twelve times as far.
+  assert.deepEqual(seen(5000 - 9000, 1000, 6), [true, true]);
+  assert.deepEqual(seen(1301, 1000), [false, false]);
 }
 
 // Stops keep their distance to the road

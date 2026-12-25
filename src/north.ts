@@ -53,7 +53,7 @@ export function northJunction(
   ring: T.Vector3[],
 ) {
   const kit = builder(scene, ground);
-  const { add, flat, spot, box, beam, block } = kit;
+  const { props, add, flat, spot, box, beam, block } = kit;
   const concrete = new T.MeshLambertMaterial({
       map: stains(),
       side: T.DoubleSide,
@@ -93,7 +93,7 @@ export function northJunction(
 
   /** A sign facing traffic that travels towards `travel`. */
   const sign = (face: Face, x: number, z: number, travel: number[], y = 0) =>
-    scene.add(
+    props.add(
       roadSign(
         face,
         spot(x, z, y),
@@ -308,8 +308,8 @@ export function northJunction(
     block(spot(x - 0.7, z + 0.7), spot(x + 0.7, z - 0.7));
   }
 
-  kit.finish();
   return {
+    furniture: kit.finish([concrete]),
     barriers: kit.barriers,
     onIsland: (x: number, z: number) =>
       NORTH.islands.some((o) => inPolygon(x, z, o)),

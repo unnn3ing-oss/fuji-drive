@@ -34,6 +34,7 @@ import { scenery } from "./scenery";
 import { southJunction, southCovered } from "./south";
 import { hillFoot, northJunction } from "./north";
 import { route137, route137Layout } from "./route137";
+import { distant } from "./furniture";
 import { NO_PASSING, NORTH_STOPS, NORTH, LAKESIDE, span } from "./rules";
 import { pavers } from "./bridgework";
 import { edgeLineAt, inSurvey, placeAt, sideNodes } from "./survey";
@@ -686,6 +687,11 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     at,
     closest,
     update,
+    furniture: distant([
+      ...north.furniture,
+      ...lakeRoad.furniture,
+      ...corner.furniture,
+    ]),
     water,
     curve,
   };

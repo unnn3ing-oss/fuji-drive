@@ -97,7 +97,7 @@ export function southJunction(
   paved: (x: number, z: number, margin: number) => boolean,
 ) {
   const kit = builder(scene, ground);
-  const { add, flat, height, spot, box, beam, block } = kit;
+  const { props, add, flat, height, spot, box, beam, block } = kit;
   const at = ([t, w]: Point, y = 0) => spot(...fromSouth(node, [t, w]), y);
   const [ax, az] = SOUTH_AXES.along,
     [cx, cz] = SOUTH_AXES.across;
@@ -182,7 +182,7 @@ export function southJunction(
   ] as [T.BufferGeometry[], number][]) {
     const mesh = new T.Mesh(mergeGeometries(list), flat(color));
     mesh.name = "flex-posts";
-    scene.add(mesh);
+    props.add(mesh);
   }
   // Zebra over the side road at the south-east corner (road scan): bars
   // slant across it from the junction's edge to the far kerb.
@@ -357,12 +357,13 @@ export function southJunction(
   ] as [Point, T.Vector3, Face[]][])
     faces.forEach((face, i) => {
       const p = at([place[0] + i * 0.1, place[1]], i * 0.85);
-      scene.add(roadSign(face, p, travel));
+      props.add(roadSign(face, p, travel));
     });
 
   // The buildings on the corners.
   const glass = flat(0x394b57),
-    trim = flat(0xf1ede2);
+    trim = flat(0xf1ede2),
+    houses: T.Material[] = [];
   for (const [outline, look] of BUILDINGS) {
     const [a, b, , d] = outline.map(([x, z]) => new T.Vector3(x, 0, z));
     const u = b.clone().sub(a),
@@ -378,6 +379,7 @@ export function southJunction(
         .add(centre.clone().setY(floor));
     const paint = flat(look.wall),
       tiles = flat(look.roof);
+    houses.push(paint, tiles);
     box(
       local(0, look.eaves / 2 - 0.3, 0),
       long,
@@ -423,8 +425,8 @@ export function southJunction(
     });
   }
 
-  kit.finish();
   return {
+    furniture: kit.finish([], [glass, trim, ...houses]),
     barriers: kit.barriers,
     inBuilding: (x: number, z: number) =>
       BUILDINGS.some(([o]) => inPolygon(x, z, o)),
