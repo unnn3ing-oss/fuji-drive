@@ -294,3 +294,145 @@ export async function lampsInLoop() {
   }
   return { ...seen, wrong: [...new Set(wrong)].slice(0, 12) };
 }
+
+// Run in the page: road sign faces send headlamp light back to the driver.
+// The faces are copied high above the map, 20 m ahead of the player's lamp.
+// Everything is linear light with the light of the sky taken away, but for
+// `plain`, the face by the sky's light alone.
+export async function signsInBeam() {
+  const { T, scene, lamps, renderer } = window.__check;
+  const origin = new T.Vector3(0, 1500, 0);
+  const lamp = [...lamps.lamps].find((l) => l.group === "own");
+  const kept = {
+    on: lamp.on,
+    group: lamp.group,
+    position: lamp.position.clone(),
+    forward: lamp.forward.clone(),
+    right: lamp.right.clone(),
+  };
+  const budgets = { ...lamps.budgets };
+  // After dark, once the game's loop has seen the clock.
+  const clock = document.querySelector("#time"),
+    hour = clock.value;
+  const setTime = async (minutes) => {
+    clock.value = minutes;
+    clock.dispatchEvent(new Event("input"));
+    for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+  };
+  await setTime(1290);
+  lamps.budgets.fixed = 0;
+
+  const faces = new Map();
+  let arrow;
+  scene.updateMatrixWorld();
+  scene.traverse((o) => {
+    const m = o.material;
+    if (m?.userData?.retro) faces.set(m, o);
+    // The yellow left arrow under the bridge's name at the north junction.
+    const p = o.isMesh && o.getWorldPosition(new T.Vector3());
+    if (
+      p &&
+      o.geometry.parameters?.width === 0.8 &&
+      m.map &&
+      Math.hypot(p.x - 1648.2, p.z - 518.5) < 0.5 &&
+      (!arrow || p.y < arrow.y)
+    )
+      arrow = { y: p.y, material: m };
+  });
+
+  const fog = scene.fog;
+  scene.fog = null;
+  const N = 48;
+  const target = new T.RenderTarget(N, N, { type: T.FloatType });
+  const camera = new T.PerspectiveCamera(2, 1, 0.1, 100);
+  const board = new T.Mesh(new T.PlaneGeometry(0.8, 0.8));
+  scene.add(board);
+  /** The face by sky light, and what the lamp adds: middle of the picture. */
+  async function look(
+    material,
+    { ahead = 20, up = 2.5, eye = [0.4, 0.5, 1.5], beam = -1, turn = 0 } = {},
+  ) {
+    board.material = material;
+    board.position.set(0, 1500 + up, -ahead);
+    board.rotation.y = turn;
+    camera.position.set(eye[0], 1500 + eye[1], eye[2]);
+    camera.fov =
+      (2 * Math.atan(0.3 / camera.position.distanceTo(board.position)) * 180) /
+      Math.PI;
+    camera.updateProjectionMatrix();
+    camera.lookAt(board.position);
+    const shots = [];
+    for (const on of [true, false]) {
+      // The game's loop puts the lamp back on the car between two looks.
+      lamp.position.copy(origin);
+      lamp.right.set(1, 0, 0);
+      lamp.forward.set(0, 0, beam);
+      lamp.on = on;
+      lamps.update(origin);
+      renderer.setRenderTarget(target);
+      renderer.render(scene, camera);
+      renderer.setRenderTarget(null);
+      shots.push(renderer.readRenderTargetPixelsAsync(target, 0, 0, N, N));
+    }
+    const [lit, dark] = await Promise.all(shots);
+    const added = [0, 0, 0],
+      most = [0, 0, 0],
+      plain = [0, 0, 0];
+    let count = 0;
+    // Away from the rim, where the plane does not fill the picture.
+    for (let y = 8; y < N - 8; y++)
+      for (let x = 8; x < N - 8; x++, count++)
+        for (let k = 0; k < 3; k++) {
+          const i = (y * N + x) * 4 + k;
+          added[k] += lit[i] - dark[i];
+          plain[k] += dark[i];
+          most[k] = Math.max(most[k], lit[i] - dark[i]);
+        }
+    const round = (a) => a.map((v) => +(v / count).toFixed(3));
+    return {
+      added: round(added),
+      plain: round(plain),
+      most: most.map((v) => +v.toFixed(3)),
+    };
+  }
+
+  const card = new T.MeshLambertMaterial({ color: 0xffffff });
+  const out = { faces: faces.size };
+  const face = arrow.material;
+  // Above the cut-off, where only the lens's stray light reaches.
+  out.high = await look(face);
+  out.card = await look(card);
+  out.near = await look(face, { ahead: 8, up: -0.2 });
+  out.far = await look(face, { ahead: 60, up: 2.5 });
+  out.away = await look(face, { beam: 1 });
+  // Eyes well off the lamp's line: little comes back that way.
+  out.aside = await look(face, { eye: [14, 0.5, -8] });
+  // The same from a lamp of the traffic.
+  lamp.group = "traffic";
+  out.traffic = await look(face);
+  lamp.group = kept.group;
+  out.all = [];
+  for (const [material] of faces) {
+    const name = `${material.map?.image?.width}x${material.map?.image?.height}`;
+    const front = await look(material);
+    const back =
+      material.side === T.DoubleSide
+        ? await look(material, { turn: Math.PI })
+        : null;
+    const close = await look(material, { ahead: 8, up: -0.2 });
+    out.all.push({
+      name,
+      most: Math.max(...front.most),
+      close: Math.max(...close.most),
+      back: back && Math.max(...back.most),
+    });
+  }
+
+  Object.assign(lamp, kept);
+  Object.assign(lamps.budgets, budgets);
+  scene.remove(board);
+  scene.fog = fog;
+  target.dispose();
+  await setTime(hour);
+  return out;
+}

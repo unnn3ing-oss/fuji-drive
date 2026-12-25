@@ -2,6 +2,7 @@ import { rise, roadRoll } from "./crossfall";
 // Everything on and under the deck, modelled after street photos of the real
 // bridge. Dimensions not visible in a source are estimates.
 import * as T from "three/webgpu";
+import { retro } from "./lamps";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { junctionAreas } from "./junction";
 import { TRACED } from "./northdata";
@@ -592,7 +593,7 @@ function southEnd(
   map.colorSpace = T.SRGBColorSpace;
   const face = new T.Mesh(
     new T.PlaneGeometry(2.8, 2.8),
-    new T.MeshBasicMaterial({ map, side: T.DoubleSide }),
+    retro(new T.MeshBasicMaterial({ map, side: T.DoubleSide })),
   );
   // Faces drivers heading south.
   const travel = pts[k + 1].clone().sub(pts[k]);

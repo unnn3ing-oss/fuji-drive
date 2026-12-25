@@ -1,4 +1,5 @@
 import * as T from "three/webgpu";
+import { retro } from "./lamps";
 import { rise, type Crossfall } from "./crossfall";
 
 function paint(
@@ -92,7 +93,7 @@ export function lakeside(
     sign.rotation.y = yaw(i) + Math.PI;
     const face = new T.Mesh(
       new T.PlaneGeometry(3.2, 1.2),
-      new T.MeshBasicMaterial({ map }),
+      retro(new T.MeshBasicMaterial({ map })),
     );
     face.position.set(0, 3.2, 0.105);
     const backing = new T.Mesh(

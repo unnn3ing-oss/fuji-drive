@@ -5,13 +5,18 @@
  *
  * To add a kind of lamp, add a pattern to PATTERNS; to add a lamp, call
  * LampField.install(). Angles and strengths are estimates, not photometric data.
+ *
+ * A material marked by retro() is a sign's sheeting: it also sends the light
+ * of the lamps back towards them.
  */
 import * as T from "three/webgpu";
 import {
   Fn,
   If,
   Loop,
+  cameraPosition,
   float,
+  frontFacing,
   max,
   mix,
   normalWorld,
@@ -44,12 +49,36 @@ export const LOW_BEAM = {
   fade: 0.025,
   floor: 0.3,
   /** Half the depth of the soft edge. */
-  edge: 0.006,
+  edge: 0.009,
+  /**
+   * Just above the edge a faint haze trails off, so it is no ruled line on a
+   * wall or a bush: its share of the light, and the rise it is gone in.
+   */
+  halo: 0.15,
+  haze: 0.025,
   /** Light above the cut-off, as a share of the brightest. */
   stray: 0.08,
   /** Half-width of the beam. */
   width: 0.6,
 };
+/**
+ * Retroreflective sheeting, as on Japanese road signs. What comes back is
+ * lit as if by `gain` times the light falling on it, stray light included,
+ * and never more than `level`, so the face keeps its colours. It comes back
+ * to eyes near the line from the lamp: half of it at `spread`, the tangent of
+ * the angle between the two. Real sheeting is narrower; this is widened so
+ * that the chase view reads too. All three are estimates.
+ */
+export const SHEETING = { gain: 250, level: 2, spread: 0.1 };
+
+/** Mark a sign face's material as retroreflective. */
+export function retro<M extends T.Material>(material: M): M {
+  material.userData.retro = true;
+  // Not shared with the shader of an alike material without it.
+  material.customProgramCacheKey = () => "retro";
+  return material;
+}
+
 type Shape = (across: any, up: any, ahead: any) => any;
 type PatternInfo = {
   /** Metres at which the light has faded to nothing. */
@@ -98,7 +127,12 @@ export const PATTERNS = {
           );
       const wide = u.div(LOW_BEAM.width),
         side = float(1).div(wide.mul(wide).add(1));
-      const lit = smoothstep(-LOW_BEAM.edge, LOW_BEAM.edge, under);
+      const sharp = smoothstep(-LOW_BEAM.edge, LOW_BEAM.edge, under),
+        lit = mix(
+          sharp,
+          float(1),
+          smoothstep(-LOW_BEAM.haze, 0, under).mul(LOW_BEAM.halo),
+        );
       return vec2(
         spot.mul(side).mul(side),
         mix(float(LOW_BEAM.stray), float(1), lit),
@@ -216,10 +250,14 @@ export class LampField extends T.Light {
 }
 const tint = new T.Color();
 
-/** Light falling on a surface from all lamps in use. */
-const lampLight = (field: LampField) =>
+/**
+ * Light falling on a surface from all lamps in use. On sheeting, what comes
+ * back towards the eye counts if it is more.
+ */
+const lampLight = (field: LampField, sheeting: boolean) =>
   Fn(([p, n]: any) => {
-    const sum = vec3(0).toVar();
+    const sum = vec3(0).toVar(),
+      back = vec3(0).toVar();
     Loop(field.active, ({ i }: any) => {
       const row = (k: number) => field.data.element(i.mul(4).add(k));
       const place = row(0).toVar(),
@@ -255,10 +293,28 @@ const lampLight = (field: LampField) =>
             .mul(window)
             .toVar();
           sum.addAssign(full.mul(share.y).div(full.div(wide.w).add(1)));
+          if (sheeting) {
+            const toLamp = to.normalize().negate(),
+              toEye = cameraPosition.sub(p).normalize();
+            // Twice the versine: the angle squared, when small.
+            const apart = toLamp.dot(toEye).oneMinus().mul(2);
+            const lobe = float(1).div(apart.div(SHEETING.spread ** 2).add(1));
+            // A face turned far from the lamp returns nothing.
+            const square = smoothstep(0, 0.5, n.dot(toLamp));
+            back.addAssign(
+              light.xyz
+                .mul(share.x.mul(share.y))
+                .mul(far.max(0.25).pow(-1.15))
+                .mul(window)
+                .mul(lobe.mul(square).mul(SHEETING.gain)),
+            );
+          }
         });
       });
     });
-    return sum;
+    if (!sheeting) return sum;
+    const returned = back.div(back.add(1));
+    return max(sum.min(SHEETING.level), returned.mul(SHEETING.level));
   });
 
 class LampNode extends T.AnalyticLightNode<LampField> {
@@ -266,11 +322,17 @@ class LampNode extends T.AnalyticLightNode<LampField> {
     return "LampNode";
   }
   setup(builder: any): any {
-    if (builder.material.userData.sheltered) return;
+    const { userData, side } = builder.material;
+    if (userData.sheltered) return;
     const { irradiance } = builder.context;
-    irradiance.addAssign(
-      (lampLight(this.light!) as any)(positionWorld, normalWorld),
+    let light = (lampLight(this.light!, !!userData.retro) as any)(
+      positionWorld,
+      normalWorld,
     );
+    // The back of a two-sided sign is bare metal.
+    if (userData.retro && side === T.DoubleSide)
+      light = light.mul(float(frontFacing));
+    irradiance.addAssign(light);
   }
 }
 (T.Light as any).registerNode.call(LampField, LampNode);

@@ -10,6 +10,7 @@ import { rise, type Crossfall } from "./crossfall";
 // Left-hand traffic: north-east bound on the lake half, south-west bound on the
 // hill half.
 import * as T from "three/webgpu";
+import { retro } from "./lamps";
 import { builder, canvas } from "./furniture";
 import { roadHeight } from "./junction";
 import { LINES, roadPaint } from "./roadpaint";
@@ -510,7 +511,7 @@ export function route137(
     // The blank board on top, seen from both ways.
     const top = up(1, 7.35);
     box(top, 8.4, 1.05, 0.14, yaw, white);
-    sheet(oishi(), 4.3, 1.25, up(-2.2, 6, -0.45), way);
+    sheet(oishi(), 4.3, 1.25, up(-2.2, 6, -0.45), way, true);
     // Cabinet and railing at the hill end.
     box(up(7.2, 7, 0), 0.5, 0.7, 0.4, yaw, white);
     // 40, no overtaking across the line, no parking or stopping.
@@ -547,9 +548,9 @@ export function route137(
       box(up(-5, 3.9), 0.26, 7.8, 0.26, 0, black);
       for (const y of [5.6, 7.2])
         beam(up(-5, 0), up(-3, 0), y, 0.14, 0.14, black);
-      sheet(directions(), 3.2, 2.9, up(-2.6, 6.4, -0.2), way);
-      sheet(villages(), 2.5, 0.55, up(-6.1, 6.9, -0.2), way);
-      sheet(northShore(), 0.85, 3.4, up(-5, 4, -0.2), way);
+      sheet(directions(), 3.2, 2.9, up(-2.6, 6.4, -0.2), way, true);
+      sheet(villages(), 2.5, 0.55, up(-6.1, 6.9, -0.2), way, true);
+      sheet(northShore(), 0.85, 3.4, up(-5, 4, -0.2), way, true);
       block(at(d - 0.2, -5), at(d + 0.2, -5));
     }
   }
@@ -716,11 +717,14 @@ export function route137(
     h: number,
     p: T.Vector3,
     travel: T.Vector3,
+    /** A road sign, of reflective sheeting; not a shop's own board. */
+    road = false,
   ) {
     const yaw = Math.atan2(-travel.x, -travel.z);
+    const face = new T.MeshBasicMaterial({ map });
     const front = new T.Mesh(
       new T.PlaneGeometry(w, h),
-      new T.MeshBasicMaterial({ map }),
+      road ? retro(face) : face,
     );
     front.position.copy(p);
     front.rotation.y = yaw;

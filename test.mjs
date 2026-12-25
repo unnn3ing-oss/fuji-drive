@@ -1,7 +1,7 @@
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 import { sweep } from "./tools/sweep.mjs";
-import { beamOnWall, lampsInLoop } from "./tools/night.mjs";
+import { beamOnWall, lampsInLoop, signsInBeam } from "./tools/night.mjs";
 const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM || "/usr/bin/chromium",
   args: [
@@ -218,6 +218,24 @@ try {
     assert.ok(beam.car.ratio >= 5, "no cut-off on the oncoming car");
     assert.equal(beam.sheltered, 0, "lamps outside light the cabin");
     assert.equal(beam.cabin, true, "a cabin material is not sheltered");
+    // Sign faces send the light of the lamps back, also from above the
+    // cut-off; nothing glows without a lamp on it.
+    const signs = await page.evaluate(signsInBeam);
+    console.log("signs in the beam", JSON.stringify(signs));
+    assert.ok(signs.high.added[0] > 0.25, "sign dark above the cut-off");
+    assert.ok(signs.traffic.added[0] > 0.25, "sign dark in traffic's lamps");
+    assert.ok(signs.far.added[0] > 0.1, "sign dark at 60 m");
+    assert.ok(signs.card.added[0] < 0.1, "plain card lit like a sign");
+    assert.deepEqual(signs.away.added, [0, 0, 0], "sign glows by itself");
+    assert.ok(signs.aside.added[0] < 0.1, "bright from well aside");
+    // Not washed out: yellow stays yellow, and no face burns.
+    assert.ok(signs.near.added[0] > 4 * signs.near.added[2], "colour lost");
+    assert.ok(signs.faces >= 20, "a sign face is not retroreflective");
+    for (const f of signs.all) {
+      assert.ok(f.most > 0.25 && f.most < 1.2, "sign " + JSON.stringify(f));
+      assert.ok(f.close < 1.2, "washed out " + JSON.stringify(f));
+      assert.ok(!(f.back > 0.1), "back of a sign shines " + JSON.stringify(f));
+    }
     // The same lamps where the game's own loop puts them.
     const loop = await page.evaluate(lampsInLoop);
     console.log("lamps in the loop", JSON.stringify(loop));
