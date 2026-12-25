@@ -115,9 +115,33 @@ def profile(field, p, t, m, w, half):
         return np.nanmean(v, 2)
 
 
+def tracked(p, field, reach):
+    """The guide moved on to the brightest unbroken line within `reach` metres:
+    the best path through the readings that turns little from one to the next."""
+    t, m = normals(p, False)
+    w = np.arange(-reach, reach + 0.01, CELL)
+    v = np.nan_to_num(profile(field, p, t, m, w, 1.0))
+    v = ndimage.uniform_filter1d(v, 3, axis=1)
+    v = np.clip(v - np.median(v, axis=1)[:, None], 0, None)
+    v /= np.percentile(v.max(1), 60)
+    v = np.minimum(v, 1.2)
+    step = 0.6 * np.abs(w[:, None] - w[None, :]) / CELL
+    best, back = v[0], []
+    for row in v[1:]:
+        score = best[None, :] - step
+        back.append(score.argmax(1))
+        best = score.max(1) + row
+    k = [int(best.argmax())]
+    for b in reversed(back):
+        k.append(int(b[k[-1]]))
+    return p + m * ndimage.gaussian_filter1d(w[k[::-1]], 2)[:, None]
+
+
 def on_paint(guide, field=bright, least=1500, closed=False):
     """The line moved to the middle of its paint, with where it was found."""
     p = even(guide["pts"], 0.5, closed)
+    if "track" in guide:
+        p = tracked(p, field, guide["track"])
     for reach in (guide.get("reach", 0.35), 0.2):
         t, m = normals(p, closed)
         w = np.arange(-reach - 0.3, reach + 0.31, CELL)
@@ -133,6 +157,8 @@ def on_paint(guide, field=bright, least=1500, closed=False):
             if mass.max() > least:
                 d[i], ok[i] = (mass * w[a:b]).sum() / mass.sum(), True
         p = p + m * even_out(d, ok, 2, closed)[:, None]
+    if "smooth" in guide:  # too worn to follow: only its general run
+        p = np.vstack([p[:1], ndimage.gaussian_filter1d(p, guide["smooth"], axis=0, mode="nearest")[1:-1], p[-1:]])
     t, m = normals(p, closed)
     w = np.arange(-0.4, 0.41, 0.05)
     v = np.nan_to_num(profile(field, p, t, m, w, 0.15), nan=0)
@@ -307,7 +333,8 @@ for name, guide in GUIDES["lanes"].items():
             if not np.isnan(gaps).any():
                 shift[i], ok[i] = (gaps[0] - gaps[1]) / 2, True
         p = p + m * ndimage.gaussian_filter1d(np.interp(np.arange(len(p)), np.flatnonzero(ok), shift[ok]) if ok.any() else shift, 2)[:, None]
-    lanes[name] = p
+    # A car's width of room beside a nose: metres to the left.
+    lanes[name] = p + normals(p, False)[1] * guide.get("shift", 0)
 
 spread = {k: v[~np.isnan(v)] for k, v in found.items()}
 every = np.abs(np.concatenate(list(spread.values())))
