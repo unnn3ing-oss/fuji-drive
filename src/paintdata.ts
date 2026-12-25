@@ -541,15 +541,15 @@ export function textCorners({ at, angle, width, length }: Text): P[] {
 
 // --- Undo -----------------------------------------------------------------
 
-export type History = { past: PaintData[]; now: PaintData; next: PaintData[] };
-export const history = (now: PaintData): History => ({
+export type History<T = PaintData> = { past: T[]; now: T; next: T[] };
+export const history = <T = PaintData>(now: T): History<T> => ({
   past: [],
   now,
   next: [],
 });
-export const commit = (h: History, now: PaintData): History =>
+export const commit = <T>(h: History<T>, now: T): History<T> =>
   now === h.now ? h : { past: [...h.past.slice(-199), h.now], now, next: [] };
-export const undo = (h: History): History =>
+export const undo = <T>(h: History<T>): History<T> =>
   h.past.length
     ? {
         past: h.past.slice(0, -1),
@@ -557,7 +557,7 @@ export const undo = (h: History): History =>
         next: [h.now, ...h.next],
       }
     : h;
-export const redo = (h: History): History =>
+export const redo = <T>(h: History<T>): History<T> =>
   h.next.length
     ? { past: [...h.past, h.now], now: h.next[0], next: h.next.slice(1) }
     : h;

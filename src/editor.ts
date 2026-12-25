@@ -6,9 +6,9 @@ import * as P from "./paintdata";
 import { buildPaint } from "./paintdraw";
 import { paintFaults, type Fault } from "./paintfaults";
 import { paintData } from "./northpaint";
-import { roadNetwork } from "./elevation";
+import { loadRoad, toScreen as screenOf, toWorld, zoomAt } from "./editorview";
 import { route137Layout } from "./route137";
-import { inPolygon, roadEdge, roadPoint } from "./network";
+import { inPolygon } from "./network";
 import { NORTH } from "./rules";
 
 type Point = P.P;
@@ -96,6 +96,7 @@ export async function run() {
       <button id="ed-undo">復原</button><button id="ed-redo">重做</button>
       <button id="ed-delete">刪除</button>
     </span>
+    <a href="?editor=roads">道路錨點</a>
     <a href="./">回到遊戲</a>
   </header>
   <canvas id="ed-map"></canvas>
@@ -145,27 +146,10 @@ export async function run() {
 
   const background: { fill: string; outlines: Point[][] }[] = [];
   try {
-    const [map, profile] = await Promise.all(
-      ["world.json", "profile.json"].map((name) =>
-        fetch(new URL(name, location.href)).then((r) => r.json()),
-      ),
+    const { map, ring, centers, quads } = await loadRoad();
+    const roads: Point[][] = quads.filter(
+      ([[x, z]]) => x > 1350 && x < 2000 && z < 800,
     );
-    const { ring, links, centers } = roadNetwork(map, profile);
-    const roads: Point[][] = [];
-    for (const path of [ring, ...links]) {
-      const edge = (side: number) =>
-        path.pts.map((_, i): Point => {
-          const p = roadPoint(path, i, roadEdge(path, i, side));
-          return [p.x, p.z];
-        });
-      const left = edge(1),
-        right = edge(-1);
-      for (let i = 0; i + (path.closed ? 0 : 1) < left.length; i++) {
-        const j = (i + 1) % left.length;
-        if (left[i][0] > 1350 && left[i][0] < 2000 && left[i][1] < 800)
-          roads.push([left[i], left[j], right[j], right[i]]);
-      }
-    }
     const widening = route137Layout(ring, centers[0]).outline;
     background.push(
       { fill: "#3b3c3e", outlines: [...roads, NORTH.paving, widening] },
@@ -186,19 +170,17 @@ export async function run() {
   // --- Coordinates ----------------------------------------------------------
 
   const size = () => [canvas.clientWidth, canvas.clientHeight];
-  const toScreen = ([x, z]: Point): Point => {
+  const toScreen = (p: Point): Point => {
     const [w, h] = size();
-    return [
-      w / 2 + (x - view.cx) * view.scale,
-      h / 2 + (z - view.cz) * view.scale,
-    ];
+    return screenOf(view, w, h, p);
   };
-  const toMap = ([x, y]: Point): Point => {
+  const toMap = (p: Point): Point => {
     const [w, h] = size(),
-      clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
+      clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v)),
+      [x, z] = toWorld(view, w, h, p);
     return [
-      clamp(view.cx + (x - w / 2) / view.scale, P.BOUNDS.x0, P.BOUNDS.x1),
-      clamp(view.cz + (y - h / 2) / view.scale, P.BOUNDS.z0, P.BOUNDS.z1),
+      clamp(x, P.BOUNDS.x0, P.BOUNDS.x1),
+      clamp(z, P.BOUNDS.z0, P.BOUNDS.z1),
     ];
   };
   const dist = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -759,18 +741,8 @@ export async function run() {
 
   canvas.onwheel = (e) => {
     e.preventDefault();
-    const screen = local(e),
-      [w, h] = size(),
-      was = [
-        view.cx + (screen[0] - w / 2) / view.scale,
-        view.cz + (screen[1] - h / 2) / view.scale,
-      ];
-    view.scale = Math.min(
-      200,
-      Math.max(1.5, view.scale * Math.exp(-e.deltaY * 0.0015)),
-    );
-    view.cx = was[0] - (screen[0] - w / 2) / view.scale;
-    view.cz = was[1] - (screen[1] - h / 2) / view.scale;
+    const [w, h] = size();
+    zoomAt(view, w, h, local(e), Math.exp(-e.deltaY * 0.0015), 1.5, 200);
     redraw();
   };
   canvas.oncontextmenu = (e) => e.preventDefault();

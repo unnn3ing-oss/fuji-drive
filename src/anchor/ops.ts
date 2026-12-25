@@ -81,12 +81,7 @@ export function setHandle(
 
 /** Changes an anchor's mode, making the handles agree with it. `prefer` is
  * the side last worked on, whose direction is kept. */
-export function setMode(
-  doc: Doc,
-  id: string,
-  mode: Mode,
-  prefer?: Side,
-): Doc {
+export function setMode(doc: Doc, id: string, mode: Mode, prefer?: Side): Doc {
   const found = locate(doc, id);
   if (!found) return doc;
   const { path, index, anchor } = found;
@@ -143,8 +138,7 @@ export function moveAnchors(doc: Doc, ids: Iterable<string>, by: Vec): Doc {
     changed = true;
     const touched = new Set<string>();
     path.anchors.forEach((a, i) => {
-      if (moving.has(a.id))
-        for (const n of neighbours(path, i)) touched.add(n);
+      if (moving.has(a.id)) for (const n of neighbours(path, i)) touched.add(n);
     });
     return refit(
       {
@@ -228,16 +222,8 @@ export function insertAt(doc: Doc, pathId: string, seg: number, t: number) {
       born.in && born.out && len(add(unit(born.in)!, unit(born.out)!)) < 1e-6
         ? "smooth"
         : "broken";
-  const a2 = reconcile(
-    { ...freeze(a, i), out: handle(left[1], a.p) },
-    path,
-    i,
-  );
-  const b2 = reconcile(
-    { ...freeze(b, j), in: handle(right[2], b.p) },
-    path,
-    j,
-  );
+  const a2 = reconcile({ ...freeze(a, i), out: handle(left[1], a.p) }, path, i);
+  const b2 = reconcile({ ...freeze(b, j), in: handle(right[2], b.p) }, path, j);
   const anchors = path.anchors.slice();
   anchors[i] = a2;
   anchors[j] = b2;
@@ -304,8 +290,7 @@ export function deleteAnchors(
       };
     const touched = new Set<string>();
     path.anchors.forEach((a, i) => {
-      if (gone.has(a.id))
-        for (const n of neighbours(path, i)) touched.add(n);
+      if (gone.has(a.id)) for (const n of neighbours(path, i)) touched.add(n);
     });
     // The survivors keep their handles; only an open end loses the side that
     // no longer leads anywhere.
@@ -483,6 +468,16 @@ export function closePath(
     far = atStart ? n - 1 : 0;
   const anchors = path.anchors.slice();
   anchors[end] = { ...anchors[end], [fwd]: nonZero(pending) };
+  // A first point pulled out as smooth kept only the side that led anywhere;
+  // the other, its mirror, is given back as the path closes onto it.
+  const first = anchors[far];
+  if (
+    !onto.drag &&
+    (first.mode === "symmetric" || first.mode === "smooth") &&
+    !first[bwd] &&
+    first[fwd]
+  )
+    anchors[far] = { ...first, [bwd]: mul(first[fwd]!, -1) };
   if (onto.drag) {
     const t: Anchor = { ...anchors[far], mode: laidMode(onto) };
     t[bwd] = nonZero(behind(onto));

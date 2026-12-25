@@ -218,8 +218,7 @@ export function validate(input: any): Doc {
     path.anchors.forEach((a: any, j: number) => {
       const here = `${at}.anchors[${j}]`;
       if (!object(a)) fail(here, "必須是物件");
-      if (typeof a.id !== "string" || !a.id)
-        fail(`${here}.id`, "需為非空字串");
+      if (typeof a.id !== "string" || !a.id) fail(`${here}.id`, "需為非空字串");
       if (anchorIds.has(a.id)) fail(`${here}.id`, `重複的錨點 ID「${a.id}」`);
       anchorIds.add(a.id);
       vector(a.p, `${here}.p`);
@@ -235,25 +234,18 @@ export function validate(input: any): Doc {
     });
     const close = crowded(path);
     if (close >= 0)
-      fail(
-        `${at}.anchors[${close}]`,
-        `與下一點距離小於 ${CLOSEST} 公尺`,
-      );
+      fail(`${at}.anchors[${close}]`, `與下一點距離小於 ${CLOSEST} 公尺`);
     path.anchors.forEach((a: Anchor, j: number) => {
       const here = `${at}.anchors[${j}]`;
       const end = isStart(path, j) || isEnd(path, j);
-      if (a.mode === "corner" && (a.in || a.out))
-        fail(here, "尖角不可有把手");
+      if (a.mode === "corner" && (a.in || a.out)) fail(here, "尖角不可有把手");
       if (a.mode === "smooth" || a.mode === "symmetric") {
         if (!a.in && !a.out) fail(here, "平滑或對稱點需要把手");
         if (!end && !(a.in && a.out))
           fail(here, "中間的平滑或對稱點需要兩側把手");
         if (a.in && a.out) {
           if (!opposite(a.in, a.out, 1e-4)) fail(here, "兩側把手未反向共線");
-          if (
-            a.mode === "symmetric" &&
-            Math.abs(len(a.in) - len(a.out)) > 1e-4
-          )
+          if (a.mode === "symmetric" && Math.abs(len(a.in) - len(a.out)) > 1e-4)
             fail(here, "對稱點兩側長度不同");
         }
       }

@@ -59,6 +59,9 @@ function useDraft() {
   });
 }
 async function start() {
+  // The road anchor editor: its own page, with none of the game's controls.
+  if (param.get("editor") === "roads")
+    return (await import("./anchor/mode")).run();
   // The road marking editor, fetched only when asked for.
   if (param.has("edit")) return (await import("./editor")).run();
   useDraft();

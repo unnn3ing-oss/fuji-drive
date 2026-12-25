@@ -10,8 +10,7 @@ const G = await import("../src/anchor/geometry.ts");
 const M = await import("../src/anchor/model.ts");
 const O = await import("../src/anchor/ops.ts");
 
-const near = (a, b, by = 1e-6) =>
-  assert(Math.abs(a - b) <= by, `${a} != ${b}`);
+const near = (a, b, by = 1e-6) => assert(Math.abs(a - b) <= by, `${a} != ${b}`);
 const vec = (a, b, by = 1e-6) => {
   assert(a && b, `${a} / ${b}`);
   near(a[0], b[0], by);
@@ -183,10 +182,7 @@ for (const d of [bend, cases.closingSegment[0]]) {
   // A batch is all or nothing.
   const d = {
     ...M.empty(),
-    paths: [
-      ...cases.auto[0].paths,
-      { ...bend.paths[0], id: "bend" },
-    ],
+    paths: [...cases.auto[0].paths, { ...bend.paths[0], id: "bend" }],
   };
   const r = O.deleteAnchors(d, ["n1", "a"]);
   assert(r.error && r.doc === d);
@@ -200,29 +196,19 @@ for (const d of [bend, cases.closingSegment[0]]) {
 
 // --- G04: handle modes ------------------------------------------------------
 const three = (mode, i = [-3, 0], o = [5, 0]) =>
-  doc([
-    A("a", [0, 0]),
-    A("b", [10, 0], mode, i, o),
-    A("c", [20, 0]),
-  ]);
+  doc([A("a", [0, 0]), A("b", [10, 0], mode, i, o), A("c", [20, 0])]);
 {
   let d = O.setHandle(three("smooth"), "b", "out", [0, 4]);
   vec(at(d, "b").in, [0, -3]);
   vec(at(d, "b").out, [0, 4]);
   d = O.setHandle(d, "b", "in", [2, 2]);
   near(G.len(at(d, "b").out), 4);
-  near(
-    G.len(G.add(G.unit(at(d, "b").in), G.unit(at(d, "b").out))),
-    0,
-  );
+  near(G.len(G.add(G.unit(at(d, "b").in), G.unit(at(d, "b").out))), 0);
   d = O.setHandle(three("symmetric", [-5, 0]), "b", "in", [1, 2]);
   vec(at(d, "b").out, [-1, -2]);
   // Unlinked, the other side stays.
   d = O.setHandle(three("smooth"), "b", "out", [1, 1], true);
-  assert.deepEqual(
-    [at(d, "b").in, at(d, "b").mode],
-    [[-3, 0], "broken"],
-  );
+  assert.deepEqual([at(d, "b").in, at(d, "b").mode], [[-3, 0], "broken"]);
   // Zero: that side is taken away; both gone is a corner.
   d = O.setHandle(three("smooth"), "b", "out", [0, 0]);
   assert.deepEqual(
@@ -269,11 +255,7 @@ const three = (mode, i = [-3, 0], o = [5, 0]) =>
   finite(tiny);
   M.validate(tiny);
   // From a corner: smooth takes the automatic values, symmetric the shorter.
-  const corner = doc([
-    A("a", [0, 0]),
-    A("b", [10, 0]),
-    A("c", [10, 30]),
-  ]);
+  const corner = doc([A("a", [0, 0]), A("b", [10, 0]), A("c", [10, 30])]);
   const s = at(O.setMode(corner, "b", "smooth"), "b");
   near(G.len(s.in), 10 / 3);
   near(G.len(s.out), 10);
@@ -349,16 +331,16 @@ assert.equal(O.dragSegment(bend, "bend", 0, 0.96, [1, 1]), bend);
   vec(n.p, [5, 7.5], 1e-6);
   near(n.t, 0.5, 1e-6);
   near(G.halfway(c), 0.5, 1e-9);
-  const line = G.controls(
-    { p: [5, -5], out: null },
-    { p: [5, 20], in: null },
-  );
+  const line = G.controls({ p: [5, -5], out: null }, { p: [5, 20], in: null });
   const hit = G.intersections(c, line, 0.01);
   assert.equal(hit.length, 1);
   vec(hit[0], [5, 7.5]);
   assert.equal(G.intersections(line, line, 0.01).length, 0);
   // A segment of no length is measured as a point.
-  near(G.nearest(G.controls(...[A("a", [1, 1]), A("b", [1, 1])]), [4, 5], 0.01).d, 5);
+  near(
+    G.nearest(G.controls(...[A("a", [1, 1]), A("b", [1, 1])]), [4, 5], 0.01).d,
+    5,
+  );
 }
 
 // --- D01: the JSON form -------------------------------------------------------
