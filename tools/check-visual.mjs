@@ -761,6 +761,49 @@ for (const island of [...NORTH.islands, NORTH.gravel])
   console.log("orange", { samples: tried, ends });
 }
 
+// 7. Where Route 137 runs into the road survey, the lake-side edge line and the
+// orange centre line carry on without a break.
+{
+  const { ring } = road.paths ? { ring: road.paths[0] } : road;
+  const rows = ring.survey.rows;
+  const run = ring.survey.runs[0].stretch,
+    total = run.rows.at(-1)[run.columns?.indexOf("s") ?? 9];
+  const end = rows.findIndex(
+    (row, i) => row && row.s < total && rows[i + 1]?.s >= total,
+  );
+  const p = ring.pts[end];
+  const near = stack(
+    trianglesIn(scene, [p.x - 40, p.z - 40, p.x + 40, p.z + 40]).filter(
+      (tri) => flatness(tri) > 0.9 && isPaint(tri),
+    ),
+  );
+  const t = (total - rows[end].s) / (rows[end + 1].s - rows[end].s);
+  for (const [name, w, reach] of [
+    ["lake edge line", [-3.55, -3.15], 14],
+    ["orange line", [-0.2, 0.2], 14],
+  ])
+    for (let d = -reach; d <= reach; d += 0.25) {
+      const k = t + d / 3,
+        i = end + Math.floor(k),
+        f = k - Math.floor(k);
+      const at = (o) =>
+        ring.pts[i]
+          .clone()
+          .addScaledVector(ring.side[i], o)
+          .lerp(
+            ring.pts[i + 1].clone().addScaledVector(ring.side[i + 1], o),
+            f,
+          );
+      let found = false;
+      for (let o = w[0]; o <= w[1] && !found; o += 0.04) {
+        const q = at(o);
+        found = near(q.x, q.z).length > 0;
+      }
+      const q = at((w[0] + w[1]) / 2);
+      if (!found) fault(`gap in the ${name} at the survey`, [q.x, q.z]);
+    }
+}
+
 const count = Object.fromEntries(
   Object.entries(faults).map(([k, v]) => [k, v.length]),
 );

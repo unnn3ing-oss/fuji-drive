@@ -20,7 +20,7 @@ import { roadSign, type Face } from "./markings";
 import { flat, inPolygon, roadEdge, type Path } from "./network";
 import { WALK_TOP } from "./northdata";
 import { NORTH, type Point } from "./rules";
-import { lengthOf, onSurvey, placeAt, sideNodes } from "./survey";
+import { edgeLineAt, lengthOf, onSurvey, placeAt, sideNodes } from "./survey";
 
 import { route137Section, ROUTE137_NORTH } from "./crosssection";
 
@@ -54,6 +54,7 @@ const LOT = { from: 208, to: 244, far: 17 };
 /** Overhead truss sign. */
 const GANTRY = 255;
 
+const { lerp } = T.MathUtils;
 const ease = (t: number) => {
   const u = Math.min(1, Math.max(0, t));
   return u * u * (3 - 2 * u);
@@ -188,8 +189,40 @@ export function route137Layout(ring: Path, junction: T.Vector3) {
     outline,
     slab,
     measured,
+    /** The lake-side edge line across the ring's last step into the survey,
+     * which neither the survey's lines nor the ring's cover. */
+    lakeJoin(): Point[] {
+      if (first < 1 || !Number.isFinite(measured)) return [];
+      const n = pts.length;
+      const [a, b] = [first, first - 1].map((k) => (node - k + n) % n);
+      const row = ring.survey!.rows[a]!;
+      const end = measured - (lengthOf(row.stretch) - row.s),
+        from = run[first - 1].d;
+      return [-1, 0, 1, 2, 3, 4].map((k) => {
+        const d = k < 0 ? end + 1 : lerp(end, from, k / 4);
+        const t = Math.max(0, (end - d) / (end - from));
+        return point(
+          d,
+          lerp(edgeLineAt(ring, a, -1), edgeLineAt(ring, b, -1), t),
+        );
+      });
+    },
     outer,
     lakeEdge,
+    /** Where the surveyed lake walk begins: its d, and how far out its kerb
+     * and outer edge stand there. */
+    walkEnd() {
+      if (first < 1 || !Number.isFinite(measured)) return;
+      const n = pts.length;
+      const row = ring.survey!.rows[(node - first + n) % n]!;
+      const total = lengthOf(row.stretch);
+      const nodes = sideNodes(ring, placeAt(ring, row.stretch, total), "right");
+      return {
+        d: measured - (total - row.s),
+        kerb: nodes.kerb[0],
+        outer: nodes.outer[0],
+      };
+    },
     frame,
     place,
     point,
@@ -322,20 +355,58 @@ export function route137(
   let kerb: T.Vector3 | undefined = end(NORTH.walk.inner, 0, WALK_TOP),
     far = end(NORTH.walk.outer, 0, WALK_TOP),
     post: T.Vector3 | undefined = end(NORTH.walk.outer, 0.15, 0);
-  for (let d = JOIN; d < TO; d += 2) {
-    const e = Math.min(TO, d + 2);
-    const [a, b] = [at(d, -3.9, 0.16), at(e, -3.9, 0.16)],
-      [g, h] = [at(d, RAIL + 0.1, 0.16), at(e, RAIL + 0.1, 0.16)];
-    if (d < measured && free(a, 0.1) && free(b, 0.1)) {
+  const paving = (d: number, e: number, to: (d: number) => number) => {
+    const [a, b, c, f] = [
+      at(d, -3.6, 0.004),
+      at(e, -3.6, 0.004),
+      at(e, to(e), 0.004),
+      at(d, to(d), 0.004),
+    ];
+    const g = new T.BufferGeometry().setFromPoints([a, b, c, a, c, f]);
+    const uv = [a, b, c, a, c, f].flatMap((v) => [v.x / 3, v.z / 3]);
+    g.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
+    g.setAttribute(
+      "color",
+      new T.Float32BufferAttribute(new Array(18).fill(0.93), 3),
+    );
+    g.computeVertexNormals();
+    add(g, asphalt);
+  };
+  // Towards the survey the walk swings out over 16 m to meet the surveyed one,
+  // which stands where the road really runs.
+  const meet = layout.walkEnd();
+  const out = (d: number, here: number, there: number) =>
+    meet ? lerp(here, there, ease((d - (meet.d - 16)) / 16)) : here;
+  const kerbAt = (d: number) => out(d, -3.9, meet?.kerb ?? 0);
+  const farAt = (d: number) => out(d, RAIL + 0.1, meet?.outer ?? 0);
+  const railAt = (d: number) => out(d, RAIL, meet?.outer ?? 0);
+  const stop = Math.min(TO, meet?.d ?? TO);
+  for (let d = JOIN; d < stop; d += 2) {
+    const e = Math.min(stop, d + 2);
+    const [a, b] = [at(d, kerbAt(d), 0.16), at(e, kerbAt(e), 0.16)],
+      [g, h] = [at(d, farAt(d), 0.16), at(e, farAt(e), 0.16)];
+    if (free(a, 0.1) && free(b, 0.1)) {
       if (kerb) footway([kerb, a], [far, g]);
       kerb = undefined;
       footway([a, b], [g, h]);
+      // The paving follows the kerb out.
+      if (kerbAt(e) < -3.95) paving(d, e, kerbAt);
     }
-    const [p, q] = [d, e].map((v) => lakeEdge(v)?.p ?? at(v, RAIL));
+    const [p, q] = [at(d, railAt(d)), at(e, railAt(e))];
     if (!free(p) || !free(q)) continue;
-    if (p.distanceTo(q) > 3) continue; // round the mouth of a side road
     if (post) rail(post, p, yawAt(d));
     post = undefined;
+    rail(p, q, yawAt(d));
+  }
+  // Beyond, the railing runs along the surveyed walk, on from this one's end.
+  if (meet) {
+    const [p, q] = [at(stop, railAt(stop)), lakeEdge(measured)!.p];
+    if (free(p) && free(q)) rail(p, q, yawAt(stop));
+  }
+  for (let d = stop; d < TO; d += 2) {
+    const e = Math.min(TO, d + 2);
+    const [p, q] = [d, e].map((v) => lakeEdge(Math.max(v, measured))!.p);
+    if (!free(p) || !free(q) || p.distanceTo(q) > 3) continue;
     rail(p, q, yawAt(d));
   }
 
@@ -693,6 +764,8 @@ export function route137(
     ),
     LINES.edge,
   );
+  const lake = layout.lakeJoin();
+  if (lake.length) lines.line(lake, LINES.edge);
   scene.add(
     new T.Mesh(
       lines.geometry(),

@@ -89,7 +89,8 @@ function upArm(
     const row = ring.survey?.rows[i];
     if (row && row.s <= lengthOf(row.stretch)) {
       // To the very start of the survey's paint, placed on the road as it is.
-      const end = placeAt(ring, row.stretch, lengthOf(row.stretch));
+      // A metre in, past where the survey's own lines stop.
+      const end = placeAt(ring, row.stretch, lengthOf(row.stretch) - 1);
       const { x, z } = onSurvey(ring, end, w, 0);
       return [...out, [x, z] as Point].reverse();
     }

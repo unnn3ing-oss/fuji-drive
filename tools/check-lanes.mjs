@@ -17,8 +17,15 @@ const { makePath, raiseDeck, flat, inPolygon, onOtherRoad, roadPoint } =
   await import("../src/network.ts");
 const { northPaint, ringCovered, ringSpans } =
   await import("../src/northpaint.ts");
-const { edgeLineAt, inSurvey, lengthOf, onSurvey, placeAt, surveyedStop } =
-  await import("../src/survey.ts");
+const {
+  edgeLineAt,
+  inSurvey,
+  lengthOf,
+  locate,
+  onSurvey,
+  placeAt,
+  surveyedStop,
+} = await import("../src/survey.ts");
 const { route137Section, ROUTE137_NORTH } =
   await import("../src/crosssection.ts");
 const { northDistance } = await import("../src/network.ts");
@@ -160,11 +167,11 @@ const doubled = [...paint.orange, ...paint.dashed, ...paint.solid]
   .filter(([x, z]) => {
     const i = closest({ x, z });
     const row = ring.survey.rows[i];
-    // Within its length, its first ring point's reach aside.
+    // Within its length, but for the last two metres, where the lines meet.
     return (
       flat({ x, z }, ring.pts[i]) < 9 &&
       !!row &&
-      row.s < lengthOf(row.stretch) - 1.5
+      locate(row.stretch, x, z).s < lengthOf(row.stretch) - 2
     );
   });
 assert.deepEqual(doubled.slice(0, 4), [], `${doubled.length} points doubled`);

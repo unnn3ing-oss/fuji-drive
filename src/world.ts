@@ -39,6 +39,7 @@ import { pavers } from "./bridgework";
 import {
   edgeLineAt,
   inSurvey,
+  lengthOf,
   placeAt,
   sideNodes,
   type Stretch,
@@ -246,6 +247,11 @@ export function build(
   const unsurveyed = (i: number) =>
     !inSurvey(ring, i) &&
     !(ring.survey.rows[i]?.s > 0 && !inSurvey(ring, i + 1));
+  /** Whether point i lies inside a stretch, short of its far end. */
+  const inside = (i: number) => {
+    const row = ring.survey.rows[i];
+    return !!row && row.s > 0 && row.s < lengthOf(row.stretch);
+  };
   const upTo = (i: number) => {
     const [a, b] = [ring.survey.rows[i], ring.survey.rows[(i + 1) % n]];
     return a && b && a.s < 0 && b.s > 0 ? -a.s / (b.s - a.s) : 1;
@@ -303,7 +309,10 @@ export function build(
         open[i] &&
         open[(i + 1) % n] &&
         !ringCovered(spans, s, i) &&
-        unsurveyed(i),
+        // Past the far end of a stretch the lake-side line carries straight on.
+        (s < 0
+          ? !inSurvey(ring, i) && !(inside(i) && !inSurvey(ring, i + 1))
+          : unsurveyed(i)),
       upTo,
     );
   }
