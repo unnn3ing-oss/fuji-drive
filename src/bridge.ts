@@ -59,7 +59,7 @@ export function bridgeRoad(
   );
   const { pts, side } = path;
   lift(pts, heights);
-  const { s, at } = raiseDeck(pts, abutments, true);
+  const { s, at } = raiseDeck(pts, abutments);
   const group = new T.Group();
   scene.add(group);
   group.add(new T.Mesh(roadPavement(path), material));

@@ -17,31 +17,46 @@ import { fromSouth, NORTH, northAt, SOUTH, type Point } from "./rules";
 type Height = (x: number, z: number) => number;
 
 /** Height of the nearest road surface. */
-export function roadHeight(paths: Path[], reach = 0): Height {
-  // With a reach, the highest road within it wins over the nearest one, so
-  // nothing laid on an area is covered by the ribbon of another road.
+export function roadHeight(paths: Path[]): Height {
+  const nearest = abreast(paths);
+  return (x, z) => {
+    let best = Infinity,
+      y = 0;
+    nearest(x, z, (d, h) => {
+      if (d >= best) return;
+      best = d;
+      y = h;
+    });
+    return y;
+  };
+}
+
+/** Visits every piece of road near a place: how far off, and how high there. */
+function abreast(paths: Path[]) {
   // Segments by 40 m cell, so a search looks only at its neighbours.
   const cells = new Map<
     number,
-    [T.Vector3, T.Vector3, Crossfall?, Crossfall?][]
+    [T.Vector3, T.Vector3, number, Crossfall?, Crossfall?][]
   >();
-  for (const { pts, closed, slopes } of paths)
+  for (const [k, { pts, closed, slopes }] of paths.entries())
     for (let i = 0; i < pts.length - (closed ? 0 : 1); i++) {
       const a = pts[i],
         key = Math.floor(a.x / 40) * 100000 + Math.floor(a.z / 40);
       if (!cells.has(key)) cells.set(key, []);
       const next = (i + 1) % pts.length;
-      cells.get(key)!.push([a, pts[next], slopes?.[i], slopes?.[next]]);
+      cells.get(key)!.push([a, pts[next], k, slopes?.[i], slopes?.[next]]);
     }
-  return (x, z) => {
-    let best = Infinity,
-      y = 0,
-      top = -Infinity;
+  return (
+    x: number,
+    z: number,
+    visit: (distance: number, height: number, path: number) => void,
+    widest = Infinity, // how far to the side a road's tilt carries on
+  ) => {
     const i = Math.floor(x / 40),
       j = Math.floor(z / 40);
     for (let u = i - 1; u <= i + 1; u++)
       for (let v = j - 1; v <= j + 1; v++)
-        for (const [a, b, from, to] of cells.get(u * 100000 + v) ?? []) {
+        for (const [a, b, k, from, to] of cells.get(u * 100000 + v) ?? []) {
           const p = b.x - a.x,
             q = b.z - a.z;
           const t = Math.min(
@@ -49,15 +64,14 @@ export function roadHeight(paths: Path[], reach = 0): Height {
             Math.max(0, ((x - a.x) * p + (z - a.z) * q) / (p * p + q * q || 1)),
           );
           const d = Math.hypot(x - a.x - p * t, z - a.z - q * t);
-          const w = ((x - a.x) * q - (z - a.z) * p) / (Math.hypot(p, q) || 1);
+          const w = T.MathUtils.clamp(
+            ((x - a.x) * q - (z - a.z) * p) / (Math.hypot(p, q) || 1),
+            -widest,
+            widest,
+          );
           const h = T.MathUtils.lerp(a.y + rise(from, w), b.y + rise(to, w), t);
-          if (d < reach) top = Math.max(top, h);
-          if (d < best) {
-            best = d;
-            y = h;
-          }
+          visit(d, h, k);
         }
-    return Math.max(y, top);
   };
 }
 
@@ -73,17 +87,39 @@ export function junctionAreas(south: { x: number; z: number }) {
 
 /** The paved surfaces of both junctions, with what lies under the islands. */
 /**
- * Height for the south junction's paving and paint, which lie over any higher
- * road beside them. At the north-west corner the higher road is farther off.
+ * Height for the south junction's paving and paint. The roads slope through it,
+ * so the paving runs smoothly from one to the next, and over any road's own
+ * ribbon. At the north-west corner a higher road is farther off.
  */
 export function southHeight(
   paths: Path[],
   south: { x: number; z: number },
 ): Height {
-  const near = roadHeight(paths, 4.2),
-    wide = roadHeight(paths, 6),
+  const visit = abreast(paths),
     [cx, cz] = fromSouth(south, [-20, -5]);
-  return (x, z) => (Math.hypot(x - cx, z - cz) < 9 ? wide(x, z) : near(x, z));
+  return (x, z) => {
+    const roads: { d: number; h: number }[] = [];
+    visit(
+      x,
+      z,
+      (d, h, k) => {
+        if (!(roads[k]?.d <= d)) roads[k] = { d, h };
+      },
+      6,
+    );
+    const reach = Math.hypot(x - cx, z - cz) < 9 ? 6 : 4.2;
+    let sum = 0,
+      weights = 0,
+      top = -Infinity;
+    // Skips the holes left by roads out of sight.
+    roads.forEach(({ d, h }) => {
+      const weight = 1 / (d ** 4 + 0.01);
+      sum += h * weight;
+      weights += weight;
+      if (d < reach) top = Math.max(top, h);
+    });
+    return Math.max(sum / weights, top);
+  };
 }
 
 export function junctionSurfaces(
