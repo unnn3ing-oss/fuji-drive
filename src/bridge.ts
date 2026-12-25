@@ -252,8 +252,9 @@ export function installTraffic(scene, road, origin, field: LampField) {
       corners.setY(k, local + surface(corner.x, corner.z) - stop.y);
     }
     const pair = new T.Group();
-    // Nothing is painted where the scan shows no stop line.
-    line.visible = width > 0;
+    // Nothing is painted where the scan shows no stop line. The north
+    // junction's are drawn with the rest of its paint (road-data).
+    line.visible = width > 0 && node !== north;
     pair.position.copy(node);
     for (const o of [root, line]) o.position.sub(node);
     pair.add(root, line);

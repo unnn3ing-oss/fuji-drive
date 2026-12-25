@@ -14,8 +14,8 @@ import { rise, type Crossfall } from "./crossfall";
 import * as T from "three/webgpu";
 import { retro } from "./lamps";
 import { builder, canvas } from "./furniture";
-import { roadHeight } from "./junction";
-import { LINES, roadPaint } from "./roadpaint";
+import { roadHeight, southHeight } from "./junction";
+import { paintData } from "./northpaint";
 import { roadSign, type Face } from "./markings";
 import { flat, inPolygon, type Path } from "./network";
 import { WALK_TOP } from "./northdata";
@@ -635,62 +635,36 @@ export function route137(
     }
   }
 
-  // Paint. The hill-side edge line; the orange centre line and the white
-  // broken lane line are drawn with the junction's (northpaint.ts).
-  const lines = roadPaint(height);
-  const along = (from: number, to: number, w: (d: number) => number) => {
-    const out: Point[] = [];
-    for (let d = from; d < to; d += 3) out.push(point(d, w(d)));
-    out.push(point(to, w(to)));
-    return out;
-  };
-  lines.line(
-    along(JOIN, resume, (d) => route137Section(d).edgeLineM),
-    LINES.edge,
-  );
-  scene.add(
-    new T.Mesh(
-      lines.geometry(),
-      new T.MeshBasicMaterial({ vertexColors: true }),
-    ),
-  );
-
-  // Road lettering, all characters from one sheet. The first character of a
-  // name lies farthest from its driver.
-  const chars = [..."富士吉田河口湖大橋"];
-  const paintedText = new T.MeshBasicMaterial({
-    map: glyphs(chars),
-    transparent: true,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -4,
-    polygonOffsetUnits: -4,
-  });
-  const letter = (text: string, d: number, w: number) =>
-    [...text].forEach((c, k) => {
-      const s = d + k * 3.1;
-      const way = frame(s).way.multiplyScalar(-1); // read going south-west
-      const p = place(s, w);
-      const g = new T.PlaneGeometry(1.5, 2.4);
+  // Road lettering, all characters from one sheet, placed by the data file
+  // (northpaint.ts). The owner's photos show lettering in the two lanes
+  // towards the bridge but it cannot be read there: words, places and sizes
+  // are estimates.
+  const { texts } = paintData();
+  const chars = [...new Set(texts.map((t) => t.char))];
+  if (chars.length) {
+    const paintedText = new T.MeshBasicMaterial({
+      map: glyphs(chars),
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
+    });
+    const surface = southHeight([ring], { x: 0, z: 0 });
+    for (const { char, at, angle, width, length } of texts) {
+      const g = new T.PlaneGeometry(width, length);
       const uv = g.getAttribute("uv");
       for (let i = 0; i < uv.count; i++)
-        uv.setX(i, (chars.indexOf(c) + uv.getX(i)) / chars.length);
+        uv.setX(i, (chars.indexOf(char) + uv.getX(i)) / chars.length);
       g.rotateX(-Math.PI / 2)
-        .rotateY(Math.atan2(-way.x, -way.z))
-        .translate(p.x, 0, p.z);
+        .rotateY(angle)
+        .translate(at[0], 0, at[1]);
       const vertices = g.getAttribute("position");
       for (let i = 0; i < vertices.count; i++)
-        vertices.setY(i, height(vertices.getX(i), vertices.getZ(i)) + 0.035);
+        vertices.setY(i, surface(vertices.getX(i), vertices.getZ(i)) + 0.035);
       add(g, paintedText);
-    });
-  // Towards the bridge: left lane to 富士吉田, right lane over the bridge. The
-  // owner's photos show lettering in these two lanes but it cannot be read
-  // there: words, places and sizes are estimates. Faint in the scan at 273 to
-  // 286 m. The left lane is only 262 m long here, so its letters stand 21 m
-  // nearer the junction than the real ones. No photo shows lettering in the
-  // north-east bound lane, so it has none.
-  letter("富士吉田", 252, 4.9);
-  letter("河口湖大橋", 273.6, 1.65);
+    }
+  }
 
   // The banks, walls, walk and lot are part of the land.
   const furniture = kit.finish(

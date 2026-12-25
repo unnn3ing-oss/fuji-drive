@@ -4,16 +4,9 @@ import { rise, type Crossfall } from "./crossfall";
 import * as T from "three/webgpu";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { flat, inPolygon, roadway, type Path } from "./network";
-import {
-  LINES,
-  WHITE,
-  WORN,
-  YELLOW,
-  roadPaint,
-  snapLines,
-  paintedIntervals,
-} from "./roadpaint";
-import { northPaint } from "./northpaint";
+import { LINES, roadPaint, snapLines, paintedIntervals } from "./roadpaint";
+import { paintData } from "./northpaint";
+import { buildPaint } from "./paintdraw";
 import { roadPavement } from "./roadside";
 import { ISLAND_TOP, WALK_TOP } from "./northdata";
 import { fromSouth, NORTH, SOUTH, type Point } from "./rules";
@@ -433,22 +426,8 @@ export function junctions(
   }
   const paint = painter(height);
 
-  // The north junction's paint, as the scan shows it. The shapes are the
-  // bars of the hatched zones, the arrows and the lettering.
-  const north = northPaint(paths, centers[0]);
-  const traced = roadPaint(over, 0.035),
-    faded = roadPaint(over, 0.03); // older paint, under the lines
-  for (const stroke of snapLines(north.solid, 0.3))
-    traced.line(stroke, LINES.edge);
-  for (const { outline } of north.zones)
-    traced.line([...outline, outline[0]], LINES.edge);
-  for (const piece of snapLines(north.orange, 0.01))
-    traced.line(piece, LINES.noPassing);
-  for (const line of north.dashed) traced.line(line, LINES.laneShort);
-  for (const { outline, holes, orange, worn } of north.shapes)
-    if (worn) faded.polygon(outline, WORN, holes);
-    else traced.polygon(outline, orange ? YELLOW : WHITE, holes);
-  traced.stopLine(NORTH.stops.slip[0], NORTH.stops.slip[1]);
+  // The north junction's and Route 137's paint, from the data file.
+  const north = buildPaint(paintData(), over);
 
   // Solid lines are gathered first, so that ends meeting each other or the
   // side of another line are joined.
@@ -521,12 +500,16 @@ export function junctions(
     new T.Mesh(
       mergeGeometries([
         dashes.geometry(),
-        traced.geometry(),
-        faded.geometry(),
+        north.traced,
+        north.faded,
         there.geometry(),
       ]),
       new T.MeshBasicMaterial({ vertexColors: true }),
     ),
+  );
+
+  scene.add(
+    new T.Mesh(north.edge, new T.MeshBasicMaterial({ vertexColors: true })),
   );
 
   const mesh = new T.InstancedMesh(

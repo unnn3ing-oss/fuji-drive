@@ -1,0 +1,577 @@
+// The painted markings of the north junction and Route 137's north-east arm, as
+// data in map metres ([x, z]: x east, z south): src/road-data/north-paint.json.
+// The game draws from it (paintdraw.ts) and the editor (?edit) changes it.
+// Everything here is free of the DOM, so node can check it.
+import { JP_ROAD_MARKINGS } from "./roadstandards";
+
+export type P = [number, number];
+export type Color = "white" | "orange" | "worn";
+/** `zone`: the outline of a hatched zone. `edge`: a road's edge line, running
+ * on beyond the traced junction. `stop`: a stop line. */
+export type Line = {
+  id: string;
+  color: Color;
+  width: number;
+  dash?: number;
+  gap?: number;
+  role?: "zone" | "edge" | "stop";
+  points: P[];
+  group?: string;
+};
+export type Shape = {
+  id: string;
+  kind:
+    "arrow" | "letter" | "chevron" | "dash" | "bar" | "nose" | "piece";
+  color: Color;
+  outline: P[];
+  holes?: P[][];
+  group?: string;
+};
+/** A character drawn on a sheet. `angle` turns it as three.js rotateY does. */
+export type Text = {
+  id: string;
+  char: string;
+  at: P;
+  angle: number;
+  width: number;
+  length: number;
+  group?: string;
+};
+/** A hatched zone drawn from its outline. `heading` is the way of travel, in
+ * radians clockwise from north; `angle` is that of the stripes to it. */
+export type Hatch = {
+  id: string;
+  outline: P[];
+  heading: number;
+  angle: number;
+  width: number;
+  pitch: number;
+  group?: string;
+};
+export type PaintData = {
+  version: 1;
+  lines: Line[];
+  shapes: Shape[];
+  texts: Text[];
+  hatches: Hatch[];
+  /** The two dashed lines of the right turn; their dashes are `shapes`. */
+  guides: P[][];
+  /** What lies just outside the area: shown in the editor, never changed. */
+  outside: { color: Color; width: number; points: P[] }[];
+};
+export type Item = Line | Shape | Text | Hatch;
+const COLLECTIONS = ["lines", "shapes", "texts", "hatches"] as const;
+
+/** The map box everything must lie in. */
+export const BOUNDS = { x0: 1400, z0: 250, x1: 1960, z1: 760 };
+
+// --- Reading and writing -------------------------------------------------
+
+const mm = (v: number) => Math.round(v * 1000) / 1000;
+const point = ([x, z]: P): P => [mm(x), mm(z)];
+
+function fail(what: string): never {
+  throw new Error(`標線資料有誤：${what}`);
+}
+const list = (v: unknown, what: string, most: number): any[] => {
+  if (!Array.isArray(v) || v.length > most) fail(what);
+  return v as any[];
+};
+const num = (v: unknown, from: number, to: number, what: string): number => {
+  if (typeof v !== "number" || !(v >= from && v <= to)) fail(what);
+  return v as number;
+};
+const word = (v: unknown, what: string): string => {
+  if (typeof v !== "string" || !v || v.length > 60) fail(what);
+  return v as string;
+};
+const oneOf = <T extends string>(v: unknown, all: T[], what: string): T => {
+  if (!all.includes(v as T)) fail(what);
+  return v as T;
+};
+const spot = (v: unknown, what: string): P => {
+  if (!Array.isArray(v) || v.length !== 2) fail(what);
+  const [x, z] = v as number[];
+  return [
+    num(x, BOUNDS.x0, BOUNDS.x1, `${what} 超出範圍`),
+    num(z, BOUNDS.z0, BOUNDS.z1, `${what} 超出範圍`),
+  ];
+};
+const places = (v: unknown, least: number, what: string): P[] => {
+  const all = list(v, what, 2000);
+  if (all.length < least) fail(`${what} 點數不足`);
+  return all.map((p) => spot(p, what));
+};
+const COLORS: Color[] = ["white", "orange", "worn"];
+
+/** The data if it is well formed, with unknown keys dropped; else throws. */
+export function validate(v: any): PaintData {
+  if (!v || v.version !== 1) fail("版本");
+  const ids = new Set<string>();
+  const id = (value: unknown) => {
+    const name = word(value, "id");
+    if (ids.has(name)) fail(`id 重複 ${name}`);
+    ids.add(name);
+    return name;
+  };
+  const group = (o: any) =>
+    o.group === undefined ? {} : { group: word(o.group, "group") };
+  const data: PaintData = {
+    version: 1,
+    lines: list(v.lines, "lines", 1000).map((l): Line => {
+      const out: Line = {
+        id: id(l.id),
+        color: oneOf(l.color, COLORS, "顏色"),
+        width: num(l.width, 0.05, 1, "線寬"),
+        ...group(l),
+        points: places(l.points, 2, "線"),
+      };
+      if (l.dash !== undefined || l.gap !== undefined) {
+        out.dash = num(l.dash, 0.1, 50, "虛線長");
+        out.gap = num(l.gap, 0.1, 50, "虛線間隔");
+      }
+      if (l.role !== undefined)
+        out.role = oneOf(l.role, ["zone", "edge", "stop"], "role");
+      return out;
+    }),
+    shapes: list(v.shapes, "shapes", 3000).map((s): Shape => ({
+      id: id(s.id),
+      kind: oneOf(
+        s.kind,
+        ["arrow", "letter", "chevron", "dash", "bar", "nose", "piece"],
+        "圖形種類",
+      ),
+      color: oneOf(s.color, COLORS, "顏色"),
+      outline: places(s.outline, 3, "圖形"),
+      ...(s.holes === undefined
+        ? {}
+        : {
+            holes: list(s.holes, "holes", 20).map((h) => places(h, 3, "孔")),
+          }),
+      ...group(s),
+    })),
+    texts: list(v.texts, "texts", 300).map((t): Text => {
+      const char = word(t.char, "字");
+      if ([...char].length !== 1) fail("一個文字物件只能有一個字");
+      return {
+        id: id(t.id),
+        char,
+        at: spot(t.at, "字"),
+        angle: num(t.angle, -100, 100, "角度"),
+        width: num(t.width, 0.2, 10, "字寬"),
+        length: num(t.length, 0.2, 10, "字長"),
+        ...group(t),
+      };
+    }),
+    hatches: list(v.hatches, "hatches", 100).map((h): Hatch => ({
+      id: id(h.id),
+      outline: places(h.outline, 3, "導流帶"),
+      heading: num(h.heading, -100, 100, "方向"),
+      angle: num(h.angle, -1.5, 1.5, "斜角"),
+      width: num(h.width, 0.05, 2, "條寬"),
+      pitch: num(h.pitch, 0.3, 10, "間距"),
+      ...group(h),
+    })),
+    guides: list(v.guides, "guides", 20).map((g) => places(g, 2, "導引線")),
+    outside: list(v.outside, "outside", 100).map((l) => ({
+      color: oneOf(l.color, COLORS, "顏色"),
+      width: num(l.width, 0.05, 1, "線寬"),
+      points: places(l.points, 2, "區外線"),
+    })),
+  };
+  return data;
+}
+
+/** One item to a line, so that changes read well in a diff. */
+export function serialise(data: PaintData): string {
+  const block = (key: keyof PaintData) => {
+    const all = data[key] as unknown[];
+    return all.length
+      ? `"${key}": [\n${all.map((v) => JSON.stringify(v)).join(",\n")}\n]`
+      : `"${key}": []`;
+  };
+  const blocks = [...COLLECTIONS, "guides" as const, "outside" as const].map(
+    block,
+  );
+  return `{\n"version": 1,\n${blocks.join(",\n")}\n}\n`;
+}
+
+// --- The draft kept in the browser ---------------------------------------
+
+export const DRAFT = "fuji-paint-draft";
+type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+export function loadDraft(storage: Pick<Store, "getItem">) {
+  try {
+    const text = storage.getItem(DRAFT);
+    return text ? validate(JSON.parse(text)) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+export const saveDraft = (storage: Store, data: PaintData) =>
+  storage.setItem(DRAFT, serialise(validate(data)));
+export const clearDraft = (storage: Store) => storage.removeItem(DRAFT);
+
+// --- Edits: each gives a new drawing and leaves the old one --------------
+
+export const itemsOf = (data: PaintData): Item[] =>
+  COLLECTIONS.flatMap((key) => data[key] as Item[]);
+export const find = (data: PaintData, id: string) =>
+  itemsOf(data).find((i) => i.id === id);
+
+/** The data with every item passed through `change`; null drops it. */
+function each(
+  data: PaintData,
+  change: (item: any) => any,
+): PaintData {
+  const out: any = { ...data };
+  for (const key of COLLECTIONS)
+    out[key] = (data[key] as Item[]).map(change).filter(Boolean);
+  return out;
+}
+const only = (data: PaintData, ids: string[], change: (item: any) => any) => {
+  const chosen = new Set(ids);
+  return each(data, (item) => (chosen.has(item.id) ? change(item) : item));
+};
+/** Every place of an item passed through `move`. */
+function moved(item: any, move: (p: P) => P) {
+  const out = { ...item };
+  const all = (points: P[]) => points.map((p) => point(move(p)));
+  if (out.points) out.points = all(out.points);
+  if (out.outline) out.outline = all(out.outline);
+  if (out.holes) out.holes = out.holes.map(all);
+  if (out.at) out.at = point(move(out.at));
+  return out;
+}
+
+export const translate = (
+  data: PaintData,
+  ids: string[],
+  dx: number,
+  dz: number,
+) => only(data, ids, (i) => moved(i, ([x, z]) => [x + dx, z + dz]));
+
+/** Turns items clockwise, seen from above with north up, about `centre`. */
+export function rotate(data: PaintData, ids: string[], by: number, centre: P) {
+  const c = Math.cos(by),
+    s = Math.sin(by),
+    turn = (v: number) => Math.round(v * 1e5) / 1e5;
+  return only(data, ids, (item) => {
+    const out = moved(item, ([x, z]) => [
+      centre[0] + (x - centre[0]) * c - (z - centre[1]) * s,
+      centre[1] + (x - centre[0]) * s + (z - centre[1]) * c,
+    ]);
+    if ("angle" in out && out.at) out.angle = turn(out.angle - by);
+    if ("heading" in out) out.heading = turn(out.heading + by);
+    return out;
+  });
+}
+
+export const remove = (data: PaintData, ids: string[]) =>
+  only(data, ids, () => null);
+
+/** The point lists of an item: a shape's outline is first, then its holes. */
+export const rings = (item: any): P[][] =>
+  item.points
+    ? [item.points]
+    : item.outline
+      ? [item.outline, ...(item.holes ?? [])]
+      : [];
+const closed = (points: P[]) =>
+  points.length > 2 &&
+  points[0][0] === points.at(-1)![0] &&
+  points[0][1] === points.at(-1)![1];
+
+function edit(
+  data: PaintData,
+  id: string,
+  ring: number,
+  change: (points: P[], item: any) => P[] | undefined,
+) {
+  const item = find(data, id),
+    points = item && rings(item)[ring];
+  const next = points && change(points, item);
+  if (!next) return data;
+  return only(data, [id], (i) =>
+    i.points
+      ? { ...i, points: next }
+      : ring === 0
+        ? { ...i, outline: next }
+        : {
+            ...i,
+            holes: i.holes.map((h: P[], k: number) =>
+              k === ring - 1 ? next : h,
+            ),
+          },
+  );
+}
+
+export const movePoint = (
+  data: PaintData,
+  id: string,
+  ring: number,
+  index: number,
+  to: P,
+) =>
+  edit(data, id, ring, (points, item) => {
+    const out = [...points];
+    out[index] = point(to);
+    // A closed line stays closed.
+    if (item.points && closed(points)) {
+      if (index === 0) out[out.length - 1] = out[0];
+      if (index === out.length - 1) out[0] = out[index];
+    }
+    return out;
+  });
+
+export const insertPoint = (
+  data: PaintData,
+  id: string,
+  ring: number,
+  after: number,
+  at: P,
+) =>
+  edit(data, id, ring, (points) => [
+    ...points.slice(0, after + 1),
+    point(at),
+    ...points.slice(after + 1),
+  ]);
+
+export const deletePoint = (
+  data: PaintData,
+  id: string,
+  ring: number,
+  index: number,
+) =>
+  edit(data, id, ring, (points, item) =>
+    points.length > (item.points ? 2 : 3)
+      ? points.filter((_, i) => i !== index)
+      : undefined,
+  );
+
+/** A free id: `name-new-1`, `name-new-2`, ... */
+export function freeId(data: PaintData, name: string) {
+  const taken = new Set(
+    itemsOf(data).flatMap((i) => [i.id, i.group ?? ""]),
+  );
+  let k = 1;
+  while (taken.has(`${name}-new-${k}`)) k++;
+  return `${name}-new-${k}`;
+}
+
+// --- Templates ------------------------------------------------------------
+
+export const TEMPLATES = [
+  { id: "arrow-S", label: "直行箭頭" },
+  { id: "arrow-L", label: "左轉箭頭" },
+  { id: "arrow-R", label: "右轉箭頭" },
+  { id: "arrow-LS", label: "直行＋左轉箭頭" },
+  { id: "arrow-SR", label: "直行＋右轉箭頭" },
+  { id: "arrow-LR", label: "左右轉箭頭" },
+  { id: "chevron", label: "人字導流標記" },
+  { id: "text", label: "路面文字" },
+  { id: "bar", label: "白色橫條" },
+  { id: "stop", label: "停止線" },
+  { id: "hatch", label: "導流帶（斜紋）" },
+] as const;
+export type TemplateId = (typeof TEMPLATES)[number]["id"];
+
+/** A 5 m arrow in one piece, x to the right and y forward from its tail.
+ * After arrowPolygons() in roadpaint.ts; the turn arrows alone are stretched
+ * to 5 m (shape unverified). */
+export function arrowOutline(ways: string): P[] {
+  const h = JP_ROAD_MARKINGS.arrowDimensions.stemWidthM / 2,
+    straight = ways.includes("S"),
+    top = straight ? 3.4 : 2.2,
+    low = 1.9 + (0.4 * h) / 0.45,
+    high = 2.2 + (0.35 * h) / 0.45;
+  /** A branch to side s, from its upper meeting with the stem to its lower. */
+  const branch = (s: number): P[] => [
+    [s * h, straight ? high : 2.2],
+    [s * 0.45, 2.55],
+    [s * 0.45, 3.05],
+    [s * 0.95, 2.55],
+    [s * 0.45, 1.95],
+    [s * 0.45, 2.3],
+    [s * h, low],
+  ];
+  const out: P[] = [
+    [-h, 0],
+    [h, 0],
+  ];
+  if (ways.includes("R")) out.push(...branch(1).reverse());
+  if (straight)
+    out.push([h, top], [0.4, top], [0, 5], [-0.4, top], [-h, top]);
+  else if (!ways.includes("R")) out.push([h, top]);
+  if (ways.includes("L")) out.push(...branch(-1));
+  else if (!straight) out.push([-h, top]);
+  const stretch = straight ? 1 : 5 / 3.05;
+  return out.map(([x, y]) => [x, y * stretch]);
+}
+
+/** Places a template at `at`, facing `heading` (radians clockwise from north,
+ * the way its driver goes). */
+export function place(
+  data: PaintData,
+  template: TemplateId,
+  at: P,
+  heading: number,
+  text = "止まれ",
+): { data: PaintData; ids: string[] } {
+  const f: P = [Math.sin(heading), -Math.cos(heading)],
+    r: P = [-f[1], f[0]];
+  const to = ([x, y]: P): P =>
+    point([at[0] + r[0] * x + f[0] * y, at[1] + r[1] * x + f[1] * y]);
+  const out = { ...data };
+  const shape = (kind: Shape["kind"], local: P[]) => {
+    const id = freeId(data, kind);
+    out.shapes = [
+      ...data.shapes,
+      { id, kind, color: "white", outline: local.map(to) },
+    ];
+    return [id];
+  };
+  let ids: string[];
+  if (template.startsWith("arrow-")) {
+    // Centred on the place clicked.
+    ids = shape(
+      "arrow",
+      arrowOutline(template.slice(6)).map(([x, y]) => [x, y - 2.5]),
+    );
+  } else if (template === "chevron") {
+    ids = shape("chevron", [
+      [-1.2, -1.2],
+      [0, 0.3],
+      [1.2, -1.2],
+      [1.2, -0.3],
+      [0, 1.2],
+      [-1.2, -0.3],
+    ]);
+  } else if (template === "bar") {
+    ids = shape("bar", [
+      [-0.225, -1.5],
+      [0.225, -1.5],
+      [0.225, 1.5],
+      [-0.225, 1.5],
+    ]);
+  } else if (template === "stop") {
+    const id = freeId(data, "stop");
+    out.lines = [
+      ...data.lines,
+      {
+        id,
+        color: "white",
+        width: 0.45,
+        role: "stop",
+        points: [to([-1.5, 0]), to([1.5, 0])],
+      },
+    ];
+    ids = [id];
+  } else if (template === "hatch") {
+    const id = freeId(data, "hatch");
+    out.hatches = [
+      ...data.hatches,
+      {
+        id,
+        outline: [
+          to([-1.5, -5]),
+          to([1.5, -5]),
+          to([1.5, 5]),
+          to([-1.5, 5]),
+        ],
+        heading: Math.round(heading * 1e5) / 1e5,
+        angle: 0.7854,
+        width: 0.45,
+        pitch: 1.4,
+      },
+    ];
+    ids = [id];
+  } else {
+    const chars = [...text].filter((c) => c.trim()).slice(0, 20),
+      group = freeId(data, "text");
+    ids = chars.map((_, k) => `${group}-${k + 1}`);
+    out.texts = [
+      ...data.texts,
+      // The first character lies farthest from its driver.
+      ...chars.map((char, k) => ({
+        id: ids[k],
+        char,
+        at: to([0, ((chars.length - 1) / 2 - k) * 3.1]),
+        angle: Math.round(-heading * 1e5) / 1e5,
+        width: 1.5,
+        length: 2.4,
+        group,
+      })),
+    ];
+  }
+  return { data: out, ids };
+}
+
+/** The corners of a character's sheet. */
+export function textCorners({ at, angle, width, length }: Text): P[] {
+  const c = Math.cos(angle),
+    s = Math.sin(angle);
+  return [
+    [-1, -1],
+    [1, -1],
+    [1, 1],
+    [-1, 1],
+  ].map(([u, v]) => {
+    const x = (u * width) / 2,
+      z = (v * length) / 2;
+    return [at[0] + x * c + z * s, at[1] - x * s + z * c];
+  });
+}
+
+// --- Undo -----------------------------------------------------------------
+
+export type History = { past: PaintData[]; now: PaintData; next: PaintData[] };
+export const history = (now: PaintData): History => ({
+  past: [],
+  now,
+  next: [],
+});
+export const commit = (h: History, now: PaintData): History =>
+  now === h.now
+    ? h
+    : { past: [...h.past.slice(-199), h.now], now, next: [] };
+export const undo = (h: History): History =>
+  h.past.length
+    ? {
+        past: h.past.slice(0, -1),
+        now: h.past.at(-1)!,
+        next: [h.now, ...h.next],
+      }
+    : h;
+export const redo = (h: History): History =>
+  h.next.length
+    ? { past: [...h.past, h.now], now: h.next[0], next: h.next.slice(1) }
+    : h;
+
+// --- The picture underneath ----------------------------------------------
+
+/** Turned, scaled and moved (never mirrored): u = a x - b y + tx, and
+ * v = b x + a y + ty. */
+export type Transform = { a: number; b: number; tx: number; ty: number };
+export const apply = ({ a, b, tx, ty }: Transform, [x, y]: P): P => [
+  a * x - b * y + tx,
+  b * x + a * y + ty,
+];
+/** The transform taking p1 to q1 and p2 to q2. */
+export function align(p1: P, p2: P, q1: P, q2: P): Transform | undefined {
+  const x = p2[0] - p1[0],
+    y = p2[1] - p1[1],
+    u = q2[0] - q1[0],
+    v = q2[1] - q1[1],
+    d = x * x + y * y;
+  if (d < 1e-9 || u * u + v * v < 1e-9) return;
+  const a = (u * x + v * y) / d,
+    b = (v * x - u * y) / d;
+  return {
+    a,
+    b,
+    tx: q1[0] - a * p1[0] + b * p1[1],
+    ty: q1[1] - b * p1[0] - a * p1[1],
+  };
+}

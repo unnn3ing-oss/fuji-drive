@@ -281,7 +281,8 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
       (i) =>
         open[i] &&
         open[(i + 1) % n] &&
-        !ringCovered(spans, s, i) &&
+        // In the data file's area (northpaint.ts).
+        !(i >= spans.far && i < spans.to) &&
         unsurveyed(i),
       upTo,
     );
