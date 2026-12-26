@@ -165,7 +165,10 @@ export function crowded(path: Path) {
 // --- JSON ------------------------------------------------------------------
 
 const MOST_ANCHORS = 20000,
-  FAR = 1e6;
+  /** No map of this game reaches this far, in metres. */
+  FAR = 1e5,
+  /** A handle shorter than this has no direction to speak of. */
+  SHORTEST = 1e-9;
 
 /** Checks a draft as read from a file and returns a copy of it. Keys the
  * editor does not know are kept as they are. */
@@ -193,9 +196,11 @@ export function validate(input: any): Doc {
     if (
       !Array.isArray(x) ||
       x.length !== 2 ||
-      !x.every((n) => Number.isFinite(n) && Math.abs(n) <= FAR)
+      !x.every((n) => Number.isFinite(n))
     )
       fail(where, "需為兩個有限數值");
+    if (x.some((n: number) => Math.abs(n) > FAR))
+      fail(where, `超出範圍（±${FAR} 公尺）`);
   };
   input.paths.forEach((path: any, i: number) => {
     const at = `paths[${i}]`;
@@ -225,8 +230,8 @@ export function validate(input: any): Doc {
       for (const side of ["in", "out"] as const) {
         if (a[side] === null) continue;
         vector(a[side], `${here}.${side}`);
-        if (!len(a[side]))
-          fail(`${here}.${side}`, "長度為 0 的把手應寫成 null");
+        if (len(a[side]) < SHORTEST)
+          fail(`${here}.${side}`, "長度為 0 或過小的把手應寫成 null");
         if (!hasSide(path, j, side))
           fail(`${here}.${side}`, "開放路徑端點的這一側沒有線段，應為 null");
       }

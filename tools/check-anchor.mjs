@@ -10,6 +10,7 @@ const G = await import("../src/anchor/geometry.ts");
 const M = await import("../src/anchor/model.ts");
 const O = await import("../src/anchor/ops.ts");
 const { findSnap } = await import("../src/anchor/snap.ts");
+const { Controller } = await import("../src/anchor/controller.ts");
 
 const near = (a, b, by = 1e-6) => assert(Math.abs(a - b) <= by, `${a} != ${b}`);
 const vec = (a, b, by = 1e-6) => {
@@ -465,6 +466,144 @@ assert.equal(O.dragSegment(bend, "bend", 0, 0.96, [1, 1]), bend);
   near(s.p[0] - origin[0], s.p[1] - origin[1], 1e-6);
   const off = snap([-19.6, -1.9], { grid: false, origin: [-30, -1.9] });
   is(off, "align", [-20, -1.9]);
+}
+
+// --- Nothing may be committed that could not be loaded again -----------------
+const none = { shift: false, alt: false };
+const controller = (d, tool) => {
+  const c = new Controller(d);
+  c.view = { cx: 0, cz: 0, scale: 10 };
+  c.size = [800, 600];
+  c.snapOn = false;
+  c.setTool(tool);
+  return c;
+};
+const loads = (c, why) =>
+  assert.doesNotThrow(() => M.parse(M.serialise(c.state.doc)), why);
+const gesture = (c, from, ...through) => {
+  c.down(c.screen(from), none);
+  for (const p of through) c.move(c.screen(p), none);
+  c.up(c.screen(through.at(-1) ?? from), none);
+};
+// A handle pulled from an open end leaves what is drawn alone, however it ends.
+{
+  const drawn = () =>
+    doc([
+      A("a", [-10, 0], "broken", null, [3, 3]),
+      A("b", [0, 0], "symmetric", [-3, 2], null),
+    ]);
+  const bare = () => doc([A("a", [-10, 0]), A("b", [0, 0])]);
+  for (const make of [drawn, bare]) {
+    // Out and back to where it began.
+    let c = controller(make(), "pen");
+    gesture(c, [0, 0], [4, 4], [0, 0]);
+    loads(c, "pulled out and back");
+    assert.deepEqual(c.state.doc, make());
+    assert.equal(c.state.pen.pending, null);
+    // Out and let go: it waits for the next point.
+    c = controller(make(), "pen");
+    gesture(c, [0, 0], [4, 4]);
+    loads(c, "pulled out");
+    assert.deepEqual(c.state.doc, make(), "the drawn segment changed");
+    vec(c.state.pen.pending, [4, 4]);
+    gesture(c, [10, -5]);
+    loads(c, "drawn on");
+    vec(at(c.state.doc, "b").out, [4, 4]);
+    assert.deepEqual(at(c.state.doc, "b").in, at(make(), "b").in);
+  }
+  // From an automatic end the handle pulled is the one used.
+  const c = controller(
+    auto([
+      [-10, 0],
+      [0, 0],
+    ]),
+    "pen",
+  );
+  const was = at(c.state.doc, "n1").in;
+  gesture(c, [0, 0], [0, 4]);
+  gesture(c, [10, 5]);
+  loads(c, "from an automatic end");
+  vec(at(c.state.doc, "n1").out, [0, 4]);
+  vec(at(c.state.doc, "n1").in, was);
+}
+// Taking an inserted point out again obeys the same rules as any deletion.
+{
+  // Closed after the insertion.
+  const c = controller(doc([A("a", [0, 0]), A("b", [10, 0])]), "insert");
+  gesture(c, [5, 0]);
+  const born = c.state.anchors[0];
+  c.setTool("pen");
+  gesture(c, [10, 0]);
+  gesture(c, [5, 8]);
+  gesture(c, [0, 0]);
+  assert.equal(c.state.doc.paths[0].closed, true);
+  c.setTool("direct");
+  c.deleteAnchors([c.state.doc.paths[0].anchors.at(-1).id]);
+  assert.equal(c.state.doc.paths[0].anchors.length, 3);
+  c.deleteAnchors([born]);
+  assert.equal(c.state.doc.paths[0].anchors.length, 3, "two points, closed");
+  assert(c.error);
+  loads(c, "closed, then the inserted point deleted");
+}
+{
+  const loop = doc([A("a", [0, 0]), A("b", [10, 0]), A("c", [5, 8])], true);
+  const out = O.insertAt(loop, "p1", 0, 0.5),
+    three = O.deleteAnchors(out.doc, ["c"]).doc;
+  const r = O.deleteAnchors(three, [out.id], { [out.id]: out.born });
+  assert(r.error && r.doc === three, "a closed path left with two points");
+}
+// A record gone stale is not used: automatic neighbours that moved since.
+{
+  const before = auto([
+    [0, 0],
+    [10, 5],
+    [20, 0],
+    [30, 8],
+  ]);
+  const out = O.insertAt(before, "p1", 1, 0.5),
+    moved = O.moveAnchors(out.doc, ["n0"], [0, 6]);
+  const r = O.deleteAnchors(moved, [out.id], { [out.id]: out.born });
+  assert.equal(r.error, undefined);
+  M.validate(r.doc);
+}
+// Whatever makes a change, a draft that would not load is not taken.
+{
+  const c = controller(doc([A("a", [0, 0]), A("b", [10, 0])]), "direct");
+  const good = c.state.doc,
+    steps = c.history.past.length;
+  assert.equal(c.commit(doc([A("a", [0, 0]), A("b", [10, 0])], true)), false);
+  assert.equal(c.state.doc, good);
+  assert.equal(c.history.past.length, steps);
+  assert(c.error && /paths\[0\]/.test(c.message));
+  // A held arrow that walks out of range stops at the edge.
+  const edge = controller(
+    doc([A("a", [99999.85, 0]), A("b", [99990, 0])]),
+    "direct",
+  );
+  edge.history.now = { ...edge.state, anchors: ["a"] };
+  edge.nudge([0.1, 0], false);
+  edge.nudge([0.1, 0], true);
+  loads(edge, "arrow keys");
+  near(at(edge.state.doc, "a").p[0], 99999.95);
+  assert(edge.error);
+}
+// Handles too small to have a direction, and places off any map.
+for (const [where, spoil] of [
+  ["paths[0].anchors[1].in", (x) => (x.in = [1e-13, 0])],
+  ["paths[0].anchors[1].p", (x) => (x.p = [1e7, 0])],
+  ["paths[0].anchors[1].out", (x) => (x.out = [0, -3e8])],
+]) {
+  const d = doc([
+    A("a", [0, 0]),
+    A("b", [10, 0], "broken", [-1, 0], [1, 0]),
+    A("c", [20, 0]),
+  ]);
+  spoil(d.paths[0].anchors[1]);
+  assert.throws(
+    () => M.validate(d),
+    (e) => e.message.startsWith(where + "："),
+    where,
+  );
 }
 
 console.log("road anchors ok", { "largest split deviation (m)": worst });

@@ -25,6 +25,7 @@ import {
   reconcile,
   refit,
   trim,
+  validate,
   type Anchor,
   type Doc,
   type Mode,
@@ -153,10 +154,14 @@ export function moveAnchors(doc: Doc, ids: Iterable<string>, by: Vec): Doc {
   return changed ? { ...doc, paths } : doc;
 }
 
-/** Why a document may not be committed, if it may not. */
+/** Why a document may not be committed, if it may not: nothing is taken that
+ * could not be loaded again. */
 export function fault(doc: Doc): string | undefined {
-  for (const path of doc.paths)
-    if (crowded(path) >= 0) return `相鄰錨點距離小於 ${CLOSEST} 公尺`;
+  try {
+    validate(doc);
+  } catch (e: any) {
+    return e.message;
+  }
 }
 
 export function removePaths(doc: Doc, ids: string[]): Doc {
@@ -259,7 +264,16 @@ function restore(doc: Doc, id: string, born?: Born): Doc | undefined {
   anchors[i] = born.before[0];
   anchors[j] = born.before[1];
   anchors.splice(index, 1);
-  return replacePath(doc, { ...path, anchors });
+  const back = { ...path, anchors };
+  // The record holds only while what it gives back is still sound: enough
+  // points for the path as it now is, and automatic handles that still agree
+  // with neighbours that may have moved. Else the general rule applies.
+  try {
+    validate({ ...doc, paths: [back] });
+  } catch {
+    return;
+  }
+  return replacePath(doc, back);
 }
 
 /** Deletes anchors. All are checked first: if any path would be left with too
@@ -392,6 +406,14 @@ export function startPath(doc: Doc, first: Laid, second: Laid) {
   };
 }
 
+/** The end drawn on from, given the handle waiting there. Only the side that
+ * was not drawn yet changes; an automatic end holds it instead of its own. */
+const carried = (a: Anchor, fwd: Side, pending: Vec | null): Anchor => ({
+  ...a,
+  mode: pending && a.mode === "auto" ? "smooth" : a.mode,
+  [fwd]: nonZero(pending),
+});
+
 /** Adds a point at the end of an open path, or before its start, which keeps
  * the direction the path already has. `pending` is the handle waiting at the
  * end being drawn from. */
@@ -418,7 +440,7 @@ export function extend(
   made[bwd] = nonZero(behind(point));
   if (made[bwd]) made.mode = laidMode(point);
   const anchors = path.anchors.slice();
-  anchors[end] = { ...old, [fwd]: nonZero(pending) };
+  anchors[end] = carried(old, fwd, pending);
   if (atStart) anchors.unshift(made);
   else anchors.push(made);
   let next: Path = { ...path, anchors };
@@ -427,27 +449,6 @@ export function extend(
   next = refit(next, new Set([old.id]));
   next = setAnchor(next, k, reconcile(next.anchors[k], next, k));
   return { doc: replacePath(doc, next), id: made.id };
-}
-
-/** Gives an open end the handles pulled from it when drawing goes on. */
-export function pullEnd(
-  doc: Doc,
-  pathId: string,
-  atStart: boolean,
-  drag: Vec,
-): Doc {
-  const path = doc.paths.find((p) => p.id === pathId)!,
-    end = atStart ? 0 : path.anchors.length - 1,
-    bwd: Side = atStart ? "out" : "in",
-    old = path.anchors[end];
-  return replacePath(
-    doc,
-    setAnchor(path, end, {
-      ...old,
-      [bwd]: nonZero(mul(drag, -1)),
-      mode: "symmetric",
-    }),
-  );
 }
 
 /** Joins an open path's two ends. `atStart` says which end is being drawn
@@ -467,7 +468,7 @@ export function closePath(
     end = atStart ? 0 : n - 1,
     far = atStart ? n - 1 : 0;
   const anchors = path.anchors.slice();
-  anchors[end] = { ...anchors[end], [fwd]: nonZero(pending) };
+  anchors[end] = carried(anchors[end], fwd, pending);
   // A first point pulled out as smooth kept only the side that led anywhere;
   // the other, its mirror, is given back as the path closes onto it.
   const first = anchors[far];

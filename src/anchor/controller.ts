@@ -49,7 +49,13 @@ type Intent =
     }
   | { k: "pen"; at: Vec; mirror: Vec | null; laid?: O.Laid }
   | { k: "close"; at: Vec; mirror: Vec | null; anchor: string }
-  | { k: "resume"; path: string; atStart: boolean; anchor: string }
+  | {
+      k: "resume";
+      path: string;
+      atStart: boolean;
+      anchor: string;
+      v?: Vec | null;
+    }
   | { k: "convert"; id: string };
 export type Drag = {
   start: Vec;
@@ -120,7 +126,7 @@ export class Controller {
     }
     const why = O.fault(doc);
     if (why) {
-      this.say(why, true);
+      this.say(`無法套用。${why}`, true);
       return false;
     }
     this.history = H.commit(this.history, { ...this.state, ...values, doc });
@@ -491,8 +497,9 @@ export class Controller {
           this.pulled(i, by, mods, i.at),
         ) ?? base;
     } else if (i.k === "resume") {
+      // Only the handle waiting at the end is pulled: what is drawn stays.
       const v = mods.shift ? constrain(by) : by;
-      this.preview = O.pullEnd(base, i.path, i.atStart, v);
+      i.v = len(v) * this.view.scale < 2 ? null : v;
     } else if (i.k === "convert") {
       this.preview = this.converted(base, i.id, by, mods);
     }
@@ -589,21 +596,14 @@ export class Controller {
         this.commit(made, { pen: null, anchors: [i.anchor], paths: [] });
       else this.say("無法閉合：相鄰錨點太近", true);
     } else if (i.k === "resume") {
-      const v = mods.shift
-        ? constrain(mul(sub(s, drag.start), 1 / this.view.scale))
-        : mul(sub(s, drag.start), 1 / this.view.scale);
       const same =
         this.state.pen?.path === i.path && this.state.pen.atStart === i.atStart;
       const pen: PenState = {
         path: i.path,
         atStart: i.atStart,
-        pending: moved ? v : same ? this.state.pen!.pending : null,
+        pending: moved ? (i.v ?? null) : same ? this.state.pen!.pending : null,
       };
-      this.commit(moved ? next! : drag.base, {
-        pen,
-        anchors: [i.anchor],
-        paths: [],
-      });
+      this.choose({ pen, anchors: [i.anchor], paths: [] });
     } else if (i.k === "convert") {
       if (moved) this.commit(next!);
       else this.commit(O.setMode(drag.base, i.id, "corner"));
@@ -746,7 +746,7 @@ export class Controller {
     if (doc === this.state.doc) return;
     if (repeat && this.nudging) {
       const why = O.fault(doc);
-      if (why) return this.say(why, true);
+      if (why) return this.say(`無法套用。${why}`, true);
       this.choose({ doc });
       this.history = { ...this.history, next: [] };
     } else if (this.commit(doc)) this.nudging = true;

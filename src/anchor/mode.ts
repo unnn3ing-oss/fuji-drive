@@ -374,6 +374,10 @@ export async function run() {
   function drawPen() {
     const end = c.penEnd(),
       drag = c.drag;
+    if (drag?.intent.k === "resume" && drag.moved && drag.intent.v) {
+      const a = M.locate(drag.base, drag.intent.anchor)?.anchor;
+      if (a) handles(a.p, [drag.intent.v]);
+    }
     if (c.first) {
       square(screen(c.first.p), true);
       handles(c.first.p, [c.first.drag]);
