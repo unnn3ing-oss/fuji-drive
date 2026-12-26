@@ -381,8 +381,10 @@ export function markings(
     );
   }
   function post(face: Face, i: number, direction: number) {
-    // Keep clear of the utility poles, which stand every twelfth point.
-    if (Math.min(wrap(i) % 12, 12 - (wrap(i) % 12)) < 2) i += 3 * direction;
+    // Keep clear of the utility poles, which stand every twelfth point of the
+    // line as it was first paced.
+    const beat = path.beat?.[wrap(i)] ?? wrap(i);
+    if (Math.min(beat % 12, 12 - (beat % 12)) < 2) i += 3 * direction;
     const row = path.survey?.rows[wrap(i)];
     let p = at(i, direction, 4.45);
     if (row && inSurvey(path, i)) {

@@ -1,0 +1,609 @@
+// The road anchor draft without a browser: curves, inserting and deleting,
+// handle modes, dragging the curve, the JSON form (G01-G05, D01).
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+registerHooks({
+  resolve: (name, context, next) =>
+    next(/^\.{1,2}\/[a-z0-9/]+$/i.test(name) ? name + ".ts" : name, context),
+});
+const G = await import("../src/anchor/geometry.ts");
+const M = await import("../src/anchor/model.ts");
+const O = await import("../src/anchor/ops.ts");
+const { findSnap } = await import("../src/anchor/snap.ts");
+const { Controller } = await import("../src/anchor/controller.ts");
+
+const near = (a, b, by = 1e-6) => assert(Math.abs(a - b) <= by, `${a} != ${b}`);
+const vec = (a, b, by = 1e-6) => {
+  assert(a && b, `${a} / ${b}`);
+  near(a[0], b[0], by);
+  near(a[1], b[1], by);
+};
+const doc = (anchors, closed = false) => ({
+  ...M.empty(),
+  paths: [{ id: "p1", closed, anchors }],
+});
+const A = (id, p, mode = "corner", i = null, o = null) => ({
+  id,
+  p,
+  in: i,
+  out: o,
+  mode,
+});
+const at = (d, id) => M.locate(d, id).anchor;
+const finite = (d) =>
+  assert(
+    !/null,null|NaN|Infinity/.test(JSON.stringify(d.paths)) &&
+      M.anchorsOf(d).every((a) =>
+        [a.p, a.in ?? [0, 0], a.out ?? [0, 0]].flat().every(Number.isFinite),
+      ),
+  );
+const cubic = (d, seg) => G.controls(...M.ends(d.paths[0], seg));
+
+// --- G01: the sample bend split in the middle ------------------------------
+const bend = M.sample();
+assert.deepEqual(M.validate(bend), bend);
+const one = O.insertAt(bend, "bend", 0, 0.5);
+{
+  const [a, s, b] = one.doc.paths[0].anchors;
+  vec(s.p, [5, 7.5]);
+  vec(a.out, [0, 5]);
+  vec(s.in, [-2.5, 0]);
+  vec(s.out, [2.5, 0]);
+  vec(b.in, [0, 5]);
+  // What the specification writes as B.in=(0,5) after the split.
+  assert.equal(a.in, null);
+  assert.equal(b.out, null);
+}
+
+// --- G02: the two pieces are the old curve --------------------------------
+/** Largest distance between segment `seg` of `before` and its two halves. */
+function deviation(before, after, seg, t) {
+  const c = cubic(before, seg),
+    l = cubic(after, seg),
+    r = cubic(after, seg + 1);
+  let most = 0;
+  for (let k = 0; k <= 1000; k++) {
+    const u = k / 1000,
+      q = u <= t ? G.pointAt(l, u / t) : G.pointAt(r, (u - t) / (1 - t));
+    most = Math.max(most, G.dist(G.pointAt(c, u), q));
+  }
+  return most;
+}
+const auto = (anchors, closed) => {
+  const d = doc(
+    anchors.map((p, i) => A(`n${i}`, p, "auto")),
+    closed,
+  );
+  d.paths[0] = M.refit(d.paths[0], new Set(anchors.map((_, i) => `n${i}`)));
+  return d;
+};
+const cases = {
+  bend: [bend, 0, "bend"],
+  closingSegment: [
+    doc(
+      [
+        A("a", [0, 0], "broken", [-4, 3], [3, -2]),
+        A("b", [10, 0], "broken", [-3, -3], [2, 4]),
+        A("c", [8, 9], "broken", [5, 1], [-6, 2]),
+      ],
+      true,
+    ),
+    2,
+    "p1",
+  ],
+  oneHandle: [
+    doc([A("a", [0, 0], "broken", null, [3, 8]), A("b", [10, 0])]),
+    0,
+    "p1",
+  ],
+  straight: [doc([A("a", [0, 0]), A("b", [10, 4])]), 0, "p1"],
+  auto: [
+    auto([
+      [0, 0],
+      [5, 4],
+      [12, 1],
+      [20, 8],
+      [24, 2],
+    ]),
+    2,
+    "p1",
+  ],
+  symmetric: [
+    doc([
+      A("a", [0, 0], "broken", null, [2, 2]),
+      A("b", [10, 0], "symmetric", [-3, 2], [3, -2]),
+      A("c", [20, 5], "symmetric", [-4, -1], [4, 1]),
+      A("d", [28, 0], "broken", [-2, 2], null),
+    ]),
+    1,
+    "p1",
+  ],
+};
+let worst = 0;
+for (const [name, [before, seg, path]] of Object.entries(cases)) {
+  M.validate(before);
+  for (const t of [0.1, 0.37, 0.5, 0.9]) {
+    const { doc: after, id } = O.insertAt(before, path, seg, t);
+    const d = deviation(before, after, seg, t);
+    worst = Math.max(worst, d);
+    assert(d <= 1e-6, `${name} at ${t}: ${d}`);
+    M.validate(after);
+    assert.equal(at(after, id).id, id);
+    // Every other segment is as it was.
+    const n = M.segments(before.paths[0]);
+    for (let k = 0; k < n; k++)
+      if (k !== seg)
+        assert.deepEqual(
+          cubic(after, k < seg ? k : k + 1),
+          cubic(before, k),
+          `${name}: neighbouring segment ${k}`,
+        );
+  }
+}
+// A new point on the closing segment goes to the end of the list.
+{
+  const [d, seg] = cases.closingSegment;
+  const out = O.insertAt(d, "p1", seg, 0.5);
+  assert.equal(out.doc.paths[0].anchors.at(-1).id, out.id);
+}
+// A straight segment stays straight, the new point without handles.
+{
+  const out = O.insertAt(cases.straight[0], "p1", 0, 0.37);
+  assert.deepEqual(
+    [at(out.doc, out.id).in, at(out.doc, out.id).mode],
+    [null, "corner"],
+  );
+}
+
+// --- G03: insert then delete ------------------------------------------------
+for (const [name, [before, seg, path]] of Object.entries(cases)) {
+  const out = O.insertAt(before, path, seg, 0.37),
+    born = { [out.id]: out.born };
+  const back = O.deleteAnchors(out.doc, [out.id], born);
+  assert.deepEqual(back.doc, before, `${name}: exact restore`);
+  // Changed since: the general rule.
+  const moved = O.moveAnchors(out.doc, [out.id], [1, 1]);
+  const general = O.deleteAnchors(moved, [out.id], born);
+  assert.equal(general.error, undefined);
+  // (A straight segment has no handles to remember: it comes back whole.)
+  if (name !== "straight") assert.notDeepEqual(general.doc, before, name);
+  assert.equal(M.anchorsOf(general.doc).length, M.anchorsOf(before).length);
+  M.validate(general.doc);
+  // Without the record (after a reload) also the general rule.
+  assert.equal(
+    M.anchorsOf(O.deleteAnchors(out.doc, [out.id]).doc).length,
+    M.anchorsOf(before).length,
+  );
+}
+for (const d of [bend, cases.closingSegment[0]]) {
+  const refused = O.deleteAnchors(d, [d.paths[0].anchors[0].id]);
+  assert.equal(refused.doc, d);
+  assert(refused.error);
+}
+{
+  // A batch is all or nothing.
+  const d = {
+    ...M.empty(),
+    paths: [...cases.auto[0].paths, { ...bend.paths[0], id: "bend" }],
+  };
+  const r = O.deleteAnchors(d, ["n1", "a"]);
+  assert(r.error && r.doc === d);
+  // Survivors keep their outer handles, automatic ones are refitted.
+  const gone = O.deleteAnchors(cases.symmetric[0], ["b"]).doc.paths[0];
+  assert.deepEqual(gone.anchors[0].out, [2, 2]);
+  assert.deepEqual(gone.anchors[1].out, [4, 1]);
+  const refit = O.deleteAnchors(cases.auto[0], ["n2"]).doc;
+  M.validate(refit);
+}
+
+// --- G04: handle modes ------------------------------------------------------
+const three = (mode, i = [-3, 0], o = [5, 0]) =>
+  doc([A("a", [0, 0]), A("b", [10, 0], mode, i, o), A("c", [20, 0])]);
+{
+  let d = O.setHandle(three("smooth"), "b", "out", [0, 4]);
+  vec(at(d, "b").in, [0, -3]);
+  vec(at(d, "b").out, [0, 4]);
+  d = O.setHandle(d, "b", "in", [2, 2]);
+  near(G.len(at(d, "b").out), 4);
+  near(G.len(G.add(G.unit(at(d, "b").in), G.unit(at(d, "b").out))), 0);
+  d = O.setHandle(three("symmetric", [-5, 0]), "b", "in", [1, 2]);
+  vec(at(d, "b").out, [-1, -2]);
+  // Unlinked, the other side stays.
+  d = O.setHandle(three("smooth"), "b", "out", [1, 1], true);
+  assert.deepEqual([at(d, "b").in, at(d, "b").mode], [[-3, 0], "broken"]);
+  // Zero: that side is taken away; both gone is a corner.
+  d = O.setHandle(three("smooth"), "b", "out", [0, 0]);
+  assert.deepEqual(
+    [at(d, "b").out, at(d, "b").in, at(d, "b").mode],
+    [null, [-3, 0], "broken"],
+  );
+  finite(d);
+  d = O.setHandle(d, "b", "in", [0, 0]);
+  assert.equal(at(d, "b").mode, "corner");
+  // Dragging an automatic handle holds it as smooth, or broken if unlinked.
+  const fitted = auto([
+    [0, 0],
+    [10, 5],
+    [20, 0],
+  ]);
+  assert.equal(
+    at(O.setHandle(fitted, "n1", "out", [3, 3]), "n1").mode,
+    "smooth",
+  );
+  assert.equal(
+    at(O.setHandle(fitted, "n1", "out", [3, 3], true), "n1").mode,
+    "broken",
+  );
+  // Automatic: a third of each chord along the line past the neighbours; a
+  // path that folds back, and very short lines, give no NaN.
+  vec(at(fitted, "n1").out, [Math.hypot(10, 5) / 3, 0]);
+  vec(at(fitted, "n0").out, [10 / 3, 5 / 3]);
+  assert.equal(at(fitted, "n0").in, null);
+  const fold = auto([
+    [0, 0],
+    [10, 0],
+    [0, 0],
+  ]);
+  finite(fold);
+  vec(at(fold, "n1").out, [-10 / 3, 0]);
+  const tiny = auto(
+    [
+      [0, 0],
+      [0.0011, 0],
+      [0.0011, 0.0011],
+    ],
+    true,
+  );
+  finite(tiny);
+  M.validate(tiny);
+  // From a corner: smooth takes the automatic values, symmetric the shorter.
+  const corner = doc([A("a", [0, 0]), A("b", [10, 0]), A("c", [10, 30])]);
+  const s = at(O.setMode(corner, "b", "smooth"), "b");
+  near(G.len(s.in), 10 / 3);
+  near(G.len(s.out), 10);
+  const y = at(O.setMode(corner, "b", "symmetric"), "b");
+  near(G.len(y.in), 10 / 3);
+  near(G.len(y.out), 10 / 3);
+  // The side last worked on keeps its direction, else the out side.
+  const mixed = doc([
+    A("a", [0, 0]),
+    A("b", [10, 0], "broken", [-2, 0], [0, 4]),
+    A("c", [20, 0]),
+  ]);
+  vec(at(O.setMode(mixed, "b", "smooth"), "b").in, [0, -2]);
+  vec(at(O.setMode(mixed, "b", "smooth", "in"), "b").out, [4, 0]);
+  // An open end only ever has its one side.
+  const end = at(O.setMode(corner, "a", "symmetric"), "a");
+  assert(!end.in && end.out);
+  for (const mode of M.MODES) {
+    const made = O.setMode(mixed, "b", mode);
+    finite(made);
+    M.validate(made);
+  }
+}
+
+// --- G05: dragging the curve, drawing on from the start --------------------
+for (const [name, [before, seg, path]] of Object.entries(cases)) {
+  const t = G.halfway(cubic(before, seg)),
+    was = G.pointAt(cubic(before, seg), t);
+  const after = O.dragSegment(before, path, seg, t, [2, 3]);
+  vec(G.pointAt(cubic(after, seg), t), G.add(was, [2, 3]));
+  const n = before.paths[0].anchors.length;
+  for (const [k, side] of [
+    [seg, "in"],
+    [(seg + 1) % n, "out"],
+  ]) {
+    const x = before.paths[0].anchors[k],
+      y = after.paths[0].anchors[k];
+    assert.deepEqual(y.p, x.p, name);
+    assert.deepEqual(y[side], x[side], `${name}: outer side`);
+    assert.equal(y.mode, "broken");
+  }
+  for (let k = 0; k < M.segments(before.paths[0]); k++)
+    if (k !== seg) assert.deepEqual(cubic(after, k), cubic(before, k), name);
+  M.validate(after);
+}
+assert.equal(O.dragSegment(bend, "bend", 0, 0.04, [1, 1]), bend);
+assert.equal(O.dragSegment(bend, "bend", 0, 0.96, [1, 1]), bend);
+{
+  let d = O.startPath(
+    M.empty(),
+    { p: [0, 0], drag: null },
+    { p: [10, 0], drag: null },
+  );
+  const [first, second] = d.doc.paths[0].anchors.map((a) => a.id);
+  const added = O.extend(d.doc, d.path, true, null, {
+    p: [-10, 0],
+    drag: [-2, 0],
+  });
+  assert.deepEqual(
+    added.doc.paths[0].anchors.map((a) => a.id),
+    [added.id, first, second],
+    "drawing on from the start keeps the direction",
+  );
+  // The handle pulled that way is the new start's way onward, reversed.
+  vec(at(added.doc, added.id).out, [2, 0]);
+  M.validate(added.doc);
+}
+
+// --- Picking and crossing ---------------------------------------------------
+{
+  const c = cubic(bend, 0);
+  const n = G.nearest(c, [5, 9], 0.01);
+  vec(n.p, [5, 7.5], 1e-6);
+  near(n.t, 0.5, 1e-6);
+  near(G.halfway(c), 0.5, 1e-9);
+  const line = G.controls({ p: [5, -5], out: null }, { p: [5, 20], in: null });
+  const hit = G.intersections(c, line, 0.01);
+  assert.equal(hit.length, 1);
+  vec(hit[0], [5, 7.5]);
+  assert.equal(G.intersections(line, line, 0.01).length, 0);
+  // A segment of no length is measured as a point.
+  near(
+    G.nearest(G.controls(...[A("a", [1, 1]), A("b", [1, 1])]), [4, 5], 0.01).d,
+    5,
+  );
+}
+
+// --- D01: the JSON form -------------------------------------------------------
+{
+  const d = {
+    ...M.empty(),
+    note: "kept",
+    paths: [
+      ...cases.symmetric[0].paths,
+      { ...cases.closingSegment[0].paths[0], id: "loop" },
+    ].map((p, i) => ({
+      ...p,
+      anchors: p.anchors.map((a) => ({ ...a, id: `${i}-${a.id}` })),
+    })),
+  };
+  d.paths[0].anchors[0].tag = 7;
+  const back = M.parse(M.serialise(d));
+  assert.deepEqual(back, d);
+  assert.equal(M.serialise(back), M.serialise(d));
+  for (const [where, spoil] of [
+    ["schemaVersion", (x) => (x.schemaVersion = 2)],
+    ["units", (x) => (x.units = "ft")],
+    ["plane", (x) => (x.plane = "XY")],
+    ["paths[1].id", (x) => (x.paths[1].id = x.paths[0].id)],
+    [
+      "paths[1].anchors[0].id",
+      (x) => (x.paths[1].anchors[0].id = x.paths[0].anchors[0].id),
+    ],
+    ["paths[0].anchors[1].p", (x) => (x.paths[0].anchors[1].p = [1])],
+    ["paths[0].anchors[1].in", (x) => (x.paths[0].anchors[1].in = [1, null])],
+    ["paths[0].anchors[1].out", (x) => (x.paths[0].anchors[1].out = [0, 0])],
+    ["paths[0].anchors[0].in", (x) => (x.paths[0].anchors[0].in = [1, 0])],
+    ["paths[0].anchors[1].mode", (x) => (x.paths[0].anchors[1].mode = "bent")],
+    ["paths[0].anchors[1]", (x) => (x.paths[0].anchors[1].mode = "corner")],
+    ["paths[0].anchors[1]", (x) => (x.paths[0].anchors[1].out = [9, 9])],
+    ["paths[1].anchors", (x) => x.paths[1].anchors.splice(2)],
+    ["paths[0].anchors", (x) => x.paths[0].anchors.splice(1)],
+    ["paths[0].anchors[0]", (x) => (x.paths[0].anchors[1].p = [0, 0.0001])],
+  ]) {
+    const x = structuredClone(d);
+    spoil(x);
+    assert.throws(
+      () => M.validate(x),
+      (e) => e.message.startsWith(where + "："),
+      where,
+    );
+  }
+  assert.throws(() => M.parse("{ broken"), /JSON 格式錯誤/);
+
+  const store = new Map();
+  const storage = {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, v),
+    removeItem: (k) => store.delete(k),
+  };
+  assert.deepEqual(M.readDraft(storage), {});
+  M.saveDraft(storage, { doc: d, exported: "x" });
+  assert.deepEqual(M.readDraft(storage).saved, { doc: d, exported: "x" });
+  store.set(M.DRAFT_KEY, "{ broken");
+  assert(M.readDraft(storage).error);
+}
+
+// Copies have ids of their own and leave the original alone.
+{
+  const d = cases.symmetric[0];
+  const { doc: two, ids } = O.duplicate(d, ["p1"]);
+  assert.equal(two.paths.length, 2);
+  assert.equal(two.paths[0], d.paths[0]);
+  assert.equal(ids[0], two.paths[1].id);
+  M.validate(two);
+}
+
+// --- Snapping: the order of what takes hold, and letting go (I05) ------------
+{
+  const path = (id, anchors) => ({ id, closed: false, anchors });
+  const d = {
+    ...M.empty(),
+    paths: [
+      path("h", [A("h0", [-20, 0]), A("h1", [0, 0]), A("h2", [20, 0])]),
+      path("v", [A("v0", [6, -7]), A("v1", [6, 7])]),
+    ],
+  };
+  const free = {
+    scale: 10,
+    grid: true,
+    moving: new Set(),
+    origin: null,
+    held: null,
+  };
+  const snap = (p, o = {}) => findSnap(d, p, { ...free, ...o });
+  const is = (s, kind, p) => {
+    assert.equal(s?.kind, kind, JSON.stringify(s));
+    vec(s.p, p);
+  };
+  is(snap([-19.8, 0.3]), "end", [-20, 0]);
+  is(snap([0.2, 0.3]), "anchor", [0, 0]);
+  is(snap([6.2, 0.3]), "cross", [6, 0]);
+  is(snap([-10.2, 0.3]), "middle", [-10, 0]);
+  is(snap([-4, 0.3]), "path", [-4, 0]);
+  // Level with a point, away from any line.
+  is(snap([-19.7, 5.2]), "align", [-20, 5.2]);
+  is(snap([13.9, 4.1]), "grid", [14, 4]);
+  assert.equal(snap([13.9, 4.1], { grid: false }), null);
+  // Nothing of what is being moved, nor its segments.
+  const moving = new Set(["h1"]);
+  // (Level with the points still there, but no longer "on the path".)
+  is(snap([-4, 0.3], { grid: false, moving }), "align", [-4, 0]);
+  is(snap([0.2, 0.3], { grid: false, moving }), "align", [0.2, 0]);
+  // In at 7 px, held at 10, let go at 13.
+  const diagonal = (px) => [-20 - px / 10 / Math.SQRT2, -px / 10 / Math.SQRT2];
+  const o = { grid: false };
+  const held = snap(diagonal(7), o);
+  is(held, "end", [-20, 0]);
+  assert.equal(snap(diagonal(10), o), null);
+  is(snap(diagonal(10), { ...o, held }), "end", [-20, 0]);
+  assert.equal(snap(diagonal(13), { ...o, held }), null);
+  // Held to 45°: only places on the ray; alignment meets the ray.
+  const origin = [-30, -10];
+  const s = snap([-19.9, 0.1], { grid: false, origin });
+  assert(s);
+  near(s.p[0] - origin[0], s.p[1] - origin[1], 1e-6);
+  const off = snap([-19.6, -1.9], { grid: false, origin: [-30, -1.9] });
+  is(off, "align", [-20, -1.9]);
+}
+
+// --- Nothing may be committed that could not be loaded again -----------------
+const none = { shift: false, alt: false };
+const controller = (d, tool) => {
+  const c = new Controller(d);
+  c.view = { cx: 0, cz: 0, scale: 10 };
+  c.size = [800, 600];
+  c.snapOn = false;
+  c.setTool(tool);
+  return c;
+};
+const loads = (c, why) =>
+  assert.doesNotThrow(() => M.parse(M.serialise(c.state.doc)), why);
+const gesture = (c, from, ...through) => {
+  c.down(c.screen(from), none);
+  for (const p of through) c.move(c.screen(p), none);
+  c.up(c.screen(through.at(-1) ?? from), none);
+};
+// A handle pulled from an open end leaves what is drawn alone, however it ends.
+{
+  const drawn = () =>
+    doc([
+      A("a", [-10, 0], "broken", null, [3, 3]),
+      A("b", [0, 0], "symmetric", [-3, 2], null),
+    ]);
+  const bare = () => doc([A("a", [-10, 0]), A("b", [0, 0])]);
+  for (const make of [drawn, bare]) {
+    // Out and back to where it began.
+    let c = controller(make(), "pen");
+    gesture(c, [0, 0], [4, 4], [0, 0]);
+    loads(c, "pulled out and back");
+    assert.deepEqual(c.state.doc, make());
+    assert.equal(c.state.pen.pending, null);
+    // Out and let go: it waits for the next point.
+    c = controller(make(), "pen");
+    gesture(c, [0, 0], [4, 4]);
+    loads(c, "pulled out");
+    assert.deepEqual(c.state.doc, make(), "the drawn segment changed");
+    vec(c.state.pen.pending, [4, 4]);
+    gesture(c, [10, -5]);
+    loads(c, "drawn on");
+    vec(at(c.state.doc, "b").out, [4, 4]);
+    assert.deepEqual(at(c.state.doc, "b").in, at(make(), "b").in);
+  }
+  // From an automatic end the handle pulled is the one used.
+  const c = controller(
+    auto([
+      [-10, 0],
+      [0, 0],
+    ]),
+    "pen",
+  );
+  const was = at(c.state.doc, "n1").in;
+  gesture(c, [0, 0], [0, 4]);
+  gesture(c, [10, 5]);
+  loads(c, "from an automatic end");
+  vec(at(c.state.doc, "n1").out, [0, 4]);
+  vec(at(c.state.doc, "n1").in, was);
+}
+// Taking an inserted point out again obeys the same rules as any deletion.
+{
+  // Closed after the insertion.
+  const c = controller(doc([A("a", [0, 0]), A("b", [10, 0])]), "insert");
+  gesture(c, [5, 0]);
+  const born = c.state.anchors[0];
+  c.setTool("pen");
+  gesture(c, [10, 0]);
+  gesture(c, [5, 8]);
+  gesture(c, [0, 0]);
+  assert.equal(c.state.doc.paths[0].closed, true);
+  c.setTool("direct");
+  c.deleteAnchors([c.state.doc.paths[0].anchors.at(-1).id]);
+  assert.equal(c.state.doc.paths[0].anchors.length, 3);
+  c.deleteAnchors([born]);
+  assert.equal(c.state.doc.paths[0].anchors.length, 3, "two points, closed");
+  assert(c.error);
+  loads(c, "closed, then the inserted point deleted");
+}
+{
+  const loop = doc([A("a", [0, 0]), A("b", [10, 0]), A("c", [5, 8])], true);
+  const out = O.insertAt(loop, "p1", 0, 0.5),
+    three = O.deleteAnchors(out.doc, ["c"]).doc;
+  const r = O.deleteAnchors(three, [out.id], { [out.id]: out.born });
+  assert(r.error && r.doc === three, "a closed path left with two points");
+}
+// A record gone stale is not used: automatic neighbours that moved since.
+{
+  const before = auto([
+    [0, 0],
+    [10, 5],
+    [20, 0],
+    [30, 8],
+  ]);
+  const out = O.insertAt(before, "p1", 1, 0.5),
+    moved = O.moveAnchors(out.doc, ["n0"], [0, 6]);
+  const r = O.deleteAnchors(moved, [out.id], { [out.id]: out.born });
+  assert.equal(r.error, undefined);
+  M.validate(r.doc);
+}
+// Whatever makes a change, a draft that would not load is not taken.
+{
+  const c = controller(doc([A("a", [0, 0]), A("b", [10, 0])]), "direct");
+  const good = c.state.doc,
+    steps = c.history.past.length;
+  assert.equal(c.commit(doc([A("a", [0, 0]), A("b", [10, 0])], true)), false);
+  assert.equal(c.state.doc, good);
+  assert.equal(c.history.past.length, steps);
+  assert(c.error && /paths\[0\]/.test(c.message));
+  // A held arrow that walks out of range stops at the edge.
+  const edge = controller(
+    doc([A("a", [99999.85, 0]), A("b", [99990, 0])]),
+    "direct",
+  );
+  edge.history.now = { ...edge.state, anchors: ["a"] };
+  edge.nudge([0.1, 0], false);
+  edge.nudge([0.1, 0], true);
+  loads(edge, "arrow keys");
+  near(at(edge.state.doc, "a").p[0], 99999.95);
+  assert(edge.error);
+}
+// Handles too small to have a direction, and places off any map.
+for (const [where, spoil] of [
+  ["paths[0].anchors[1].in", (x) => (x.in = [1e-13, 0])],
+  ["paths[0].anchors[1].p", (x) => (x.p = [1e7, 0])],
+  ["paths[0].anchors[1].out", (x) => (x.out = [0, -3e8])],
+]) {
+  const d = doc([
+    A("a", [0, 0]),
+    A("b", [10, 0], "broken", [-1, 0], [1, 0]),
+    A("c", [20, 0]),
+  ]);
+  spoil(d.paths[0].anchors[1]);
+  assert.throws(
+    () => M.validate(d),
+    (e) => e.message.startsWith(where + "："),
+    where,
+  );
+}
+
+console.log("road anchors ok", { "largest split deviation (m)": worst });

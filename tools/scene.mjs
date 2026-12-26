@@ -46,6 +46,7 @@ export function gameScene() {
     bytes("dem.bin"),
     json("profile.json"),
     bytes("ground.bin"),
+    json("ring-survey.json").stretches,
   );
   const fixed = [...scene.children];
   const traffic = installTraffic(scene, road, 0, new LampField());

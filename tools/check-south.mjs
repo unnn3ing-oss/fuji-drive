@@ -23,7 +23,11 @@ const read = (name) => JSON.parse(readFileSync(name));
 const map = read("public/world.json"),
   profile = read("public/profile.json"),
   scan = read("tools/survey-traces/south-heights.json");
-const { ring, links, centers } = roadNetwork(map, profile);
+const { ring, links, centers } = roadNetwork(
+  map,
+  profile,
+  JSON.parse(readFileSync("public/ring-survey.json")).stretches,
+);
 const span = new CatmullRomCurve3(
   map.bridge.map(([x, z]) => new Vector3(x, 0, z)),
 );

@@ -31,6 +31,11 @@ export type Path = {
   slopes?: Crossfall[];
   northStation?: number; // Route 137, north bridge junction
   survey?: Survey; // stretches laid out from the road scan
+  /** The ring only: see `ringPoints` in elevation.ts. */
+  beat?: number[];
+  rejoin?: number;
+  /** The ring as it ran before it was realigned (elevation.ts). */
+  before?: T.Vector3[];
 };
 
 export const flat = (a: T.Vector3, b: T.Vector3) =>
@@ -187,10 +192,11 @@ export const STOP_LINE = 12; // metres before the junction node
 
 /** Cross section at a plan-distance station, including the closed-ring seam. */
 export function crossSectionAt(path: Path, s: number) {
-  const base = sectionAt(path.sections, s, path.closed)?.crossSection;
-  if (!base) return undefined;
+  const row = sectionAt(path.sections, s, path.closed);
+  if (!row) return undefined;
+  const base = row.crossSection;
   const section =
-    path.northStation === undefined
+    path.northStation === undefined || row.surveyed
       ? base
       : northApproach(base, northDistance(path, s));
   if (!path.slopes) return section;

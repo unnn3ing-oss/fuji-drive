@@ -25,7 +25,11 @@ const { driver } = await import("./drive.mjs");
 const read = (name) => JSON.parse(readFileSync("public/" + name));
 const map = read("world.json"),
   profile = read("profile.json");
-const { ring, links, centers } = roadNetwork(map, profile);
+const { ring, links, centers } = roadNetwork(
+  map,
+  profile,
+  read("ring-survey.json").stretches,
+);
 const span = new CatmullRomCurve3(
   map.bridge.map(([x, z]) => new Vector3(x, 0, z)),
 );
@@ -360,6 +364,12 @@ const routes = {
     from(L.ringB, 30),
   ),
   "ring southbound bypass": route(into(L.throughF, 40), from(L.ringF, 40)),
+  // Where Route 137 parts into two lanes south-west, at the survey's end.
+  "ring south to the bridge lane": route(into(L.ringF, 30), from(L.inF, 45)),
+  "ring south to the bypass lane": route(
+    into(L.ringF, 30),
+    from(L.throughF, 45),
+  ),
   // Through the surveyed stretches in both lanes, joins included.
   ...Object.fromEntries(
     ring.survey.runs.flatMap(({ stretch, from: a, to: b }) =>

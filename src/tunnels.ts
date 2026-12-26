@@ -26,3 +26,5 @@ export const TUNNELS: [number, number][][] = [
     [2016, 1518],
   ],
 ];
+// The 追坂 tunnel on Route 137 is not on the ring: src/oisaka.ts builds it from
+// road-data/oisaka.json, with its own measured heights.

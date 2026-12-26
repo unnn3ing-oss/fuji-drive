@@ -70,6 +70,7 @@ export type RoadSection = {
   structure?: "ground" | "bridge" | "tunnel";
   crossSection: CrossSection;
   evidence: Evidence[];
+  surveyed?: boolean; // measured, so no estimate is laid over it
 };
 
 const { profiles } = legacy;

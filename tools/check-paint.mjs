@@ -1,5 +1,5 @@
-// Paint of the north junction: no solid lines crossing or doubled, no colour
-// over colour, nothing solid or hatched in a lane, guides ending on lines.
+// Paint of the north junction: no solid lines crossing or doubled, nothing left
+// showing under an orange line, nothing solid or hatched in a lane, guides ending on lines.
 import { readFileSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { CatmullRomCurve3, Vector3 } from "three/webgpu";
@@ -170,7 +170,10 @@ const paint = northPaint(paths, node);
 const gap = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
 const near = ([x, z]) => Math.hypot(x - node.x, z - node.z) < 110;
 const white = snapLines(paint.solid, 0.6).map((s) => s.points);
-paint.zones.forEach(({ outline }) => white.push([...outline, outline[0]]));
+// An open zone's missing side is another of the white lines, not a chord here.
+paint.zones.forEach(({ outline, closed }) =>
+  white.push(closed ? [...outline, outline[0]] : outline),
+);
 // The ring's and the bridge's own edge lines, as world.ts and bridgework.ts
 // lay them, their segments chained into lines.
 const run = (segment) => {
@@ -263,31 +266,68 @@ for (let i = 0; i < white.length; i++)
       if (toLine(p, white[j]) < 0.35) fault(`lines ${i} and ${j} touch`, p);
     }
   }
-// The ring's own orange centre line stops where the traced one begins
-// (world.ts).
-const nodeAt = closest(node);
-const ringCentre = [];
-for (let i = nodeAt - 80; i < nodeAt - 7; i++)
-  if (!ringCovered(spans, 0, i))
-    ringCentre.push([i, i + 1].map((k) => [ring.pts[k].x, ring.pts[k].z]));
-// Colour never lies over colour. In the scan a white line runs right along the
-// worn orange one up the north-east arm, and the median's bars start at its
-// edge: they may touch, less the 6 cm the trace can be out.
-for (const orange of [...paint.orange, ...ringCentre])
-  for (const line of white)
-    for (const p of walk(line))
-      if (dist(p, ...orange) < 0.15 + 0.075 - 0.06) fault("white on orange", p);
+// Orange lies on top: what it covers of the white is cut away, the scan's white
+// line along the worn orange one up the north-east arm included.
+{
+  const { buildPaint } = await import("../src/paintdraw.ts");
+  const { paintData } = await import("../src/northpaint.ts");
+  const made = buildPaint(paintData(), () => 0);
+  const triangles = [made.traced, made.faded, made.edge].flatMap((g) => {
+    const p = g.getAttribute("position"),
+      c = g.getAttribute("color");
+    return Array.from({ length: p.count / 3 }, (_, n) => ({
+      t: [0, 1, 2].map((k) => [p.getX(n * 3 + k), p.getZ(n * 3 + k)]),
+      orange: c.getZ(n * 3) < 0.15 && c.getX(n * 3) > 0.6,
+    }));
+  });
+  const [amber, others] = [true, false].map((v) =>
+    triangles.filter((tri) => tri.orange === v),
+  );
+  assert(amber.length > 100 && others.length > 1000, "paint not looked at");
+  const cells = new Map();
+  for (const { t } of amber) {
+    const [xs, zs] = [0, 1].map((c) => t.map((q) => Math.floor(q[c])));
+    for (let i = Math.min(...xs); i <= Math.max(...xs); i++)
+      for (let j = Math.min(...zs); j <= Math.max(...zs); j++) {
+        if (!cells.has(`${i} ${j}`)) cells.set(`${i} ${j}`, []);
+        cells.get(`${i} ${j}`).push(t);
+      }
+  }
+  /** Inside a triangle by more than a millimetre. */
+  const within = (p, t) => {
+    const d = [0, 1, 2].map((i) => {
+      const a = t[i],
+        b = t[(i + 1) % 3];
+      return (
+        ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) /
+        gap(a, b)
+      );
+    });
+    return d.every((v) => v > 1e-3) || d.every((v) => v < -1e-3);
+  };
+  for (const { t } of others) {
+    const n = Math.min(
+      40,
+      Math.ceil(Math.max(...t.map((q, i) => gap(q, t[(i + 1) % 3]))) / 0.05),
+    );
+    for (let i = 0; i <= n; i++)
+      for (let j = 0; i + j <= n; j++) {
+        const p = [0, 1].map(
+          (k) =>
+            t[0][k] +
+            ((t[1][k] - t[0][k]) * i + (t[2][k] - t[0][k]) * j) / (n || 1),
+        );
+        const found = cells.get(`${Math.floor(p[0])} ${Math.floor(p[1])}`);
+        if (found?.some((o) => within(p, o))) fault("white on orange", p);
+      }
+  }
+}
 // The lake walk stays off the ring's carriageway, edge line included.
 for (const p of walk(NORTH.walk.inner, 0.5))
   if (
     Math.min(...ring.pts.map((q) => Math.hypot(q.x - p[0], q.z - p[1]))) < 3.45
   )
     fault("walk on the ring road", p);
-// Hatch blocks stop short of the orange line.
-for (const bar of paint.bars)
-  for (const orange of paint.orange)
-    for (const p of walk(bar, 0.1))
-      if (dist(p, ...orange) < 0.15 + 0.02) fault("bar on orange", p);
 // A guide meets a line at its ends; it does not run along one.
 for (const [k, guide] of paint.guides.entries())
   for (const p of walk(guide))
@@ -351,9 +391,12 @@ for (const lane of lanes) {
 }
 // Guides start and end beside a line or a zone, and keep off hatching. How far
 // short of it the outermost dash stops is measured in the scan, end by end.
+// The two far ends are as the owner moved the lines beside them (decided
+// 2026-12-26): 0.51 m at (1628.8, 541.5) and 1.47 m at (1625.4, 546.8), where
+// the scan measures 0.25 and 1.06.
 const SHORT = [
-  [0.64, 0.25],
-  [1.1, 1.06],
+  [0.64, 0.51],
+  [1.1, 1.47],
 ];
 for (const [k, guide] of paint.guides.entries()) {
   for (const [i, e] of ends(guide).entries()) {

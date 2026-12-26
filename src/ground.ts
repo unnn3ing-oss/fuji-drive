@@ -63,14 +63,26 @@ export function drawnHeight(tiles: Tile[]) {
   };
 }
 
+/**
+ * The places for a tree that the measure below now judges otherwise than when
+ * the woods were grown (v0.5.6), since the ring was realigned by the museum:
+ * cell number times 3 plus the try. tools/check-visual.mjs holds the woods.
+ */
+const REJUDGED = new Set([
+  22879, 31654, 32326, 32327, 33662, 35063, 35064, 35682, 35740, 36356, 36411,
+  36414, 37033, 37091, 38371, 59129, 61828, 65870, 76228, 82210,
+]);
 export function groundGeometry(
   model: GroundModel,
   grid: Profile["grid"],
   bores: T.Vector3[][],
+  // A bore off the ring: the land is left open for it, and only its own trees
+  // go. Those elsewhere are drawn by chance in turn, and must not move.
+  apart: T.Vector3[] = [],
 ) {
   // Bore points near each cell, so most of the map is dismissed at once.
   const beside = new Map<number, Set<T.Vector3[]>>();
-  for (const points of bores)
+  for (const points of [...bores, apart])
     for (const p of points)
       for (let a = -1; a <= 1; a++)
         for (let b = -1; b <= 1; b++) {
@@ -80,10 +92,11 @@ export function groundGeometry(
           beside.get(k)!.add(points);
         }
   /** Beside a tunnel bore, where the tunnel draws its own mountain. */
-  const bored = (x: number, z: number) =>
+  const bored = (x: number, z: number, but?: T.Vector3[]) =>
     [
       ...(beside.get(Math.floor(x / 30) * 100000 + Math.floor(z / 30)) ?? []),
     ].some((points) => {
+      if (points === but) return false;
       let best = 0;
       points.forEach((p, i) => {
         const b = points[best];
@@ -162,6 +175,8 @@ export function groundGeometry(
       x = grid.west + i * unit + s / 2,
       z = grid.north + j * unit + s / 2;
     if (units === 1) return false;
+    if (model.laid.distance(x, z) - s * 0.71 < 6) return true;
+    if (model.tunnel.outside(x, z) - s * 0.71 < 6) return true;
     const near = model.nearest(x, z, 80 + s);
     if (near) {
       // How close the square comes to the road.
@@ -242,12 +257,26 @@ export function groundGeometry(
         const x = grid.west + (i + random()) * size,
           z = grid.north + (j + random()) * size;
         if (random() > 0.35) continue;
-        const near = model.nearest(x, z);
-        if (!near || near.distance < 30 || bored(x, z)) continue;
+        const near = model.nearest(x, z),
+          wooded =
+            !!near &&
+            near.distance >= 30 &&
+            !bored(x, z, apart) &&
+            model.height(x, z, true) - near.y >= 4;
+        // Each tree takes the next of one run of chance, so one place judged
+        // differently would move every tree after it.
+        if (wooded === REJUDGED.has((j * nx + i) * 3 + k)) continue;
         const y = model.height(x, z);
-        if (y - near.y < 4) continue;
         const tall = 4 + random() * 5,
           id = Math.floor(x / TILE) + "," + Math.floor(z / TILE);
+        // None on the interchange or in the tunnel; drawn first, so no other
+        // moves.
+        if (
+          bored(x, z) ||
+          model.laid.distance(x, z) < 3 ||
+          model.tunnel.outside(x, z) < 6
+        )
+          continue;
         if (!trees.has(id)) trees.set(id, []);
         trees
           .get(id)!

@@ -1,19 +1,23 @@
 """Straighten a road scan along the game's own centreline.
 
 Usage: python3 -I tools/survey_strip.py <from> <to> <out.npz> <scan.las>...
+       [--lp <airborne.las>...] [--photo <ortho.tif>...]
 
 <from> and <to> are vertices of `road` in public/world.json. The points (JGD2011
 plane rectangular VIII, EPSG:6676) within REACH metres of that stretch are laid
 out by distance along it and offset across it (positive to the left, as in
 src/network.ts) and averaged into CELL-sized cells: ground intensity, colour,
-height, and how much stands above the ground. The scans and the output stay out
-of version control.
+height, and how much stands above the ground. Where the road scan has gaps, the
+airborne scan's ground points (`air`: station, offset, altitude) and the 25 cm
+aerial photo (`photo`, laid out in the same cells) go along. The scans and the
+output stay out of version control.
 """
-import json, pathlib, sys
+import argparse, json, pathlib
 
 import laspy
 import numpy as np
 import pyproj
+from PIL import Image
 
 CELL = 0.05  # metres
 REACH = 16  # metres either side
@@ -50,8 +54,9 @@ def reference(first, last):
     return p, np.stack([t[:, 1], -t[:, 0]], 1), at(last) - at(first)
 
 
-def read(files, p, n, chunk=2_000_000):
-    """Yield station, offset, altitude, intensity, colour and pass of points."""
+def read(files, p, n, chunk=2_000_000, bare=False):
+    """Yield station, offset, altitude, intensity, colour and pass of points; of
+    those classified as ground if `bare`."""
     ox, oy = pyproj.Transformer.from_crs(4326, 6676, always_xy=True).transform(138.75, 35.52)
     low, high = p.min(0) - REACH, p.max(0) + REACH
     for name in files:
@@ -59,6 +64,8 @@ def read(files, p, n, chunk=2_000_000):
             for q in f.chunk_iterator(chunk):
                 x, z = np.asarray(q.x) - ox, oy - np.asarray(q.y)
                 k = (x > low[0]) & (x < high[0]) & (z > low[1]) & (z < high[1])
+                if bare:
+                    k &= np.asarray(q.classification) == 2
                 if not k.any():
                     continue
                 v = np.stack([x[k], z[k]], 1)
@@ -82,8 +89,38 @@ def read(files, p, n, chunk=2_000_000):
                        np.asarray(q.intensity)[pick], colour, np.asarray(q.gps_time)[pick])
 
 
+def laid(files, p, n):
+    """The aerial photo at the middle of every cell, black where there is none."""
+    ox, oy = pyproj.Transformer.from_crs(4326, 6676, always_xy=True).transform(138.75, 35.52)
+    s, w = (np.arange(int(len(p) // 2 / CELL)) + 0.5) * CELL, (np.arange(int(2 * REACH / CELL)) + 0.5) * CELL - REACH
+    u = np.clip(s / 0.5, 0, len(p) - 1.001)
+    i, f = np.floor(u).astype(int), (u % 1)[:, None]
+    q, m = (a[i] * (1 - f) + a[i + 1] * f for a in (p, n))
+    x, z = (q[:, k, None] + m[:, k, None] * w for k in (0, 1))
+    out = np.zeros(x.shape + (3,), np.uint8)
+    for name in files:
+        image = Image.open(name)
+        size, (_, _, _, west, north, _) = image.tag_v2[33550][0], image.tag_v2[33922]
+        a = np.asarray(image.convert("RGB"), float)
+        c, r = (x + ox - west) / size - 0.5, (north - (oy - z)) / size - 0.5
+        ok = (c > -0.5) & (r > -0.5) & (c < a.shape[1] - 0.5) & (r < a.shape[0] - 0.5)
+        c, r = np.clip(c[ok], 0, a.shape[1] - 1.001), np.clip(r[ok], 0, a.shape[0] - 1.001)
+        j, k = c.astype(int), r.astype(int)
+        g, h = (c - j)[:, None], (r - k)[:, None]
+        out[ok] = (a[k, j] * (1 - g) + a[k, j + 1] * g) * (1 - h) + (a[k + 1, j] * (1 - g) + a[k + 1, j + 1] * g) * h
+    return out
+
+
 def main():
-    first, last, out, files = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.argv[4:]
+    args = argparse.ArgumentParser()
+    args.add_argument("first", type=int)
+    args.add_argument("last", type=int)
+    args.add_argument("out")
+    args.add_argument("scans", nargs="+")
+    args.add_argument("--lp", nargs="*", default=[])
+    args.add_argument("--photo", nargs="*", default=[])
+    args = args.parse_args()
+    first, last, out, files = args.first, args.last, args.out, args.scans
     p, n, length = reference(first, last)
     s, w, y, i, c, t = (np.concatenate(a) for a in zip(*read(files, p, n)))
     S, W = len(p) // 2, 2 * REACH
@@ -101,6 +138,12 @@ def main():
     q = np.clip((s / CELL).astype(int), 0, rows - 1) * cols + ((w + REACH) / CELL).astype(int)
     mean = lambda v, k: np.bincount(q[k], v[k], rows * cols) / np.maximum(np.bincount(q[k], minlength=rows * cols), 1)
     shape = lambda a: a.reshape(rows, cols)
+    extra = {}
+    if args.lp:
+        a = [np.stack([s, w, y], 1) for s, w, y, *_ in read(args.lp, p, n, bare=True)]
+        extra["air"] = np.concatenate(a)
+    if args.photo:
+        extra["photo"] = laid(args.photo, p, n)
     np.savez_compressed(
         out, cell=CELL, reach=REACH, margin=MARGIN, length=length, first=first, last=last,
         line=p, normal=n,
@@ -109,6 +152,7 @@ def main():
         y=shape(mean(y, ground)),
         rgb=np.stack([shape(mean(c[:, k], ground)) for k in range(3)], 2).astype(np.uint8),
         above=shape(np.bincount(q[~ground], minlength=rows * cols)).astype(np.int32),
+        **extra,
     )
     print(f"{len(y)} points, {rows} x {cols} cells, stretch {length:.1f} m, passes "
           f"{1 + int((np.diff(np.sort(t)) > 20).sum())}")

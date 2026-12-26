@@ -79,7 +79,10 @@ export function driver(ground) {
       low = 0,
       impact = 0,
       last = 0;
-    for (let step = 0; step < 60 * 180; step++) {
+    // Three minutes, or longer where the road takes longer.
+    const metres = pts.slice(1).reduce((sum, p, k) => sum + flat(p, pts[k]), 0),
+      limit = 60 * Math.max(180, (1.5 * metres) / speed);
+    for (let step = 0; step < limit; step++) {
       const pos = new Vector3().copy(body.translation());
       while (
         i < pts.length - 1 &&

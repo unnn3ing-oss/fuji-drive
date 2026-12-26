@@ -1,6 +1,10 @@
+import { corridor, oisaka } from "./oisaka";
+import { drawOisaka } from "./oisakadraw";
+import { drape, interchange } from "./interchange";
 import { bridgeRoad } from "./bridge";
 import { junctions, junctionAreas } from "./junction";
-import { ringCovered, ringSpans } from "./northpaint";
+import { ringCovered, ringSpans, roadPaintData } from "./northpaint";
+import { orangeCover } from "./paintdraw";
 import {
   makePath,
   deckAt,
@@ -32,12 +36,24 @@ import { markings } from "./markings";
 import { scenery } from "./scenery";
 import { southJunction, southCovered } from "./south";
 import { hillFoot, northJunction } from "./north";
-import { route137, route137Layout } from "./route137";
+import { glyphs, route137, route137Layout } from "./route137";
 import { distant } from "./furniture";
 import { NO_PASSING, NORTH, LAKESIDE, span } from "./rules";
 import { pavers } from "./bridgework";
-import { edgeLineAt, inSurvey, placeAt, sideNodes } from "./survey";
-import { sidewalkGeometry, surveyPaint, walkAreas } from "./sidewalks";
+import {
+  edgeLineAt,
+  inSurvey,
+  lengthOf,
+  placeAt,
+  sideNodes,
+  type Stretch,
+} from "./survey";
+import {
+  sidewalkGeometry,
+  surveyLetters,
+  surveyPaint,
+  walkAreas,
+} from "./sidewalks";
 import * as T from "three/webgpu";
 import { terrain, farHeight } from "./terrain";
 export const vec = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
@@ -50,7 +66,14 @@ export function box(parent, w, h, d, x, y, z, color) {
   parent.add(m);
   return m;
 }
-export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
+export function build(
+  scene,
+  map,
+  dem,
+  profile: Profile,
+  ground: ArrayBuffer,
+  stretches: Stretch[],
+) {
   scene.add(terrain(new Uint16Array(dem)));
   const lake = new T.Shape(map.lake.map(([x, z]) => new T.Vector2(x, -z)));
   const water = new T.Mesh(
@@ -79,7 +102,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
   land.position.y = -0.5;
   land.userData.far = true;
   scene.add(land);
-  const { curve, ring, links, centers } = roadNetwork(map, profile);
+  const { curve, ring, links, centers } = roadNetwork(map, profile, stretches);
   const { pts, side } = ring,
     n = pts.length,
     at = (i) => pts[(i + n) % n];
@@ -114,7 +137,13 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
   // Route 137 beyond the north junction: its paving first, for what follows.
   const r137 = route137Layout(ring, centers[0]);
   const slabs = junctions(scene, asphalt, meadow, paths, centers);
-  const areas = [...junctionAreas(centers[1]), r137.outline];
+  const museum = interchange();
+  const areas = [
+    ...junctionAreas(centers[1]),
+    r137.outline,
+    ...museum.areas,
+    corridor(),
+  ];
   const model = groundModel(
     profile.grid,
     heights,
@@ -190,6 +219,10 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
   );
   // Where the road was surveyed: its walks, kerbs, side roads and own paint.
   const walks = sidewalkGeometry(ring);
+  // Where the survey's sides reach onto the interchange they lie just under
+  // its paving, which was scanned there.
+  for (const g of Object.values(walks)) drape(g, -0.015);
+  drape(walks.asphalt, -0.02);
   // Tints matched by eye to the scan's own colours.
   const tinted = (r: number, g: number, b: number) =>
     new T.MeshLambertMaterial({
@@ -207,9 +240,18 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     [walks.grey, tinted(0.55, 0.83, 1.1)],
     [walks.asphalt, asphalt],
     [walks.bed, new T.MeshBasicMaterial({ map: grass })],
-    [surveyPaint(ring), new T.MeshBasicMaterial({ vertexColors: true })],
+    ...Object.values(surveyPaint(ring)).map(
+      (g) =>
+        [drape(g), new T.MeshBasicMaterial({ vertexColors: true })] as const,
+    ),
+    [museum.paving, asphalt],
+    [museum.verge, new T.MeshBasicMaterial({ map: grass, side: T.DoubleSide })],
+    [museum.walk, tinted(0.55, 0.83, 1.1)],
+    [museum.faces, concrete],
+    [museum.paint, new T.MeshBasicMaterial({ vertexColors: true })],
   ] as const)
     scene.add(new T.Mesh(geometry, material));
+  scene.add(roadLetters(surveyLetters(ring)));
   const besideWalk = roadway([], walkAreas(ring));
   const paint = markings(scene, ring, closest);
   // Centre line: white dashes, solid yellow where passing across is banned.
@@ -225,6 +267,11 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
   const unsurveyed = (i: number) =>
     !inSurvey(ring, i) &&
     !(ring.survey.rows[i]?.s > 0 && !inSurvey(ring, i + 1));
+  /** Whether point i lies inside a stretch, short of its far end. */
+  const inside = (i: number) => {
+    const row = ring.survey.rows[i];
+    return !!row && row.s > 0 && row.s < lengthOf(row.stretch);
+  };
   const upTo = (i: number) => {
     const [a, b] = [ring.survey.rows[i], ring.survey.rows[(i + 1) % n]];
     return a && b && a.s < 0 && b.s > 0 ? -a.s / (b.s - a.s) : 1;
@@ -281,25 +328,40 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
       (i) =>
         open[i] &&
         open[(i + 1) % n] &&
-        !ringCovered(spans, s, i) &&
-        unsurveyed(i),
+        // In the data file's area (northpaint.ts).
+        !(i >= spans.far && i < spans.to) &&
+        // Past the far end of a stretch the lake-side line carries straight on.
+        (s < 0
+          ? !inSurvey(ring, i) && !(inside(i) && !inSurvey(ring, i + 1))
+          : unsurveyed(i)),
       upTo,
     );
   }
   scene.add(
     new T.Mesh(
-      markingsMesh.geometry(),
+      // The data file's orange lines lie on top of everything (paintdraw.ts).
+      orangeCover(roadPaintData(ring))(markingsMesh.geometry()),
       new T.MeshBasicMaterial({ vertexColors: true }),
     ),
   );
   const start = closest(vec(-384, 0, -321)),
     end = closest(vec(500, 0, -293)); // the west mouth of the tunnel
-  const coast = lakeside(scene, pts, side, start, end, ring.slopes);
+  const coast = lakeside(
+    scene,
+    pts,
+    side,
+    start,
+    end,
+    ring.slopes,
+    ring.beat,
+  );
   const gate = scenery(scene, paths, closest, inLake, model, profile.grid);
   const far = farHeight(new Uint16Array(dem));
   /** The ground as drawn: near the roads, the plain or the hills beyond. */
   const top = (x: number, z: number) =>
     Math.max(gate.drawn(x, z) ?? -0.5, far(x, z));
+  /** The state of chance in v0.5.6 where the ring's trees pass the museum. */
+  const REJOIN_SEED = 1534637430;
   let seed = 72;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const chunks = new Map<string, any>(),
@@ -402,7 +464,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
   }
   // Poles that would stand on a crossing road are left out.
   const frames = pts.flatMap((point, i) => {
-    if (i % 12) return [];
+    if (ring.beat[i] % 12) return [];
     const frame = polePlace(i);
     if (!frame) return [];
     // The junction pads are wider than the roads that meet on them.
@@ -454,20 +516,24 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     new T.LineSegments(lines, new T.LineBasicMaterial({ color: 0x262933 })),
   );
   const roadCells = new Set<string>();
+  // What stands every so many points is counted on the old line's numbers.
+  const beat = ring.beat;
   for (let i = 0; i < n; i++) {
     const p = pts[i];
+    // Past the replaced bend the trees draw from the same place as before.
+    if (i === ring.rejoin) seed = REJOIN_SEED;
     for (let a = -2; a <= 2; a++)
       for (let b = -2; b <= 2; b++)
         roadCells.add(
           [Math.floor(p.x / 6) + a, Math.floor(p.z / 6) + b].join(),
         );
     if (junction(p)) continue;
-    if (i % 4 === 0) {
+    if (beat[i] % 4 === 0) {
       const t = p.clone().addScaledVector(side[i], 9 + random() * 18);
       if (!nearBridge(t) && !gate.covered(t.x, t.z) && !southCovered(t.x, t.z))
         tree(t.x, t.z);
     }
-    if (i % 2 === 0) {
+    if (beat[i] % 2 === 0) {
       const r = p.clone().addScaledVector(side[i], -4);
       if (
         !nearBridge(r) &&
@@ -486,8 +552,13 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
         );
   const safe = (x, z) =>
     !roadCells.has([Math.floor(x / 6), Math.floor(z / 6)].join());
+  // The bend by the museum of art moved the road off one house's plot and onto
+  // another's: the one still draws, the other does not, and all the houses
+  // after them keep their heights.
+  const at1 = ([x, z], [a, b]) => Math.hypot(x - a, z - b) < 1;
   for (let [x, z] of map.homes)
-    if (
+    if (at1([x, z], [1942, -105])) random();
+    else if (
       safe(x, z) &&
       // The mapped house at the south junction stands on level land above the
       // ring, which falls away beside it: no hillside.
@@ -496,7 +567,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
       Math.abs(z) < 2600 &&
       !(x > -490 && x < -320 && z > -400 && z < -210)
     ) {
-      let h = 3 + Math.floor(random() * 3) * 2;
+      let h = at1([x, z], [1879, 292]) ? 5 : 3 + Math.floor(random() * 3) * 2;
       const spots = [-4.5, 0, 4.5].flatMap((a) =>
         [-3.5, 0, 3.5].map((b): [number, number] => [x + a, z + b]),
       );
@@ -611,6 +682,17 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     }
     return inside;
   }
+  const hill = oisaka((p) => model.height(p.x, p.z));
+  drawOisaka(
+    scene,
+    hill,
+    new T.MeshBasicMaterial({
+      map: grass,
+      vertexColors: true,
+      side: T.DoubleSide,
+    }),
+    asphalt,
+  );
   const north = northJunction(scene, (p) => model.surface(p), paths);
   const lakeRoad = route137(
     scene,
@@ -635,6 +717,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
       ...corner.barriers,
       ...north.barriers,
       ...lakeRoad.barriers,
+      ...hill.barriers.list,
     ],
     bridge,
     lamps: corner.lamps, // the south junction's
@@ -644,6 +727,7 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     ground: model.surface,
     walkable: (p) =>
       deckAt(p, bridge.path) !== undefined ||
+      model.tunnel.top(p.x, p.z) !== undefined ||
       (!inLake(p.x, p.z) && flat(p, pts[closest(p)]) < 250),
     // The bridge has its own collider, as narrow as its deck.
     slabs: slabs.filter((s) => !s.userData.unseen),
@@ -651,7 +735,17 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     surface: roadColliders(
       [ring, ...links],
       centers,
-      [...slabs, walks.bed],
+      [
+        ...slabs,
+        walks.bed,
+        museum.paving,
+        museum.verge,
+        museum.walk,
+        hill.floor.concrete,
+        hill.floor.asphalt,
+        ...hill.floor.walks,
+        ...hill.floor.verges,
+      ],
       [bridge.path],
     ),
     model,
@@ -681,4 +775,32 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
     water,
     curve,
   };
+}
+
+/** Painted characters laid on the surveyed road. */
+function roadLetters(letters: ReturnType<typeof surveyLetters>) {
+  const chars = [...new Set(letters.map((l) => l.char))];
+  const position: number[] = [],
+    uv: number[] = [];
+  for (const { char, corners } of letters)
+    for (const k of [0, 2, 1, 1, 2, 3]) {
+      const { x, y, z } = corners[k];
+      position.push(x, y + 0.03, z);
+      uv.push((chars.indexOf(char) + (k % 2)) / chars.length, k < 2 ? 1 : 0);
+    }
+  const g = new T.BufferGeometry();
+  g.setAttribute("position", new T.Float32BufferAttribute(position, 3));
+  g.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
+  g.computeVertexNormals();
+  return new T.Mesh(
+    g,
+    new T.MeshBasicMaterial({
+      map: glyphs(chars.length ? chars : [" "]),
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
+    }),
+  );
 }

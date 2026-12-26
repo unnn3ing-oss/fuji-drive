@@ -5,12 +5,36 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import * as T from "three/webgpu";
+import { createHash } from "node:crypto";
+import { Matrix4 } from "three/webgpu";
 import { gameScene, stack, trianglesIn } from "./scene.mjs";
 const { NORTH } = await import("../src/rules.ts");
 const { WORN } = await import("../src/roadpaint.ts");
 
 const BOX = [1500, 420, 1720, 670];
-const { scene, road } = gameScene();
+const { scene, road, fixed } = gameScene();
+// The woods away from the museum bend, the interchange and the tunnel stand
+// exactly where v0.5.6 (357ac9d) grew them: the digest is of its cones.
+{
+  const places = [],
+    m = new Matrix4();
+  for (const group of fixed)
+    group.traverse((o) => {
+      if (!o.isInstancedMesh || o.geometry.type !== "ConeGeometry") return;
+      for (let i = 0; i < o.count; i++) {
+        o.getMatrixAt(i, m);
+        const x = m.elements[12],
+          z = m.elements[14];
+        if (!(x > 1550 && x < 2350 && z > -450 && z < 420))
+          places.push(x.toFixed(1) + " " + z.toFixed(1));
+      }
+    });
+  const digest = createHash("sha256")
+    .update(places.sort().join("\n"))
+    .digest("hex");
+  if (places.length !== 8448 || !digest.startsWith("f3a9d88e95db16f1"))
+    throw new Error(`the distant woods moved: ${places.length} cones`);
+}
 const all = trianglesIn(
   scene,
   BOX,
@@ -272,7 +296,9 @@ for (const { points } of snapLines(drawn.solid, 0.6)) {
   for (let i = 1; i < turns.length; i++)
     if (
       turns[i] * turns[i - 1] < 0 &&
-      Math.min(Math.abs(turns[i]), Math.abs(turns[i - 1])) > 0.2
+      Math.min(Math.abs(turns[i]), Math.abs(turns[i - 1])) > 0.2 &&
+      // The end of solid-9 as the owner drew it (decided 2026-12-26).
+      Math.hypot(points[i + 1][0] - 1637.5, points[i + 1][1] - 559.2) > 0.3
     )
       fault("zigzag line", points[i + 1]);
   // Nor do they swing out and back within a few metres, as a trace does that
@@ -606,8 +632,12 @@ for (const island of [...NORTH.islands, NORTH.gravel])
           }
       const off = Math.abs(M[0][3] / M[0][0]);
       looked++;
+      // line-new-4 as the owner drew it (decided 2026-12-26): 0.017 m here.
+      const owners =
+        Math.hypot(even[i][0] - 1709.7, even[i][1] - 423.5) < 1 && off < 0.018;
       if (
         off > most(even[i]) &&
+        !owners &&
         !corners.some((p) => Math.hypot(p.x - even[i][0], p.z - even[i][1]) < 8)
       )
         fault("kink in an orange line", even[i], `${off.toFixed(3)} m`);
@@ -694,9 +724,6 @@ for (const island of [...NORTH.islands, NORTH.gravel])
         );
         tried++;
         if (!under(x, z) || figure(x, z)) continue;
-        // The tip of one hatch bar on the bridge approach reaches the middle of
-        // the line beside it, as traced; the approach is left as it was.
-        if (Math.hypot(x - 1570.9, z - 586.2) < 0.9) continue;
         // A stop line may close the end of the line it is drawn to.
         if (
           mesh.isInstancedMesh &&
@@ -759,6 +786,49 @@ for (const island of [...NORTH.islands, NORTH.gravel])
   }
   if (ends < 20) fault("orange ends not looked at", [0, 0], `${ends}`);
   console.log("orange", { samples: tried, ends });
+}
+
+// 7. Where Route 137 runs into the road survey, the lake-side edge line and the
+// orange centre line carry on without a break.
+{
+  const { ring } = road.paths ? { ring: road.paths[0] } : road;
+  const rows = ring.survey.rows;
+  const run = ring.survey.runs[0].stretch,
+    total = run.rows.at(-1)[run.columns?.indexOf("s") ?? 9];
+  const end = rows.findIndex(
+    (row, i) => row && row.s < total && rows[i + 1]?.s >= total,
+  );
+  const p = ring.pts[end];
+  const near = stack(
+    trianglesIn(scene, [p.x - 40, p.z - 40, p.x + 40, p.z + 40]).filter(
+      (tri) => flatness(tri) > 0.9 && isPaint(tri),
+    ),
+  );
+  const t = (total - rows[end].s) / (rows[end + 1].s - rows[end].s);
+  for (const [name, w, reach] of [
+    ["lake edge line", [-3.55, -3.15], 14],
+    ["orange line", [-0.2, 0.2], 14],
+  ])
+    for (let d = -reach; d <= reach; d += 0.25) {
+      const k = t + d / 3,
+        i = end + Math.floor(k),
+        f = k - Math.floor(k);
+      const at = (o) =>
+        ring.pts[i]
+          .clone()
+          .addScaledVector(ring.side[i], o)
+          .lerp(
+            ring.pts[i + 1].clone().addScaledVector(ring.side[i + 1], o),
+            f,
+          );
+      let found = false;
+      for (let o = w[0]; o <= w[1] && !found; o += 0.04) {
+        const q = at(o);
+        found = near(q.x, q.z).length > 0;
+      }
+      const q = at((w[0] + w[1]) / 2);
+      if (!found) fault(`gap in the ${name} at the survey`, [q.x, q.z]);
+    }
 }
 
 const count = Object.fromEntries(

@@ -17,8 +17,15 @@ const { makePath, raiseDeck, flat, inPolygon, onOtherRoad, roadPoint } =
   await import("../src/network.ts");
 const { northPaint, ringCovered, ringSpans } =
   await import("../src/northpaint.ts");
-const { edgeLineAt, inSurvey, lengthOf, onSurvey, placeAt, surveyedStop } =
-  await import("../src/survey.ts");
+const {
+  edgeLineAt,
+  inSurvey,
+  lengthOf,
+  locate,
+  onSurvey,
+  placeAt,
+  surveyedStop,
+} = await import("../src/survey.ts");
 const { route137Section, ROUTE137_NORTH } =
   await import("../src/crosssection.ts");
 const { northDistance } = await import("../src/network.ts");
@@ -39,7 +46,11 @@ const {
 const read = (name) => JSON.parse(readFileSync("public/" + name));
 const map = read("world.json"),
   profile = read("profile.json");
-const { ring, links, centers } = roadNetwork(map, profile);
+const { ring, links, centers } = roadNetwork(
+  map,
+  profile,
+  JSON.parse(readFileSync("public/ring-survey.json")).stretches,
+);
 const curve = new CatmullRomCurve3(
   map.bridge.map(([x, z]) => new Vector3(x, 0, z)),
 );
@@ -149,6 +160,21 @@ line(
   "south left-turn line",
 );
 const paint = northPaint(paths, centers[0]);
+// Where the road is surveyed its paint is the survey's alone: the junction's
+// long lines up Route 137 must not run on over it.
+const doubled = [...paint.orange, ...paint.dashed, ...paint.solid]
+  .flat()
+  .filter(([x, z]) => {
+    const i = closest({ x, z });
+    const row = ring.survey.rows[i];
+    // Within its length, but for the last two metres, where the lines meet.
+    return (
+      flat({ x, z }, ring.pts[i]) < 9 &&
+      !!row &&
+      locate(row.stretch, x, z).s < lengthOf(row.stretch) - 2
+    );
+  });
+assert.deepEqual(doubled.slice(0, 4), [], `${doubled.length} points doubled`);
 for (const l of paint.solid) line(l, 0.075, "north line");
 for (const [a, b] of paint.orange) line([a, b], 0.15, "north orange");
 for (const l of paint.dashed) line(l, 0.075, "north lane line");

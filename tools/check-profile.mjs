@@ -25,7 +25,11 @@ const { grid } = profile;
 assert.equal(bin.length, grid.nx * grid.nz * 2);
 const heights = new Uint16Array(bin.buffer, bin.byteOffset, bin.length / 2);
 
-const { ring, links, centers } = roadNetwork(map, profile),
+const { ring, links, centers } = roadNetwork(
+    map,
+    profile,
+    JSON.parse(read("ring-survey.json")).stretches,
+  ),
   { ring: estimate } = roadNetwork(map, profile, []);
 const span = new CatmullRomCurve3(
   map.bridge.map(([x, z]) => new Vector3(x, 0, z)),

@@ -6,6 +6,8 @@ import { retro } from "./lamps";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { junctionAreas } from "./junction";
 import { TRACED } from "./northdata";
+import { paintData } from "./northpaint";
+import { orangeCover } from "./paintdraw";
 import { LINES, roadPaint } from "./roadpaint";
 import {
   flat,
@@ -264,7 +266,10 @@ export function furnish(
       lineOpen,
       southPart,
     );
-  add(marking.geometry(), new T.MeshBasicMaterial({ vertexColors: true }));
+  add(
+    orangeCover(paintData())(marking.geometry()),
+    new T.MeshBasicMaterial({ vertexColors: true }),
+  );
 
   for (let i = 0; i < pts.length - 1; i++) {
     if (!clear(i) || !clear(i + 1)) continue;

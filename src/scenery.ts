@@ -6,6 +6,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { groundGeometry, drawnHeight } from "./ground";
 import { grassTexture } from "./coast";
 import { TUNNELS } from "./tunnels";
+import { boreLine } from "./oisaka";
 import type { GroundModel, Profile } from "./elevation";
 import type { Path } from "./network";
 
@@ -40,7 +41,7 @@ function blocks() {
 }
 
 /** Arch outline from the right foot over the crown to the left foot. */
-function arch(half: number, wall: number, crown: number) {
+export function arch(half: number, wall: number, crown: number) {
   const out: [number, number][] = [[half, FOOT]];
   for (let k = 0; k <= 12; k++) {
     const a = (Math.PI * k) / 12;
@@ -51,7 +52,7 @@ function arch(half: number, wall: number, crown: number) {
 }
 
 /** Join successive cross sections into one surface. */
-function loft(rows: T.Vector3[][]) {
+export function loft(rows: T.Vector3[][]) {
   const position: number[] = [],
     index: number[] = [];
   const m = rows[0].length;
@@ -187,7 +188,7 @@ export function scenery(
     return pts.slice(a, b + 1);
   });
   const grass = green;
-  const land = groundGeometry(model, grid, bored);
+  const land = groundGeometry(model, grid, bored, boreLine());
   group.add(groundMeshes(land, grass));
   const bores: number[][] = [];
   // Tunnels: lining, portals and the mountain they run through.
@@ -262,7 +263,8 @@ export function scenery(
         );
     }
     // Joint rings every 6 m give the bore its depth.
-    for (const i of range.filter((_, k) => k % 2 === 1)) {
+    const paced = (i: number) => ring.beat?.[wrap(i)] ?? i;
+    for (const i of range.filter((i) => (paced(i) - paced(ends[0])) % 2 === 1)) {
       const ring = arch(INNER - 0.03, WALL, CROWN - 0.03);
       const a = section(i, ring),
         way = pts[wrap(i + 1)].clone().sub(pts[wrap(i)]).setLength(0.18);
@@ -270,7 +272,7 @@ export function scenery(
     }
     for (const i of range) {
       for (const s of [-1, 1]) if (i < ends[1]) wall(i, s * INNER);
-      if (i % 3 === 0) {
+      if (paced(i) % 3 === 0) {
         const spot = at(i, 3.4, 4.6);
         add(
           new T.BoxGeometry(0.6, 0.12, 0.25).translate(spot.x, spot.y, spot.z),

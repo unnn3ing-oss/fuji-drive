@@ -1,15 +1,17 @@
+import * as tunnel from "./oisaka";
+import { laid as museum, followPaving } from "./interchange";
 import { crossfalls, rise } from "./crossfall";
 import {
-  STRETCHES,
   lengthOf,
   nearSurvey,
   onSurvey,
   placeAt,
   sideNodes,
-  stationsOf,
+  sideStations,
   surveyRing,
   surveySections,
   surveySlopes,
+  type Stretch,
 } from "./survey";
 import { northGround } from "./junction";
 import { fromSouth, SOUTH } from "./rules";
@@ -69,23 +71,89 @@ export function lift(pts: T.Vector3[], heights: number[], closed = false) {
 }
 
 /**
+ * The ring's points, about 3 m apart. Where a stretch of `road` was replaced,
+ * `paced` holds what it replaced: the points outside stay exactly where they
+ * were on the old line, so the trees, poles and paint counted from them do not
+ * move. `beat` is each point's number on the old line, by which those are
+ * counted, and `rejoin` the first point past the replaced stretch.
+ */
+export function ringPoints(
+  road: number[][],
+  paced?: { from: number; points: number[][] },
+) {
+  const curveOf = (line: number[][]) => {
+    const c = new T.CatmullRomCurve3(
+      line.map(([x, z]) => new T.Vector3(x, 0, z)),
+      true,
+    );
+    c.arcLengthDivisions = 16000;
+    return c;
+  };
+  const curve = curveOf(road);
+  if (!paced) {
+    const pts = curve.getSpacedPoints(Math.round(curve.getLength() / 3));
+    pts.pop();
+    const beat = pts.map((_, i) => i);
+    return { curve, pts, beat, rejoin: undefined, before: undefined };
+  }
+  const old = [...road];
+  old.splice(paced.from, paced.points.length, ...paced.points);
+  const before = curveOf(old),
+    count = Math.round(before.getLength() / 3);
+  const t = Array.from({ length: count }, (_, i) =>
+    before.getUtoTmapping(i / count, 0),
+  );
+  // A piece of the curve leans on a point before and after its own two.
+  const first = t.findIndex((v) => v * road.length > paced.from - 2),
+    past = t.findIndex(
+      (v) => v * road.length > paced.from + paced.points.length + 1,
+    );
+  const lengths = curve.getLengths();
+  const along = (v: number) => {
+    const at = v * curve.arcLengthDivisions,
+      i = Math.min(Math.floor(at), lengths.length - 2);
+    return lengths[i] + (lengths[i + 1] - lengths[i]) * (at - i);
+  };
+  const from = along(t[first - 1]),
+    to = along(t[past]),
+    steps = Math.round((to - from) / 3),
+    total = lengths[lengths.length - 1];
+  const pts = [
+    ...t.slice(0, first).map((v) => curve.getPoint(v)),
+    ...Array.from({ length: steps - 1 }, (_, k) =>
+      curve.getPointAt((from + ((to - from) * (k + 1)) / steps) / total),
+    ),
+    ...t.slice(past).map((v) => curve.getPoint(v)),
+  ];
+  const rejoin = first + steps - 1;
+  return {
+    curve,
+    pts,
+    beat: pts.map((_, i) => (i < rejoin ? i : i + past - rejoin)),
+    rejoin,
+    before: t.map((v) => before.getPoint(v)),
+  };
+}
+
+/**
  * The ring and link roads with their measured heights, and the junction nodes.
  * The bridge deck is raised separately, from these heights at its ends.
  */
 export function roadNetwork(
   map: {
     road: number[][];
+    paced?: { from: number; points: number[][] };
     nodes: { x: number; z: number }[];
     edges: { id: string; pts: number[][] }[];
   },
   profile: Profile,
-  stretches = STRETCHES, // none for the estimated road alone
+  stretches: Stretch[], // none for the estimated road alone
 ) {
   const vec = ([x, z]: number[]) => new T.Vector3(x, 0, z);
-  const curve = new T.CatmullRomCurve3(map.road.map(vec), true);
-  curve.arcLengthDivisions = 16000;
-  const pts = curve.getSpacedPoints(Math.round(curve.getLength() / 3));
-  pts.pop();
+  const { curve, pts, beat, rejoin, before } = ringPoints(
+    map.road,
+    map.paced,
+  );
   lift(pts, profile.paths.ring, true);
   // The estimated crossfall is that of the road before the survey, so that it
   // stays the same right up to a surveyed stretch.
@@ -97,6 +165,15 @@ export function roadNetwork(
   const survey = surveyRing(pts, stretches);
   const ring = makePath("ring", pts, true);
   ring.survey = survey;
+  ring.beat = beat;
+  ring.rejoin = rejoin;
+  ring.before = before;
+  const node = vec([map.nodes[0].x, map.nodes[0].z]);
+  const north = pts.reduce(
+    (best, p, i) => (flat(p, node) < flat(pts[best], node) ? i : best),
+    0,
+  );
+  ring.northStation = ring.stations[north];
   ring.sections = surveySections(ring, survey);
   const links = map.edges.map((edge) => {
     const c = new T.CatmullRomCurve3(edge.pts.map(vec));
@@ -114,12 +191,6 @@ export function roadNetwork(
         : pts.reduce((a, b) => (flat(b, c) < flat(a, c) ? b : a)).y;
     return c;
   });
-  const north = pts.reduce(
-    (best, p, i) =>
-      flat(p, centers[0]) < flat(pts[best], centers[0]) ? i : best,
-    0,
-  );
-  ring.northStation = ring.stations[north];
   ring.slopes = surveySlopes(crossfalls(estimated, centers), survey);
   const bypass = links.find(({ id }) => id === "bypass");
   if (bypass) leave(ring, bypass);
@@ -432,7 +503,8 @@ export function groundModel(
       T.MathUtils.smoothstep(out, WALKS[0] + SQUARE, WALKS[1]),
     );
   }
-  function height(x: number, z: number) {
+  /** `bare` leaves out what the interchange and tunnel do to the land. */
+  function height(x: number, z: number, bare = false) {
     const near = nearest(x, z);
     let y: number;
     if (!near) y = inLake(x, z) ? natural(x, z) : FLOOR;
@@ -459,7 +531,12 @@ export function groundModel(
     // Cut away the fill where that road goes under.
     const d = fromUnder(x, z);
     if (d < 14) y = Math.min(y, natural(x, z) + Math.max(0, d - 6) * 0.8);
+    // Round the interchange, then under the surveyed road, then again below
+    // its paving, which may lie lower than that road.
+    const range = bare ? undefined : (museum.range(x, z) ?? tunnel.range(x, z));
+    if (range) y = T.MathUtils.clamp(y, ...range);
     y = besideWalks(x, z, y);
+    if (range) y = Math.min(y, range[1]);
     const over = deck(x, z);
     if (over.point) y = Math.min(y, over.point.path.pts[over.point.i].y - 0.6);
     if (near && bySouth(x, z)) y = Math.min(y, near.y - 0.1);
@@ -474,12 +551,23 @@ export function groundModel(
     if (laid !== undefined) return laid;
     const on = bridge && deckAt(p, bridge);
     if (on !== undefined) return on;
+    const paving = museum.top(p.x, p.z) ?? tunnel.top(p.x, p.z);
+    if (paving !== undefined) return paving;
     const walk = onRing(p.x, p.z, WALKS[0] + 1);
     if (walk && Math.abs(walk.w) <= WALKS[0]) return walk.y;
     const near = nearest(p.x, p.z, 40);
     return near && near.distance <= VERGE ? near.y : height(p.x, p.z);
   }
-  return { height, natural, survey, nearest, surface, inLake };
+  return {
+    height,
+    natural,
+    survey,
+    nearest,
+    surface,
+    inLake,
+    laid: museum,
+    tunnel,
+  };
 }
 
 export type GroundModel = ReturnType<typeof groundModel>;
@@ -754,7 +842,7 @@ export function roadColliders(
       for (const name of ["left", "right"] as const) {
         const base = vertices.length / 3;
         let count = 0;
-        const stations = stationsOf(stretch);
+        const stations = sideStations(path, stretch);
         for (const s of stations) {
           const place = placeAt(path, stretch, s);
           const row = Object.values(sideNodes(path, place, name));
@@ -837,10 +925,9 @@ export function roadColliders(
       push(new T.Vector3(p.getX(i), p.getY(i) - 0.01, p.getZ(i)));
     for (const i of slab.index!.array) triangles.push(base + i);
   }
-  return {
-    vertices: new Float32Array(vertices),
-    triangles: new Uint32Array(triangles),
-  };
+  // On the interchange the car rides what is drawn, not the wide verges laid
+  // for the roads around it.
+  return followPaving(vertices, triangles);
 }
 
 /** Grade between successive points, as rise over run. */
