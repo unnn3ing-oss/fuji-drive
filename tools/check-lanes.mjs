@@ -151,6 +151,7 @@ line(
 const paint = northPaint(paths, centers[0]);
 for (const l of paint.solid) line(l, 0.075, "north line");
 for (const [a, b] of paint.orange) line([a, b], 0.15, "north orange");
+for (const l of paint.dashed) line(l, 0.075, "north lane line");
 
 // The lanes.
 const flow = trafficModel(

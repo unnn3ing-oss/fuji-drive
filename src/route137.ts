@@ -3,13 +3,16 @@ import { rise, type Crossfall } from "./crossfall";
 // to where the ring turns off towards the north shore. After street photos sent
 // by the owner and the GSI aerial (seamlessphoto, zoom 18). Positions along the
 // road are read from the photos and the aerial and are estimates to 10-20 m;
-// every size and height here is an estimate.
+// every size and height here is an estimate. Its paint follows the photos over
+// the 2024-01 road scan: one orange centre line, a white broken lane line, no
+// chevrons.
 //
 // Places are given as `d` metres along the ring north-east of the junction node
 // and `w` metres across it: positive towards the hill, negative to the lake.
 // Left-hand traffic: north-east bound on the lake half, south-west bound on the
 // hill half.
 import * as T from "three/webgpu";
+import { retro } from "./lamps";
 import { builder, canvas } from "./furniture";
 import { roadHeight } from "./junction";
 import { LINES, roadPaint } from "./roadpaint";
@@ -39,8 +42,6 @@ const WALLS: [number, number, number, number][] = [
 ];
 /** Where the junction's own walk and lines, traced from the scan, end. */
 const JOIN = 165;
-/** Where the orange line between the two lanes can last be made out. */
-const ORANGE_TO = 190;
 /** The lake-side railing. */
 const RAIL = -6.2;
 /** The produce stall's gravel lot. */
@@ -158,7 +159,11 @@ export function route137Layout(ring: Path, junction: T.Vector3) {
     frame,
     place,
     point,
-    /** Ring points whose centre line this file paints. */
+    /** The first ring point past the widened stretch: from there the ring's
+     * own edge line is drawn, so this file's must run up to it. */
+    resume: run.find((q) => q.d >= WIDE_TO + TAPER)!.d,
+    /** Ring points that have no centre line of the ring's own (northpaint.ts
+     * paints it). */
     owns(p: T.Vector3) {
       const at = locate(p.x, p.z);
       return !!at && Math.abs(at.w) < 2 && at.d > JOIN - 5 && at.d < TO + 6;
@@ -190,7 +195,7 @@ export function route137(
   asphalt: T.Material,
   ring: Path,
 ) {
-  const { frame, place, point } = layout;
+  const { frame, place, point, resume } = layout;
   const kit = builder(scene, ground);
   const { props, add, flat, box, beam, block } = kit;
   const height = roadHeight([ring]);
@@ -510,7 +515,7 @@ export function route137(
     // The blank board on top, seen from both ways.
     const top = up(1, 7.35);
     box(top, 8.4, 1.05, 0.14, yaw, white);
-    sheet(oishi(), 4.3, 1.25, up(-2.2, 6, -0.45), way);
+    sheet(oishi(), 4.3, 1.25, up(-2.2, 6, -0.45), way, true);
     // Cabinet and railing at the hill end.
     box(up(7.2, 7, 0), 0.5, 0.7, 0.4, yaw, white);
     // 40, no overtaking across the line, no parking or stopping.
@@ -547,9 +552,9 @@ export function route137(
       box(up(-5, 3.9), 0.26, 7.8, 0.26, 0, black);
       for (const y of [5.6, 7.2])
         beam(up(-5, 0), up(-3, 0), y, 0.14, 0.14, black);
-      sheet(directions(), 3.2, 2.9, up(-2.6, 6.4, -0.2), way);
-      sheet(villages(), 2.5, 0.55, up(-6.1, 6.9, -0.2), way);
-      sheet(northShore(), 0.85, 3.4, up(-5, 4, -0.2), way);
+      sheet(directions(), 3.2, 2.9, up(-2.6, 6.4, -0.2), way, true);
+      sheet(villages(), 2.5, 0.55, up(-6.1, 6.9, -0.2), way, true);
+      sheet(northShore(), 0.85, 3.4, up(-5, 4, -0.2), way, true);
       block(at(d - 0.2, -5), at(d + 0.2, -5));
     }
   }
@@ -630,7 +635,8 @@ export function route137(
     }
   }
 
-  // Paint. Solid orange centre line.
+  // Paint. The hill-side edge line; the orange centre line and the white
+  // broken lane line are drawn with the junction's (northpaint.ts).
   const lines = roadPaint(height);
   const along = (from: number, to: number, w: (d: number) => number) => {
     const out: Point[] = [];
@@ -638,24 +644,8 @@ export function route137(
     out.push(point(to, w(to)));
     return out;
   };
-  // From where the junction's own lines stop. The road scan shows the lines of
-  // this stretch within 0.2 m of these; between the lanes the orange line goes
-  // on, more and more worn, and white dashes are seen again from 233 m on.
   lines.line(
-    along(JOIN, TO + 6, () => 0),
-    LINES.noPassing,
-  );
-  // Between the two south-west bound lanes, and the hill-side edge line.
-  lines.line(
-    along(JOIN, ORANGE_TO, () => ROUTE137_NORTH.dividerM),
-    LINES.noPassing,
-  );
-  lines.line(
-    along(ORANGE_TO + 3, WIDE_TO - 1, () => ROUTE137_NORTH.dividerM),
-    LINES.laneShort,
-  );
-  lines.line(
-    along(JOIN, WIDE_TO + TAPER, (d) => route137Section(d).edgeLineM),
+    along(JOIN, resume, (d) => route137Section(d).edgeLineM),
     LINES.edge,
   );
   scene.add(
@@ -667,7 +657,7 @@ export function route137(
 
   // Road lettering, all characters from one sheet. The first character of a
   // name lies farthest from its driver.
-  const chars = [..."富士吉田河口湖大橋石方面"];
+  const chars = [..."富士吉田河口湖大橋"];
   const paintedText = new T.MeshBasicMaterial({
     map: glyphs(chars),
     transparent: true,
@@ -676,10 +666,10 @@ export function route137(
     polygonOffsetFactor: -4,
     polygonOffsetUnits: -4,
   });
-  const letter = (text: string, d: number, w: number, southWest: boolean) =>
+  const letter = (text: string, d: number, w: number) =>
     [...text].forEach((c, k) => {
-      const s = southWest ? d + k * 3.1 : d - k * 3.1;
-      const way = frame(s).way.multiplyScalar(southWest ? -1 : 1);
+      const s = d + k * 3.1;
+      const way = frame(s).way.multiplyScalar(-1); // read going south-west
       const p = place(s, w);
       const g = new T.PlaneGeometry(1.5, 2.4);
       const uv = g.getAttribute("uv");
@@ -693,13 +683,14 @@ export function route137(
         vertices.setY(i, height(vertices.getX(i), vertices.getZ(i)) + 0.035);
       add(g, paintedText);
     });
-  // Towards the bridge: left lane to 富士吉田, right lane over the bridge. Faint
-  // in the scan at 273 to 286 m. The left lane is only 262 m long here, so its
-  // letters stand 21 m nearer the junction than the real ones.
-  letter("富士吉田", 252, 4.9, true);
-  letter("河口湖大橋", 273.6, 1.65, true);
-  // Towards the fork, where the ring turns left.
-  letter("大石方面", 288, -1.65, false);
+  // Towards the bridge: left lane to 富士吉田, right lane over the bridge. The
+  // owner's photos show lettering in these two lanes but it cannot be read
+  // there: words, places and sizes are estimates. Faint in the scan at 273 to
+  // 286 m. The left lane is only 262 m long here, so its letters stand 21 m
+  // nearer the junction than the real ones. No photo shows lettering in the
+  // north-east bound lane, so it has none.
+  letter("富士吉田", 252, 4.9);
+  letter("河口湖大橋", 273.6, 1.65);
 
   // The banks, walls, walk and lot are part of the land.
   const furniture = kit.finish(
@@ -715,11 +706,14 @@ export function route137(
     h: number,
     p: T.Vector3,
     travel: T.Vector3,
+    /** A road sign, of reflective sheeting; not a shop's own board. */
+    road = false,
   ) {
     const yaw = Math.atan2(-travel.x, -travel.z);
+    const face = new T.MeshBasicMaterial({ map });
     const front = new T.Mesh(
       new T.PlaneGeometry(w, h),
-      new T.MeshBasicMaterial({ map }),
+      road ? retro(face) : face,
     );
     front.position.copy(p);
     front.rotation.y = yaw;

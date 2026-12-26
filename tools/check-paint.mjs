@@ -309,6 +309,7 @@ const solid = [
   ...white,
   ...paint.bars,
   ...paint.orange,
+  ...paint.dashed,
   ...paint.zones.flatMap(({ outline }) =>
     // The inside of each zone, a point every half metre.
     Array.from({ length: 80 * 80 }, (_, k) => [

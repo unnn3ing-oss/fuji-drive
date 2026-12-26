@@ -131,6 +131,9 @@ export type TrafficLane = {
   stops: Stop[];
   next: TrafficLane[];
   ring?: { start: number; direction: number };
+  // Turn signals, -1 left and 1 right, between two places in metres along the
+  // lane. One before the start is shown on the lane that leads here.
+  signals?: { from: number; to: number; side: -1 | 1 }[];
   // Metres of the lane that lie inside a junction, by group.
   box?: { gate: Gate; from: number; to: number };
   // Oncoming movement this one crosses: its approach and the lane it takes.
@@ -232,6 +235,10 @@ function relax({ pts, ring }: TrafficLane) {
   }
 }
 
+/** Metres from p to the nearest place on a lane. */
+const metresOff = (l: TrafficLane, p: T.Vector3) =>
+  flat(locate(l, metresTo(l, p)).pos, p);
+
 /** Metres along a lane to the place on it nearest to p. */
 function metresTo({ pts, at }: TrafficLane, p: T.Vector3) {
   let best = Infinity,
@@ -273,6 +280,19 @@ function join(lanes: TrafficLane[]) {
   }
 }
 const length = (l: TrafficLane) => l.at[l.at.length - 1];
+
+// Metres before a turn or a change of lane at which drivers signal.
+const NOTICE = 30;
+/** The turn signal a car shows: -1 left, 1 right, 0 none. */
+export function turnSignal({
+  lane,
+  plan,
+  s,
+}: Pick<Car, "lane" | "plan" | "s">) {
+  const shown = (l: TrafficLane, at: number) =>
+    l.signals?.find(({ from, to }) => at >= from && at <= to)?.side;
+  return shown(lane, s) ?? shown(plan, s - length(lane)) ?? 0;
+}
 
 /** A curve from the end of one lane into another, tangent to both. */
 function connector(id: string, from: TrafficLane, to: TrafficLane) {
@@ -747,6 +767,42 @@ export function trafficModel(
     });
   }
   join(Object.values(lanes));
+  if (branch) signalTurns();
+
+  /** Turn signals at the north junction, on the lanes as the cars drive them.
+   *  Both ways through the south junction go straight on. */
+  function signalTurns() {
+    const { onB, throughB, northR, offF, throughF, inF } = lanes;
+    const slip = lanes.slipF;
+    // Left or right off the ring leg, from short of its stop line.
+    for (const [l, side, over] of [
+      [onB, -1, 0],
+      [throughB, 1, 8],
+    ] as const)
+      l.signals = [{ from: l.stops[0].s - NOTICE, to: length(l) - over, side }];
+    // Into the waiting lane for the right turn, and on until it is made.
+    for (const l of [northR, offF])
+      l.signals = [{ from: -NOTICE, to: length(l), side: 1 }];
+    // The turn goes on down the slip road; from its stop line the car moves
+    // over to the left into the lane it joins, and is done once in it.
+    const halt = slip.stops[0].s - 4,
+      merged = slip.at.find(
+        (s, k) => s > halt && metresOff(throughF, slip.pts[k]) < 0.5,
+      )!;
+    slip.signals = [
+      { from: 0, to: halt, side: 1 },
+      { from: halt, to: merged + 6, side: -1 },
+    ];
+    // Out to the left-hand lane, then off the ring by the slip road, which is
+    // where the two lanes come more than a lane apart.
+    const leave = throughF.at.find(
+      (s, k) => s > 60 && metresOff(inF, throughF.pts[k]) > 4.5,
+    )!;
+    throughF.signals = [
+      { from: -NOTICE, to: ROUTE137_NORTH.taperM, side: -1 },
+      { from: leave - NOTICE, to: leave + 12, side: -1 },
+    ];
+  }
 
   // Cars lean as the road under them does.
   if (path.slopes) {

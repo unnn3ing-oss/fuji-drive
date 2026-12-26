@@ -244,6 +244,8 @@ class Builder {
   buckets = new Map<Mat, Bucket>();
   surface: number[] = []; // Triangles that panels are laid on
   hi: boolean;
+  /** Only the lamp surfaces are wanted: draw those a low model leaves out. */
+  lampsOnly = false;
   paint: number;
   roof: number;
   constructor(hi: boolean, paint: number, roof: number) {
@@ -972,7 +974,7 @@ function tallwagon(b: Builder) {
     ],
     0.004,
   );
-  if (hi)
+  if (hi || b.lampsOnly)
     lamp(
       "head",
       CLEAR,
@@ -1007,7 +1009,7 @@ function tallwagon(b: Builder) {
     ],
     0.007,
   );
-  if (hi)
+  if (hi || b.lampsOnly)
     for (const [x, w] of [
       [0.52, 0.05],
       [0.595, 0.05],
@@ -3091,6 +3093,26 @@ function parts(id: ModelId, hi: boolean, paint: number) {
   list = [...b.buckets.keys()].map((mat) => [mat, b.geometry(mat)]);
   cache.set(key, list);
   return list;
+}
+
+/** Centre of the right-hand headlamp, read off the high models. */
+export const HEADLAMPS: Record<ModelId, { x: number; y: number }> = {
+  tallwagon: { x: 0.6, y: 0.87 },
+  hatch: { x: 0.62, y: 0.71 },
+  offroad: { x: 0.5, y: 0.85 },
+  crossover: { x: 0.47, y: 0.85 },
+};
+const faces = new Map<ModelId, T.BufferGeometry>();
+/** The lamp surfaces that a low model has painted into its body, by themselves. */
+export function headlampFaces(id: ModelId) {
+  let geometry = faces.get(id);
+  if (!geometry) {
+    const b = new Builder(false, 0, 0);
+    b.lampsOnly = true;
+    MODELS[id](b);
+    faces.set(id, (geometry = b.geometry("head")));
+  }
+  return geometry;
 }
 
 /** Front and rear ends along Z, for colliders and following distances. */

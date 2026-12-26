@@ -4,6 +4,7 @@
 // faces of the signs follow street photos (2024-10). Post spacing, sections of
 // steel and all colours are estimates.
 import * as T from "three/webgpu";
+import { retro } from "./lamps";
 import { builder, canvas } from "./furniture";
 import { pavers } from "./bridgework";
 import { southHeight } from "./junction";
@@ -332,7 +333,7 @@ export function northJunction(
     const p = up(6, 3.8).addScaledVector(travel, -0.14);
     add(
       new T.PlaneGeometry(3.6, 0.85).rotateY(yaw).translate(p.x, p.y, p.z),
-      new T.MeshBasicMaterial({ map: bridgeName() }),
+      retro(new T.MeshBasicMaterial({ map: bridgeName() })),
     );
     block(up(0, -0.2), up(0, 0.2));
   }
@@ -348,7 +349,7 @@ export function northJunction(
       new T.PlaneGeometry(2.2, 2.2)
         .rotateY(yaw)
         .translate(p.x + 0.15, p.y, p.z + 0.15),
-      new T.MeshBasicMaterial({ map: directions() }),
+      retro(new T.MeshBasicMaterial({ map: directions() })),
     );
   }
 

@@ -42,6 +42,7 @@ CHROMIUM="$(node -p "require('playwright').chromium.executablePath()")" URL=http
 |---|---|
 | src/main.ts | 遊戲迴圈、輸入、音量、狀態、鏡面相機、光照與攝影。固定 60 Hz 模擬，畫面可降解析度，切到背景或開對話框暫停。 |
 | src/sun.ts、src/night.ts、src/stars.ts | 太陽位置（tools/check-sun.mjs）與入夜處理。不受光的 MeshBasicMaterial 在啟動時換成白天相同、入夜受光的材質；燈號等要設 userData.glow（或 toneMapped: false），遠景網格設 userData.far。之後新增的不受光材質須在 nightfall() 之前建立。 |
+| src/lamps.ts、tools/check-lamps.mjs、tools/night.mjs | 夜間燈光。燈只存座標、朝向與光型名稱（`LampField.install()`），每幀挑最近幾盞（`BUDGETS`，經濟畫質減少 AI 車燈）送進同一個光源節點，所有受光材質自動計算；新光型加在 `PATTERNS`。左右頭燈合成一盞（`spread`）。車艙材質以 `shelter()` 排除，車艙新增材質須在該呼叫之前建立。光無遮蔽、無高光；角度與亮度為推估。AI 方向燈是 traffic.ts 車道上的區段（`signals`，單位公尺，負值表示進入該車道之前），白天也會閃。 |
 | src/menu.ts、src/touch.ts | 開始畫面與手機觸控。觸控走既有的鍵盤與轉向輸入。截圖或工具腳本要跳過開始畫面，網址加 `?autostart`。iOS Safari 與實機效能未驗證。 |
 | src/car.ts、src/cockpit.ts | Rapier 射線懸吊、車體、共用車艙、儀表與鏡座。車頭朝局部 −Z，右側為 +X。避免重複的前柱或寬度超過車門的內裝。兩側鏡需留在 A 柱底部，不能用長外伸桿補視角。 |
 | src/vehicles.ts | 四款車外型（玩家高模、AI 低模）。不放任何廠徽、車名。換車會重新載入頁面。車艙共用，尚未依車款分開。 |

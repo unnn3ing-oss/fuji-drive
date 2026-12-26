@@ -29,6 +29,7 @@ globalThis.document = {
 const T = await import("three/webgpu");
 const { build } = await import("../src/world.ts");
 const { installTraffic } = await import("../src/bridge.ts");
+const { LampField } = await import("../src/lamps.ts");
 
 const json = (name) => JSON.parse(readFileSync("public/" + name));
 const bytes = (name) => {
@@ -47,7 +48,7 @@ export function gameScene() {
     bytes("ground.bin"),
   );
   const fixed = [...scene.children];
-  const traffic = installTraffic(scene, road, 0);
+  const traffic = installTraffic(scene, road, 0, new LampField());
   return { scene, road, map, fixed, flow: traffic.flow };
 }
 

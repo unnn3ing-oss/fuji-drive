@@ -1,6 +1,7 @@
 // Small parts for roadside furniture: boxes and beams merged by material, so a
 // whole junction costs a handful of draws.
 import * as T from "three/webgpu";
+import { retro } from "./lamps";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 export type Barrier = { p: T.Vector3; angle: number; length: number };
@@ -121,16 +122,15 @@ export function canvas(
 
 /** The blue plate with a junction's name, as hung from a signal pole. */
 export function nameplate(name: string, english: string) {
-  return new T.MeshBasicMaterial({
-    map: canvas(400, 120, (c) => {
-      c.fillStyle = "#16324f";
-      c.fillRect(0, 0, 400, 120);
-      c.fillStyle = "#fff";
-      c.textAlign = "center";
-      c.font = "bold 52px sans-serif";
-      c.fillText(name, 200, 62);
-      c.font = "26px Arial";
-      c.fillText(english, 200, 100);
-    }),
+  const map = canvas(400, 120, (c) => {
+    c.fillStyle = "#16324f";
+    c.fillRect(0, 0, 400, 120);
+    c.fillStyle = "#fff";
+    c.textAlign = "center";
+    c.font = "bold 52px sans-serif";
+    c.fillText(name, 200, 62);
+    c.font = "26px Arial";
+    c.fillText(english, 200, 100);
   });
+  return retro(new T.MeshBasicMaterial({ map }));
 }

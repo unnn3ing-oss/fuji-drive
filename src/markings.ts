@@ -1,4 +1,5 @@
 import { roadRoll } from "./crossfall";
+import { retro } from "./lamps";
 import { inSurvey, onSurvey, placeAt, sideNodes } from "./survey";
 // Japanese road markings and signs. Shapes are drawn from the standard forms;
 // positions come from rules.ts.
@@ -269,10 +270,12 @@ const pole = new T.CylinderGeometry(0.05, 0.06, 2.9, 8),
 export function roadSign(face: Face, p: T.Vector3, travel: T.Vector3) {
   let material = faces.get(face);
   if (!material) {
-    material = new T.MeshBasicMaterial({
-      map: texture(256, 256, FACES[face]),
-      alphaTest: 0.5,
-    });
+    material = retro(
+      new T.MeshBasicMaterial({
+        map: texture(256, 256, FACES[face]),
+        alphaTest: 0.5,
+      }),
+    );
     faces.set(face, material);
   }
   const sign = new T.Group();
