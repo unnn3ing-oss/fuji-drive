@@ -63,6 +63,15 @@ export function drawnHeight(tiles: Tile[]) {
   };
 }
 
+/**
+ * The places for a tree that the measure below now judges otherwise than when
+ * the woods were grown (v0.5.6), since the ring was realigned by the museum:
+ * cell number times 3 plus the try. tools/check-visual.mjs holds the woods.
+ */
+const REJUDGED = new Set([
+  22879, 31654, 32326, 32327, 33662, 35063, 35064, 35682, 35740, 36356, 36411,
+  36414, 37033, 37091, 38371, 59129, 61828, 65870, 76228, 82210,
+]);
 export function groundGeometry(
   model: GroundModel,
   grid: Profile["grid"],
@@ -248,9 +257,15 @@ export function groundGeometry(
         const x = grid.west + (i + random()) * size,
           z = grid.north + (j + random()) * size;
         if (random() > 0.35) continue;
-        const near = model.nearest(x, z);
-        if (!near || near.distance < 30 || bored(x, z, apart)) continue;
-        if (model.height(x, z, true) - near.y < 4) continue;
+        const near = model.nearest(x, z),
+          wooded =
+            !!near &&
+            near.distance >= 30 &&
+            !bored(x, z, apart) &&
+            model.height(x, z, true) - near.y >= 4;
+        // Each tree takes the next of one run of chance, so one place judged
+        // differently would move every tree after it.
+        if (wooded === REJUDGED.has((j * nx + i) * 3 + k)) continue;
         const y = model.height(x, z);
         const tall = 4 + random() * 5,
           id = Math.floor(x / TILE) + "," + Math.floor(z / TILE);

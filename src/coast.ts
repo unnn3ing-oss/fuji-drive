@@ -59,6 +59,7 @@ export function lakeside(
   start: number,
   end: number,
   slopes?: Crossfall[],
+  beat?: number[], // each point's number on the line as first paced
 ) {
   const group = new T.Group();
   scene.add(group);
@@ -75,7 +76,8 @@ export function lakeside(
     Math.atan2(pts[i + 1].x - pts[i].x, pts[i + 1].z - pts[i].z);
   function board(i: number, text: string, sub: string) {
     // Keep the shoulder clear of the utility poles and the travel lane.
-    if (Math.min(i % 12, 12 - (i % 12)) < 2) i += 3;
+    const at = beat?.[i] ?? i;
+    if (Math.min(at % 12, 12 - (at % 12)) < 2) i += 3;
     const map = paint(512, 192, (c) => {
       c.fillStyle = "white";
       c.fillRect(0, 0, 512, 192);
@@ -112,7 +114,7 @@ export function lakeside(
   board(start + 10, "長崎公園 ↑", "Nagasaki Park");
   board(end - 18, "河口湖美術館 ↑", "Kawaguchiko Museum");
   for (let i = start; i <= end; i++) {
-    if ((i - start) % 78 < 9) continue;
+    if (((beat?.[i] ?? i) - (beat?.[start] ?? start)) % 78 < 9) continue;
     const a = shift(i, -4),
       b = shift(i + 1, -4),
       p = a.clone().lerp(b, 0.5);

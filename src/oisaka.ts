@@ -56,6 +56,15 @@ export function top(x: number, z: number) {
   return road(s);
 }
 
+/** The road's height between the tunnel's walls and fences, else undefined. */
+export function on(x: number, z: number) {
+  const { s, w } = local(x, z);
+  if (s < START - 1 || s > FAR + 1) return undefined;
+  const [right, left] =
+    s <= END ? [CROSS.inside.kerb, CROSS.inside.walk] : [NOISE.w, FENCE.w];
+  return w >= right && w <= left ? road(s) : undefined;
+}
+
 // Just inside a portal too: a square of land reaching from there must not
 // slope up across the opening. What lies wholly in the bore is not drawn.
 const MOUTH = 5;

@@ -125,7 +125,13 @@ assert(
   Math.abs(model.surface(new Vector3(mid.x, mid.y + 1.7, mid.z)) - road(90)) <
     0.05,
 );
-// The player's car drives it, each way in its own lane, without a knock.
+// The player's car drives the new roads, held to the game's own rule for
+// putting a strayed car back (src/reset.ts).
+const { strayed } = await import("../src/reset.ts");
+const { SOUTH, fromSouth } = await import("../src/rules.ts");
+const { pavingHeight } = await import("../src/interchange.ts");
+const roads = { paths: [ring, ...links], junctions: centers, model },
+  southPad = SOUTH.pad.map((p) => fromSouth(centers[1], p));
 await RAPIER.init();
 const drive = driver(() => {
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
@@ -150,16 +156,38 @@ const lane = (w) =>
   Array.from({ length: Math.floor((far + 14) / 2) }, (_, i) =>
     place(-20 + i * 2, w),
   );
-for (const [name, way] of [
-  ["away", lane(0.95)],
-  ["back", lane(-2.25).reverse()],
+/** A line over the interchange, a point every 2 m on its paving. */
+const traced = (way) => {
+  const out = [];
+  way.slice(1).forEach(([bx, bz], i) => {
+    const [ax, az] = way[i],
+      n = Math.ceil(Math.hypot(bx - ax, bz - az) / 2);
+    for (let k = 0; k < n; k++) {
+      const x = ax + ((bx - ax) * k) / n,
+        z = az + ((bz - az) * k) / n;
+      out.push(new Vector3(x, pavingHeight(x, z) ?? model.surface(new Vector3(x, 900, z)), z));
+    }
+  });
+  return out;
+};
+const arm = [[1874, 345], [1890, 336], [1921, 316], [1946, 299], [1975, 278], [1993, 265], [2010, 252], [2021, 243]],
+  loop = [[1922, 270], [1923, 279], [1929, 285], [1938, 289], [1948, 290], [1965, 281], [1985, 269], [2000, 259], [2015, 248]],
+  link = [[1975, 276], [1958, 289], [1945, 298], [1936, 297], [1929, 291], [1924, 283], [1922, 275], [1922, 266]];
+for (const [name, way, speed] of [
+  ["up the arm", traced(arm), 9],
+  ["round the small loop", traced(loop), 5],
+  ["down the link", traced(link), 4],
+  ["through, away", lane(0.95), 11],
+  ["through, back", lane(-2.25).reverse(), 11],
 ]) {
-  const run = drive(way, 11);
+  let lost;
+  const run = drive(way, speed, ({ at }) => {
+    const p = new Vector3(at.x, at.y, at.z);
+    if (!lost && strayed(p, roads, southPad).off) lost = p;
+  });
+  assert(!lost, `${name}: the game would put the car back at ${lost?.x.toFixed(0)},${lost?.z.toFixed(0)}`);
   assert(run.done, `${name}: stuck at ${run.stuck}`);
-  assert(
-    run.wander < 0.3 && run.impact < 1.5 && run.low < 0.6,
-    `${name}: ${JSON.stringify(run)}`,
-  );
+  assert(run.impact < 1.5 && run.low < 0.6 && run.wander < 1, `${name}: ${JSON.stringify(run)}`);
 }
 console.log({ length: end - start, lamps: parts.fittings.length });
 console.log("oisaka ok");

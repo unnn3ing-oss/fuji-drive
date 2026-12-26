@@ -5,12 +5,36 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import * as T from "three/webgpu";
+import { createHash } from "node:crypto";
+import { Matrix4 } from "three/webgpu";
 import { gameScene, stack, trianglesIn } from "./scene.mjs";
 const { NORTH } = await import("../src/rules.ts");
 const { WORN } = await import("../src/roadpaint.ts");
 
 const BOX = [1500, 420, 1720, 670];
-const { scene, road } = gameScene();
+const { scene, road, fixed } = gameScene();
+// The woods away from the museum bend, the interchange and the tunnel stand
+// exactly where v0.5.6 (357ac9d) grew them: the digest is of its cones.
+{
+  const places = [],
+    m = new Matrix4();
+  for (const group of fixed)
+    group.traverse((o) => {
+      if (!o.isInstancedMesh || o.geometry.type !== "ConeGeometry") return;
+      for (let i = 0; i < o.count; i++) {
+        o.getMatrixAt(i, m);
+        const x = m.elements[12],
+          z = m.elements[14];
+        if (!(x > 1550 && x < 2350 && z > -450 && z < 420))
+          places.push(x.toFixed(1) + " " + z.toFixed(1));
+      }
+    });
+  const digest = createHash("sha256")
+    .update(places.sort().join("\n"))
+    .digest("hex");
+  if (places.length !== 8448 || !digest.startsWith("f3a9d88e95db16f1"))
+    throw new Error(`the distant woods moved: ${places.length} cones`);
+}
 const all = trianglesIn(
   scene,
   BOX,

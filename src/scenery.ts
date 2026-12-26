@@ -263,7 +263,8 @@ export function scenery(
         );
     }
     // Joint rings every 6 m give the bore its depth.
-    for (const i of range.filter((_, k) => k % 2 === 1)) {
+    const paced = (i: number) => ring.beat?.[wrap(i)] ?? i;
+    for (const i of range.filter((i) => (paced(i) - paced(ends[0])) % 2 === 1)) {
       const ring = arch(INNER - 0.03, WALL, CROWN - 0.03);
       const a = section(i, ring),
         way = pts[wrap(i + 1)].clone().sub(pts[wrap(i)]).setLength(0.18);
@@ -271,7 +272,7 @@ export function scenery(
     }
     for (const i of range) {
       for (const s of [-1, 1]) if (i < ends[1]) wall(i, s * INNER);
-      if (i % 3 === 0) {
+      if (paced(i) % 3 === 0) {
         const spot = at(i, 3.4, 4.6);
         add(
           new T.BoxGeometry(0.6, 0.12, 0.25).translate(spot.x, spot.y, spot.z),

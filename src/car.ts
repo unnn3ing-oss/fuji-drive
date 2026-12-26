@@ -1,11 +1,6 @@
 import { roadRoll } from "./crossfall";
-import {
-  inPolygon,
-  nearestRoad,
-  tolerance,
-  laneAtPoint,
-  roadPoint,
-} from "./network";
+import { laneAtPoint, roadPoint } from "./network";
+import { strayed } from "./reset";
 import { fromSouth, SOUTH } from "./rules";
 import type { TouchInput } from "./touch";
 import {
@@ -272,17 +267,13 @@ export async function vehicle(scene, road, id: ModelId, field: LampField) {
     });
     car.position.copy(body.translation());
     car.quaternion.copy(body.rotation());
-    const near = nearestRoad(car.position, road.paths);
+    const ground = strayed(car.position, road, southPad);
     // Off the ground round the roads (past its edge, tipped over, or with the
     // wheels hanging) the car is put back where it just was, for the driver to
     // back out. It is never carried somewhere else.
     let wheels = 0;
     for (let i = 0; i < 4; i++) if (v.wheelIsInContact(i)) wheels++;
-    const up = vec(0, 1, 0).applyQuaternion(car.quaternion).y,
-      // The south junction's paving reaches farther from a centreline.
-      reach = inPolygon(car.position.x, car.position.z, southPad)
-        ? 18
-        : tolerance(car.position, road.junctions);
+    const up = vec(0, 1, 0).applyQuaternion(car.quaternion).y;
     // Three wheels off and it is falling: that is not waited out.
     lost =
       up < 0.5 || (wheels < 3 && speed() < 0.5)
@@ -297,8 +288,7 @@ export async function vehicle(scene, road, id: ModelId, field: LampField) {
     // It will go neither way.
     const stuck = wedged.D > 90 && wedged.R > 90;
     if (
-      near.distance > reach ||
-      car.position.y < near.path.pts[near.index].y - 6 ||
+      ground.off ||
       lost > 60 ||
       // Falling: no grade here drops a car faster than about 1.5 m/s.
       body.linvel().y < -3 ||
@@ -320,7 +310,7 @@ export async function vehicle(scene, road, id: ModelId, field: LampField) {
       ++ticks % 6 === 0 &&
       wheels === 4 &&
       up > 0.95 &&
-      near.distance < reach - 0.5 &&
+      ground.safe &&
       speed() > 0.5
     ) {
       trail.push({ p: car.position.clone(), q: car.quaternion.clone() });

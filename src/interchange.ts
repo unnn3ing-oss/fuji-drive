@@ -130,6 +130,17 @@ export const laid = {
     const out = Math.max(0, d - VERGE_M);
     return [h - 0.3 - out * 0.6, h - 0.3 + out * 1.2];
   },
+  /**
+   * The paving's height where a car has ground under it: on the paving, its
+   * walk or the verge round them. Undefined further off.
+   */
+  beside(x: number, z: number) {
+    const y = laid.top(x, z);
+    if (y !== undefined) return y;
+    if (laid.distance(x, z) > VERGE_M - 0.5) return undefined;
+    const rim = toOutline(x, z);
+    return rimHeight(rim.x, rim.z);
+  },
   /** What a walker stands on here, undefined off the paving and its walk. */
   top: (x: number, z: number) => walkHeight(x, z) ?? pavingHeight(x, z),
 };

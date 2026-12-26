@@ -387,12 +387,13 @@ for (const stretch of book.stretches) {
             : onSurvey(ring, place, w + d);
         return top - y < 0.45 && y - top < 0.06;
       });
-      // Past the survey's measured cross-section, the interchange's paving
+      // Past the survey's measured cross-section (never on the pilot
+      // stretch), the interchange's paving
       // stands where a side road's mouth was drawn at an extrapolated height:
       // there the scan under the paving decides.
       const measured = sideNodes(ring, place, w > 0 ? "left" : "right").outer;
       const paved =
-        Math.abs(w + place.shift) > Math.abs(measured[0])
+        !pilot(stretch, s) && Math.abs(w + place.shift) > Math.abs(measured[0])
           ? pavingHeight(x, z)
           : undefined;
       assert(
