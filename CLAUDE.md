@@ -88,6 +88,7 @@ CHROMIUM="$(node -p "require('playwright').chromium.executablePath()")" URL=http
 
 - 北端路口與國道 137 號的標線在 `src/road-data/north-paint.json`（使用者自行修改，不要代改），由 paintdraw.ts 繪製。`?edit` 是俯視標線編輯器，`?editor=roads` 是道路錨點編輯器；「存檔＋本機 commit」只在 dev server 可用。道路實測路段內，檔案的線讓位給實測標線，文字隨改線後的道路平移（northpaint.ts 的 `roadPaintData`），檔案本身不動。
 - 河口湖美術館旁的国道 137 支道與小迴圈（src/interchange.ts，tools/interchange.py）和追坂隧道（src/oisaka.ts、oisakadraw.ts，tools/oisaka.py）依車載掃描建置，尺寸與未見部分為估計。AI 車流不走這些道路。環線在美術館彎道改線，樹木、電桿、標誌仍依原編號放置（`ring.beat`）；ground.ts 的 `REJUDGED` 是配合改線的手列清單，改地形或道路後要重查。
+- 道路錨點編輯器的委託書與 M4、M5 驗收依據：[規格](docs/superpowers/specs/2026-12-26-road-anchor-editor-spec.md)。
 - 車子放回規則在 src/reset.ts，由 car.ts 與測試共用。
 - 新增檢查：check-interchange、check-oisaka、check-offroad（駛離道路後只倒車也要能脫困；長掃描可傳環線起訖點與間隔）、check-editor、check-anchor、check-commit、check-overpaint。
 - 已知未修：美術館彎道附近一處岔路口遠端兩角有約 0.3 m 尖角；匝道下穿與箱涵未建置。check-paint、check-visual 中有依使用者標線放寬的指名例外，各附註解。
