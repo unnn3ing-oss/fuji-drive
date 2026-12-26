@@ -210,3 +210,13 @@
   border-radius: 6px;
   padding: 2px 8px;
 }
+#rd-kept li {
+  margin-bottom: 6px;
+  font-size: 12px;
+}
+#ed #rd-kept li button {
+  width: auto;
+  margin-right: 4px;
+  color: white;
+  border-color: #ffffff30;
+}

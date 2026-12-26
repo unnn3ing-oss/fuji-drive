@@ -738,17 +738,104 @@ export async function keepTests(browser, url) {
   assert.deepEqual(await stored(), committed, "overwritten unasked");
   await page.locator("#rd-resume").click();
   assert.deepEqual(await e.doc(), committed);
-  // Passed over, it is set aside and not destroyed.
+  // Passed over, it is set aside and not destroyed, however often.
+  const lay = async (x, z) => {
+    await e.key("p");
+    await e.click([x, z]);
+    await e.click([x + 30, z + 40]);
+    await e.key("Enter");
+    await page.locator("#rd-status", { hasText: "本機已暫存" }).waitFor();
+  };
+  await page.reload();
+  await ready(page);
+  await e.frame();
+  // Until answered, the page says why nothing can be done.
+  const reason = /恢復.*略過/;
+  assert.match(await page.locator("#rd-message").textContent(), reason);
+  for (const sel of [
+    "#rd-new",
+    "#rd-sample",
+    "#rd-export",
+    "#rd-import",
+    "#rd-undo",
+    '#rd-tools [data-tool="pen"]',
+  ])
+    assert.equal(await page.locator(sel).isDisabled(), true, sel);
+  await e.key("p");
+  await e.click([1620, 530]);
+  assert.match(await page.locator("#rd-message").textContent(), reason);
+  assert.equal((await e.doc()).paths.length, 0);
+  await page.locator("#rd-skip").click();
+  await e.frame();
+  assert.equal(await page.locator("#rd-new").isDisabled(), false);
+  await lay(1620, 530);
+  const second = await e.doc();
+  assert.equal((await stored()).paths[0].id, "p1");
   await page.reload();
   await ready(page);
   await page.locator("#rd-skip").click();
-  await e.click([1620, 530]);
-  await e.click([1650, 560]);
-  await page.locator("#rd-status", { hasText: "本機已暫存" }).waitFor();
-  assert.equal((await stored()).paths[0].id, "p1");
-  await page.locator("#rd-backup").click();
+  await lay(1600, 510);
+  const third = await e.doc();
+  // Both are still to be had.
+  const kept = page.locator("#rd-kept li");
+  assert.equal(await kept.count(), 2);
+  await kept.nth(1).getByRole("button", { name: "恢復" }).click();
   await e.frame();
-  assert.deepEqual(await e.doc(), committed);
+  assert.deepEqual(await e.doc(), committed, "the first draft was lost");
+  // The one in hand was set aside as that was taken up, the newest of three.
+  assert.equal(await kept.count(), 3);
+  await kept.nth(1).getByRole("button", { name: "恢復" }).click();
+  await e.frame();
+  assert.deepEqual(await e.doc(), second);
+  await kept.nth(0).getByRole("button", { name: "恢復" }).click();
+  await e.frame();
+  assert.deepEqual(await e.doc(), third);
+  assert.equal(await kept.count(), 3, "nothing kept twice");
+  // A refused value does not stick to the next one typed.
+  await e.import(committed);
+  await e.key("a");
+  await e.look(5, 3, 100);
+  await e.click([0, 0]);
+  const X = page.locator('#rd-props [data-field="X (m)"]');
+  await X.fill("10"); // onto its neighbour
+  await X.press("Enter");
+  await e.frame();
+  assert.equal(await X.getAttribute("aria-invalid"), "true");
+  await X.fill("-3");
+  await X.press("Enter");
+  await e.frame();
+  assert.equal(await X.getAttribute("aria-invalid"), null);
+  assert.equal(await page.locator("#rd-message").textContent(), "");
+  assert.equal((await e.doc()).paths[0].anchors[0].p[0], -3);
+  // Set aside with no room: nothing is passed over, so nothing is overwritten.
+  await page.locator("#rd-status", { hasText: "本機已暫存" }).waitFor();
+  await e.frame();
+  const last = await e.doc();
+  await page.waitForTimeout(700);
+  await page.reload();
+  await ready(page);
+  await page.evaluate(() => {
+    window.__set = Storage.prototype.setItem;
+    Storage.prototype.setItem = () => {
+      throw new Error("QuotaExceededError");
+    };
+  });
+  await page.locator("#rd-skip").click();
+  await e.frame();
+  assert.equal(await page.locator("#rd-restore").isVisible(), true);
+  assert.match(await page.locator("#rd-message").textContent(), /下載/);
+  assert.deepEqual(await stored(), last);
+  const [aside] = await Promise.all([
+    page.waitForEvent("download"),
+    page.locator("#rd-restore-download").click(),
+  ]);
+  assert.deepEqual(
+    JSON.parse(readFileSync(await aside.path(), "utf8")).doc,
+    last,
+  );
+  await page.evaluate(() => (Storage.prototype.setItem = window.__set));
+  await page.locator("#rd-resume").click();
+  assert.deepEqual(await e.doc(), last);
   // Storage that refuses: said so, and the file can still be had.
   await page.evaluate(() => {
     Storage.prototype.setItem = () => {
@@ -780,12 +867,49 @@ export async function keepTests(browser, url) {
   await b.frame();
   assert.match(await b.page.locator("#rd-message").textContent(), /無法使用/);
   assert.equal((await b.doc()).paths.length, 0);
-  assert.equal(
-    await b.page.evaluate(() =>
-      localStorage.getItem("fuji-drive:road-anchors:v1:world-ring:unreadable"),
-    ),
-    "{ broken",
-  );
+  // It can be had as it is, and drawing on does not destroy it.
+  const raw = async () => {
+    const [file] = await Promise.all([
+      b.page.waitForEvent("download"),
+      b.page
+        .locator("#rd-kept li", { hasText: "無法讀取" })
+        .getByRole("button", { name: "下載" })
+        .click(),
+    ]);
+    return readFileSync(await file.path(), "utf8");
+  };
+  assert.equal(await raw(), "{ broken");
+  await b.click([1620, 530]);
+  await b.click([1650, 560]);
+  await b.page.locator("#rd-status", { hasText: "本機已暫存" }).waitFor();
+  await b.page.reload();
+  await ready(b.page);
+  assert.equal(await raw(), "{ broken");
+  // With no room to set it aside, it is not written over until downloaded.
+  await b.page.addInitScript(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k, v) {
+      if (k.includes(":unreadable")) throw new Error("QuotaExceededError");
+      return set.call(this, k, v);
+    };
+  });
+  await b.page.evaluate(() => {
+    localStorage.clear();
+    localStorage.setItem("fuji-drive:road-anchors:v1:world-ring", "{ worse");
+  });
+  await b.page.reload();
+  await ready(b.page);
+  const main = () =>
+    b.page.evaluate(() =>
+      localStorage.getItem("fuji-drive:road-anchors:v1:world-ring"),
+    );
+  await b.click([1620, 530]);
+  await b.click([1650, 560]);
+  await b.page.waitForTimeout(900);
+  assert.equal(await main(), "{ worse");
+  assert.match(await b.page.locator("#rd-status").textContent(), /暫停暫存/);
+  assert.equal(await raw(), "{ worse");
+  await b.page.locator("#rd-status", { hasText: "本機已暫存" }).waitFor();
   assert.deepEqual(b.errors, []);
   await b.context.close();
   // Without the road, the tools still work and the reason is shown.

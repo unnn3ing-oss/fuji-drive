@@ -13,7 +13,9 @@ import { Controller, REACH, type Mods, type Tool } from "./controller";
 const FULL = 8,
   LEAST = 0.08,
   MOST = 256;
-const BACKUP = M.DRAFT_KEY + ":skipped";
+/** Drafts set aside are kept under keys of their own, never written over. */
+const ASIDE = M.DRAFT_KEY + ":";
+const WAIT = "請先在右側選擇「恢復」或「略過」上次的暫存";
 const MOD = /Mac/.test(navigator.platform) ? "⌘" : "Ctrl";
 const TOOLS: { id: Tool; name: string; key: string; hint: string }[] = [
   {
@@ -90,6 +92,7 @@ export async function run() {
   <canvas id="rd-map" tabindex="0" aria-label="道路俯視畫布"></canvas>
   <aside>
     <section id="rd-restore" hidden></section>
+    <section id="rd-kept" hidden></section>
     <section id="rd-props"></section>
     <section>
       <h3>底圖</h3>
@@ -99,7 +102,6 @@ export async function run() {
       <h3>操作</h3>
       <p>快捷鍵只在畫布取得焦點時有效。空白鍵拖曳平移，滾輪以游標為中心縮放。方向鍵移動 0.1 m（Shift 1 m）。${MOD}+Z 復原，Shift+${MOD}+Z 重做。Esc 取消拖曳、結束鋼筆、清除選取。拖曳時按 Shift 限制 45°，Option／Alt 解除把手連動。</p>
       <p>${EXPLAIN}</p>
-      <button id="rd-backup" hidden>找回略過的暫存</button>
     </section>
   </aside>
   <footer>
@@ -426,6 +428,9 @@ export async function run() {
     saving = "",
     timer = 0,
     deciding = false,
+    /** A stored draft that could neither be read nor set aside: until it has
+     * been downloaded, nothing is written over it. */
+    held: string | null = null,
     text: { doc: M.Doc; value: string } | undefined;
   const textOf = (doc: M.Doc) =>
     text?.doc === doc
@@ -435,6 +440,11 @@ export async function run() {
     clearTimeout(timer);
     timer = 0;
     if (deciding) return;
+    if (held !== null) {
+      saving = "⚠ 暫停暫存（舊暫存尚未下載）";
+      $("rd-download").hidden = false;
+      return redraw();
+    }
     // Nothing half dragged is ever written: only what is committed, later.
     if (c.drag) {
       timer = window.setTimeout(store, 500);
@@ -498,9 +508,13 @@ export async function run() {
       const typed = input.value.trim(),
         v = Number(typed);
       if (!typed) return fieldError(input, `${name}：不可空白`);
-      if (!Number.isFinite(v) || Math.abs(v) > 1e6)
+      if (!Number.isFinite(v))
         return fieldError(input, `${name}：需為有限的數值`);
-      const why = apply(v);
+      if (Math.abs(v) > 1e5)
+        return fieldError(input, `${name}：超出範圍（±100000 公尺）`);
+      // Only what this value brings about counts, not an earlier message.
+      c.say("");
+      const why = apply(v) || (c.error && c.message);
       if (why) return fieldError(input, `${name}：${why}`);
       input.removeAttribute("aria-invalid");
       input.dataset.shown = input.value;
@@ -619,7 +633,6 @@ export async function run() {
           const p: Vec = [...now().p];
           p[axis] = v;
           c.setPosition(id, p);
-          if (c.error) return c.message;
         },
       );
     modeSelect(box, ids);
@@ -699,6 +712,17 @@ export async function run() {
       : c.snapPaused
         ? "吸附：暫停"
         : "吸附：開";
+    for (const el of document.querySelectorAll<HTMLInputElement>(
+      "#ed header button:not(#rd-undo, #rd-redo), #ed header input, #rd-kept [data-use]",
+    ))
+      el.disabled = deciding;
+    if (deciding)
+      for (const b of document.querySelectorAll<HTMLButtonElement>(
+        "#rd-tools button, #rd-undo, #rd-redo",
+      )) {
+        b.disabled = true;
+        b.title = b.parentElement!.title = WAIT;
+      }
     $("rd-full").textContent = `${Math.round((c.view.scale / FULL) * 100)}%`;
     const status = $<HTMLElement>("rd-status"),
       words = [
@@ -750,7 +774,10 @@ export async function run() {
     e.preventDefault();
     // Leaving a field commits it, before the press is acted on.
     canvas.focus({ preventScroll: true });
-    if (deciding) return;
+    if (deciding) {
+      c.say(WAIT, true);
+      return redraw();
+    }
     canvas.setPointerCapture(e.pointerId);
     pointer = e.pointerId;
     c.size = size();
@@ -824,7 +851,11 @@ export async function run() {
     _: "remove",
   };
   canvas.onkeydown = (e) => {
-    if (e.isComposing || e.keyCode === 229 || deciding) return;
+    if (e.isComposing || e.keyCode === 229) return;
+    if (deciding) {
+      c.say(WAIT, true);
+      return redraw();
+    }
     if (e.key === "Shift" || e.key === "Alt") {
       if (c.drag) e.preventDefault();
       return timed(() => c.modifiers(mods(e)));
@@ -1041,29 +1072,125 @@ export async function run() {
       );
     }
   }
-  const read = (key: string) =>
-    M.readDraft({ getItem: (k) => localStorage.getItem(k) }, key);
-  const last = read(M.DRAFT_KEY);
-  if (last.error) {
-    c.say(`上次的暫存無法使用（${last.error}），沒有載入`, true);
-    // Its text is set aside, so that the next save does not destroy it.
+  const storage = { getItem: (k: string) => localStorage.getItem(k) };
+  const raw = (key: string) => {
     try {
-      localStorage.setItem(
-        M.DRAFT_KEY + ":unreadable",
-        localStorage.getItem(M.DRAFT_KEY)!,
-      );
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  };
+  /** The drafts set aside, newest first. */
+  function asideKeys() {
+    const keys: string[] = [];
+    try {
+      for (let i = 0; i < localStorage.length; i++)
+        if (localStorage.key(i)!.startsWith(ASIDE))
+          keys.push(localStorage.key(i)!);
     } catch {}
+    const when = (k: string) => Number(k.split(":").at(-1)) || 0;
+    return keys.sort((a, b) => when(b) - when(a));
+  }
+  /** Keeps a stored text under a new key; false if there is no room. One
+   * already kept is not kept twice. */
+  function setAside(kind: "skipped" | "unreadable", text: string) {
+    const draft = (t: string | null) => {
+      try {
+        return JSON.stringify(JSON.parse(t!).doc) ?? t;
+      } catch {
+        return t;
+      }
+    };
+    if (asideKeys().some((k) => draft(raw(k)) === draft(text))) return true;
+    let stamp = Date.now();
+    while (raw(`${ASIDE}${kind}:${stamp}`) !== null) stamp++;
+    try {
+      localStorage.setItem(`${ASIDE}${kind}:${stamp}`, text);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  function save(value: string, name: string) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(
+      new Blob([value], { type: "application/json" }),
+    );
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+  /** Lists what has been set aside, each to be restored or downloaded. */
+  function listKept() {
+    const box = $<HTMLElement>("rd-kept"),
+      list = document.createElement("ul");
+    const entry = (text: string, key: string | null) => {
+      const read = key ? M.readDraft(storage, key) : {},
+        li = document.createElement("li"),
+        words = document.createElement("span"),
+        when = key && Number(key.split(":").at(-1));
+      words.textContent =
+        (when ? `${new Date(when).toLocaleString("zh-TW")}　` : "") +
+        (read.saved
+          ? `${read.saved.doc.paths.length} 條路徑、${M.anchorsOf(read.saved.doc).length} 個錨點 `
+          : `無法讀取的暫存${read.error ? `（${read.error}）` : ""} `);
+      li.append(words);
+      const add = (label: string, run: () => void, use = false) => {
+        const b = document.createElement("button");
+        b.textContent = label;
+        if (use) b.dataset.use = "";
+        b.onclick = () => {
+          canvas.focus({ preventScroll: true });
+          run();
+          redraw();
+        };
+        li.append(b);
+      };
+      if (read.saved) add("恢復", () => recover(read.saved!), true);
+      add("下載", () => {
+        save(text, "road-anchors-kept.json");
+        if (held === text) {
+          held = null;
+          $("rd-download").hidden = true;
+          listKept();
+          store();
+        }
+      });
+      list.append(li);
+    };
+    if (held !== null) entry(held, null);
+    for (const key of asideKeys()) entry(raw(key)!, key);
+    box.innerHTML = "<h3>保留的暫存</h3>";
+    box.append(list);
+    box.hidden = !list.children.length;
+  }
+  /** Takes up a draft set aside; the one in hand is set aside first. */
+  function recover(value: M.Saved) {
+    const now = JSON.stringify({ doc: c.state.doc, exported });
+    if (c.state.doc.paths.length && !setAside("skipped", now))
+      return c.say("沒有空間保留目前的草稿，請先匯出 JSON", true);
+    use(value);
+    listKept();
+  }
+
+  const last = M.readDraft(storage);
+  if (last.error) {
+    c.say(`上次的暫存無法使用（${last.error}），沒有載入；可在右側下載`, true);
+    const text = raw(M.DRAFT_KEY)!;
+    if (!setAside("unreadable", text)) held = text;
   }
   if (last.saved?.doc.paths.length) {
     deciding = true;
+    c.say(WAIT);
     const box = $<HTMLElement>("rd-restore");
     box.hidden = false;
-    box.innerHTML = `<h3>上次的暫存</h3><p></p><button id="rd-resume">恢復</button><button id="rd-skip">略過</button>`;
+    box.innerHTML = `<h3>上次的暫存</h3><p></p><button id="rd-resume">恢復</button><button id="rd-skip">略過</button><button id="rd-restore-download">下載</button>`;
     box.querySelector("p")!.textContent =
       `找到 ${last.saved.doc.paths.length} 條路徑、${M.anchorsOf(last.saved.doc).length} 個錨點。要接著編輯嗎？`;
     const done = () => {
       deciding = false;
       box.hidden = true;
+      c.say("");
       canvas.focus({ preventScroll: true });
       redraw();
     };
@@ -1077,19 +1204,19 @@ export async function run() {
       saving = "已恢復上次暫存";
     };
     $("rd-skip").onclick = () => {
-      // Set aside, so that the next save does not destroy it.
-      try {
-        M.saveDraft(localStorage, last.saved!, BACKUP);
-        $("rd-backup").hidden = false;
-      } catch {}
+      // Passed over only once it is kept somewhere the next save cannot reach.
+      if (!setAside("skipped", raw(M.DRAFT_KEY)!)) {
+        c.say("沒有空間保留上次的暫存，尚未略過。請先下載，或按恢復", true);
+        return redraw();
+      }
       done();
+      listKept();
+    };
+    $("rd-restore-download").onclick = () => {
+      save(raw(M.DRAFT_KEY)!, "road-anchors-kept.json");
     };
   }
-  $("rd-backup").hidden = !read(BACKUP).saved;
-  act("rd-backup", () => {
-    const kept = read(BACKUP).saved;
-    if (kept && mayReplace()) use(kept);
-  });
+  listKept();
 
   c.size = size();
   redraw();
