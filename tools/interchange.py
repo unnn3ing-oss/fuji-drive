@@ -116,8 +116,23 @@ def main():
         v = trace["v0"] - np.array(item["px"])[:, 1] * trace["res"]
         return np.round(origin + u[:, None] * along + v[:, None] * left, 2).tolist()
 
+    # The tunnel paints its own from its mouth on.
+    bore = json.loads((ROOT / "src/road-data/oisaka.json").read_text())
+
+    def outside(points):
+        p = np.array(points)
+        s = (p - bore["origin"]) @ bore["direction"] - bore["bore"][0]
+        if (s <= 0).all():
+            return points
+        i = int(np.argmax(s > 0))
+        if i == 0:
+            return []
+        cut = p[i - 1] + (p[i] - p[i - 1]) * (-s[i - 1] / (s[i] - s[i - 1]))
+        return points[:i] + [np.round(cut, 2).tolist()]
+
+    lines = [(q.get("width", 0.15), outside(place(q))) for q in trace["lines"] + trace["bars"] + trace["chevrons"]]
     paint = {
-        "lines": [{"widthM": q.get("width", 0.15), "points": place(q)} for q in trace["lines"] + trace["bars"] + trace["chevrons"]],
+        "lines": [{"widthM": w, "points": p} for w, p in lines if len(p) > 1],
         "arrows": [dict(zip(("at", "to"), place(q))) for q in trace["arrows"]],
     }
     mesh = lambda p, y, t: {"vertices": np.round(np.column_stack([p[:, 0], y, p[:, 1]]), 3).tolist(), "triangles": t.tolist()}
@@ -126,14 +141,16 @@ def main():
                 "Map coordinates; vertices are x, height (game units), z. Paint is in x, z and may be edited by hand.",
         "outline": np.round(poly, 2).tolist(),
         # Where the outline runs along the road survey there is no verge.
-        "joined": [[0, len(survey) - 1], [len(survey) + len(o["afterSurvey"]) - 1, len(survey) + len(o["afterSurvey"]) + len(mouth)]],
+        "joined": [[0, len(survey) - 1],
+                   [len(survey) + len(o["afterSurvey"]) - 1, len(survey) + len(o["afterSurvey"]) + len(mouth)],
+                   # Across the tunnel's mouth.
+                   [len(poly) - len(o["southEast"]) - 1, len(poly) - len(o["southEast"])]],
         # Stretch of the road survey whose side mouths this paving replaces.
         "takesOver": trace["takesOver"],
         "paving": mesh(p, y, tri),
         "walk": mesh(walk, wy, wtri),
         "kerb": kerb.tolist(),
         "back": back.tolist(),
-        "portal": trace["portal"],
         "paint": paint,
     }
     (ROOT / "src/road-data/interchange.json").write_text(json.dumps(out, separators=(",", ":")) + "\n")

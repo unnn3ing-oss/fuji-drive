@@ -1,3 +1,4 @@
+import * as tunnel from "./oisaka";
 import { laid as museum, followPaving } from "./interchange";
 import { crossfalls, rise } from "./crossfall";
 import {
@@ -525,7 +526,7 @@ export function groundModel(
     if (d < 14) y = Math.min(y, natural(x, z) + Math.max(0, d - 6) * 0.8);
     // Round the interchange, then under the surveyed road, then again below
     // its paving, which may lie lower than that road.
-    const range = museum.range(x, z);
+    const range = museum.range(x, z) ?? tunnel.range(x, z);
     if (range) y = T.MathUtils.clamp(y, ...range);
     y = besideWalks(x, z, y);
     if (range) y = Math.min(y, range[1]);
@@ -543,14 +544,23 @@ export function groundModel(
     if (laid !== undefined) return laid;
     const on = bridge && deckAt(p, bridge);
     if (on !== undefined) return on;
-    const paving = museum.top(p.x, p.z);
+    const paving = museum.top(p.x, p.z) ?? tunnel.top(p.x, p.z);
     if (paving !== undefined) return paving;
     const walk = onRing(p.x, p.z, WALKS[0] + 1);
     if (walk && Math.abs(walk.w) <= WALKS[0]) return walk.y;
     const near = nearest(p.x, p.z, 40);
     return near && near.distance <= VERGE ? near.y : height(p.x, p.z);
   }
-  return { height, natural, survey, nearest, surface, inLake, laid: museum };
+  return {
+    height,
+    natural,
+    survey,
+    nearest,
+    surface,
+    inLake,
+    laid: museum,
+    tunnel,
+  };
 }
 
 export type GroundModel = ReturnType<typeof groundModel>;

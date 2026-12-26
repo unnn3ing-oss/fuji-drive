@@ -1,8 +1,8 @@
 // The museum interchange, as the car meets it: a continuous surface with no
 // holes or steps along every way through it and across each way's width, the
 // survey's edge met without a step, nothing else paved on top of it, the ground
-// under it, its paint on it and not doubling the survey's, the tunnel mouth
-// shut.
+// under it, its paint on it and not doubling the survey's. The tunnel is
+// check-oisaka.mjs's.
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
@@ -14,6 +14,7 @@ registerHooks({
 const { roadNetwork, roadColliders, groundModel } =
   await import("../src/elevation.ts");
 const { groundGeometry, drawnHeight } = await import("../src/ground.ts");
+const { oisaka } = await import("../src/oisaka.ts");
 const { inPolygon } = await import("../src/network.ts");
 const { interchange, pavingHeight, drape } =
   await import("../src/interchange.ts");
@@ -30,6 +31,7 @@ for (const g of Object.values(walks)) drape(g, -0.015);
 drape(walks.asphalt, -0.02);
 const surface = roadColliders([ring, ...links], centers, [
   walks.bed,
+  oisaka(() => 0).floor.concrete,
   museum.paving,
   museum.verge,
   museum.walk,
@@ -227,13 +229,6 @@ for (const { points } of DATA.paint.lines)
         `painted twice at ${x.toFixed(1)},${z.toFixed(1)}`,
       );
   }
-
-// The tunnel mouth is shut across the whole road.
-const [shut] = museum.portal.barriers;
-assert(
-  shut.length >= 10 && Math.hypot(shut.p.x - 2023, shut.p.z - 241.5) < 3,
-  "barrier at the mouth",
-);
 
 console.log({ samples, inside, joins });
 console.log("interchange ok");

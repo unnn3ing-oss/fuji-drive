@@ -1,5 +1,5 @@
 // The Route 137 arm and the small loop by the museum of art: paving, verge,
-// walk, paint and the tunnel mouth, from road-data/interchange.json (map
+// walk and paint, from road-data/interchange.json (map
 // coordinates; written by tools/interchange.py, paint may be edited by hand).
 // Geometry only, so Node can test it.
 import * as T from "three/webgpu";
@@ -322,61 +322,6 @@ function paintGeometry() {
   return paint.geometry();
 }
 
-/** The mouth of the 追坂 tunnel: a concrete face, dark within, and shut. */
-function portal() {
-  const [a, b] = DATA.portal.map(([x, z]) => new T.Vector3(x, 0, z));
-  a.y = rimHeight(a.x + 0.3, a.z + 0.3) ?? rimHeight(a.x, a.z)!;
-  b.y = rimHeight(b.x - 0.3, b.z - 0.3) ?? rimHeight(b.x, b.z)!;
-  const across = b.clone().sub(a).setY(0),
-    width = across.length();
-  across.normalize();
-  // Into the hill.
-  const inward = new T.Vector3(across.z, 0, -across.x);
-  if (inward.x < 0) inward.negate();
-  const floor = (a.y + b.y) / 2,
-    yaw = Math.atan2(-across.z, across.x);
-  const box = (
-    s: number,
-    y: number,
-    deep: number,
-    wide: number,
-    tall: number,
-    thick: number,
-  ) =>
-    new T.BoxGeometry(wide, tall, thick)
-      .rotateY(yaw)
-      .translate(
-        a.x + across.x * s + inward.x * deep,
-        floor + y,
-        a.z + across.z * s + inward.z * deep,
-      );
-  const concrete = [
-    box(-1.2, 3.2, 0.5, 2.4, 7.4, 1),
-    box(width + 1.2, 3.2, 0.5, 2.4, 7.4, 1),
-    box(width / 2, 5.9, 0.5, width + 4.8, 2, 1),
-  ];
-  const dark = [box(width / 2, 2.4, 3, width, 5.2, 0.2)];
-  const red: T.BufferGeometry[] = [],
-    white: T.BufferGeometry[] = [];
-  const n = Math.round(width / 1.2);
-  for (let i = 0; i < n; i++)
-    (i % 2 ? white : red).push(
-      box(((i + 0.5) * width) / n, 0.8, -1.2, width / n, 0.3, 0.12),
-    );
-  const barriers = [
-    {
-      p: a
-        .clone()
-        .lerp(b, 0.5)
-        .addScaledVector(inward, -1.2)
-        .setY(floor + 0.45),
-      angle: Math.atan2(across.x, across.z),
-      length: width + 0.4,
-    },
-  ];
-  return { concrete, dark, red, white, barriers };
-}
-
 export function interchange() {
   return {
     paving: mesh(DATA.paving),
@@ -384,7 +329,6 @@ export function interchange() {
     walk: mesh(DATA.walk),
     faces: faces(),
     paint: paintGeometry(),
-    portal: portal(),
     /** Where trees and houses may not stand. */
     areas: [DATA.outline, [...DATA.kerb, ...[...DATA.back].reverse()]],
   };

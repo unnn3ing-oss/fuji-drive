@@ -1,3 +1,5 @@
+import { corridor, oisaka } from "./oisaka";
+import { drawOisaka } from "./oisakadraw";
 import { drape, interchange } from "./interchange";
 import { bridgeRoad } from "./bridge";
 import { junctions, junctionAreas } from "./junction";
@@ -135,7 +137,12 @@ export function build(
   const r137 = route137Layout(ring, centers[0]);
   const slabs = junctions(scene, asphalt, meadow, paths, centers);
   const museum = interchange();
-  const areas = [...junctionAreas(centers[1]), r137.outline, ...museum.areas];
+  const areas = [
+    ...junctionAreas(centers[1]),
+    r137.outline,
+    ...museum.areas,
+    corridor(),
+  ];
   const model = groundModel(
     profile.grid,
     heights,
@@ -237,24 +244,13 @@ export function build(
         [drape(g), new T.MeshBasicMaterial({ vertexColors: true })] as const,
     ),
     [museum.paving, asphalt],
-    [
-      museum.verge,
-      new T.MeshBasicMaterial({ map: grass, side: T.DoubleSide }),
-    ],
+    [museum.verge, new T.MeshBasicMaterial({ map: grass, side: T.DoubleSide })],
     [museum.walk, tinted(0.55, 0.83, 1.1)],
     [museum.faces, concrete],
     [museum.paint, new T.MeshBasicMaterial({ vertexColors: true })],
   ] as const)
     scene.add(new T.Mesh(geometry, material));
   scene.add(roadLetters(surveyLetters(ring)));
-  for (const [list, color] of [
-    [museum.portal.concrete, 0xaeaba2],
-    [museum.portal.dark, 0x0b0c0e],
-    [museum.portal.red, 0xc03a30],
-    [museum.portal.white, 0xe8e6de],
-  ] as const)
-    for (const g of list)
-      scene.add(new T.Mesh(g, new T.MeshLambertMaterial({ color })));
   const besideWalk = roadway([], walkAreas(ring));
   const paint = markings(scene, ring, closest);
   // Centre line: white dashes, solid yellow where passing across is banned.
@@ -675,6 +671,17 @@ export function build(
     }
     return inside;
   }
+  const hill = oisaka((p) => model.height(p.x, p.z));
+  drawOisaka(
+    scene,
+    hill,
+    new T.MeshBasicMaterial({
+      map: grass,
+      vertexColors: true,
+      side: T.DoubleSide,
+    }),
+    asphalt,
+  );
   const north = northJunction(scene, (p) => model.surface(p), paths);
   const lakeRoad = route137(
     scene,
@@ -699,7 +706,7 @@ export function build(
       ...corner.barriers,
       ...north.barriers,
       ...lakeRoad.barriers,
-      ...museum.portal.barriers,
+      ...hill.barriers.list,
     ],
     bridge,
     lamps: corner.lamps, // the south junction's
@@ -709,6 +716,7 @@ export function build(
     ground: model.surface,
     walkable: (p) =>
       deckAt(p, bridge.path) !== undefined ||
+      model.tunnel.top(p.x, p.z) !== undefined ||
       (!inLake(p.x, p.z) && flat(p, pts[closest(p)]) < 250),
     // The bridge has its own collider, as narrow as its deck.
     slabs: slabs.filter((s) => !s.userData.unseen),
@@ -716,7 +724,17 @@ export function build(
     surface: roadColliders(
       [ring, ...links],
       centers,
-      [...slabs, walks.bed, museum.paving, museum.verge, museum.walk],
+      [
+        ...slabs,
+        walks.bed,
+        museum.paving,
+        museum.verge,
+        museum.walk,
+        hill.floor.concrete,
+        hill.floor.asphalt,
+        ...hill.floor.walks,
+        ...hill.floor.verges,
+      ],
       [bridge.path],
     ),
     model,

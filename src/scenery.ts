@@ -6,6 +6,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { groundGeometry, drawnHeight } from "./ground";
 import { grassTexture } from "./coast";
 import { TUNNELS } from "./tunnels";
+import { boreLine } from "./oisaka";
 import type { GroundModel, Profile } from "./elevation";
 import type { Path } from "./network";
 
@@ -40,7 +41,7 @@ function blocks() {
 }
 
 /** Arch outline from the right foot over the crown to the left foot. */
-function arch(half: number, wall: number, crown: number) {
+export function arch(half: number, wall: number, crown: number) {
   const out: [number, number][] = [[half, FOOT]];
   for (let k = 0; k <= 12; k++) {
     const a = (Math.PI * k) / 12;
@@ -51,7 +52,7 @@ function arch(half: number, wall: number, crown: number) {
 }
 
 /** Join successive cross sections into one surface. */
-function loft(rows: T.Vector3[][]) {
+export function loft(rows: T.Vector3[][]) {
   const position: number[] = [],
     index: number[] = [];
   const m = rows[0].length;
@@ -187,7 +188,7 @@ export function scenery(
     return pts.slice(a, b + 1);
   });
   const grass = green;
-  const land = groundGeometry(model, grid, bored);
+  const land = groundGeometry(model, grid, [...bored, boreLine()]);
   group.add(groundMeshes(land, grass));
   const bores: number[][] = [];
   // Tunnels: lining, portals and the mountain they run through.
