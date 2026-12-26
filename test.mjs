@@ -164,6 +164,323 @@ async function touchTest() {
   await context.close();
   console.log("touch controls ok");
 }
+// What the small map must keep clear of: the named elements and, from the
+// driver's seat, the mirrors where the camera draws them.
+const layout = (selectors) => {
+  const { v, camera, T } = window.__check;
+  const boxes = {};
+  for (const s of selectors)
+    document.querySelectorAll(s).forEach((e, i) => {
+      const r = e.getBoundingClientRect();
+      if (r.width && r.height)
+        boxes[`${s} ${i}`] = [r.left, r.top, r.right, r.bottom];
+    });
+  const p = new T.Vector3();
+  if (v.cabin.visible)
+    for (const { mount, s } of v.rearViews) {
+      let [a, b, c, d] = [Infinity, Infinity, -Infinity, -Infinity];
+      mount.updateWorldMatrix(true, true);
+      mount.traverse((mesh) => {
+        const at = mesh.geometry?.attributes.position;
+        for (let i = 0; i < (at?.count ?? 0); i++) {
+          p.fromBufferAttribute(at, i)
+            .applyMatrix4(mesh.matrixWorld)
+            .project(camera);
+          const x = ((p.x + 1) / 2) * innerWidth,
+            y = ((1 - p.y) / 2) * innerHeight;
+          [a, b] = [Math.min(a, x), Math.min(b, y)];
+          [c, d] = [Math.max(c, x), Math.max(d, y)];
+        }
+      });
+      boxes[["mirror left", "mirror", "mirror right"][s + 1]] = [a, b, c, d];
+    }
+  return boxes;
+};
+const overlapping = (box, boxes) =>
+  Object.entries(boxes)
+    .filter(
+      ([, b]) =>
+        box[0] < b[2] && b[0] < box[2] && box[1] < b[3] && b[1] < box[3],
+    )
+    .map(([name]) => name);
+const mapBox = async (page, selector = "#minimap canvas") => {
+  const r = await page.locator(selector).boundingBox();
+  return [r.x, r.y, r.x + r.width, r.y + r.height];
+};
+// Two frames of the game, however slow they are here.
+const frames = (page) =>
+  page.evaluate(async () => {
+    for (let k = 0; k < 3; k++)
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+  });
+const mapState = (page) => page.evaluate(() => window.__check.minimap.state());
+/** The canvas's middle pixel, where the player is in the near view. */
+const middle = (page) =>
+  page.evaluate(() => {
+    const c = document.querySelector("#minimap canvas");
+    return [
+      ...c.getContext("2d").getImageData(c.width / 2, c.height / 2, 1, 1).data,
+    ];
+  });
+const URL_ = process.env.URL || "http://localhost:5173/";
+
+async function mapDesktopTest() {
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+  });
+  const page = await context.newPage(),
+    errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(URL_ + "?gl&check");
+  // Not on the start screen.
+  await page.locator("#start:enabled").waitFor({ timeout: 90000 });
+  assert.equal(await page.locator("#minimap").count(), 0);
+  await page.locator("#m-spot").selectOption("0");
+  await page.locator("#start").click();
+  await page.waitForSelector("#loading", { state: "detached", timeout: 90000 });
+  await page.locator("#minimap canvas").waitFor();
+  const clear = [
+    "header",
+    "#settings",
+    "#place",
+    "#spots button",
+    "#dash",
+    "#hint",
+    "footer",
+  ];
+  for (const [width, height] of [
+    [1440, 900],
+    [1920, 800],
+    [1280, 600],
+    [960, 540],
+    [800, 600],
+    [1280, 400],
+    [800, 450],
+    [390, 700],
+  ]) {
+    await page.setViewportSize({ width, height });
+    // The seat view has the mirrors, the outside view the speed readout.
+    for (const view of ["seat", "outside"]) {
+      await frames(page);
+      await page.waitForTimeout(500);
+      const box = await mapBox(page),
+        at = `${width}x${height} ${view}`;
+      const boxes = await page.evaluate(layout, clear);
+      assert.equal("mirror left" in boxes, view === "seat");
+      assert.deepEqual(overlapping(box, boxes), [], at);
+      if (view === "outside")
+        for (const [name, b] of Object.entries(boxes))
+          if (name.startsWith("#spots"))
+            assert.deepEqual(
+              overlapping(b, { dash: boxes["#dash 0"] }),
+              [],
+              at,
+            );
+      // Lower left, and about 200 px where the window is tall enough.
+      assert.ok(box[0] < width * 0.05 && box[3] > height * 0.8, at);
+      const size = box[2] - box[0];
+      assert.ok(size >= 80 && size <= 200.5, `${at}: ${size} px`);
+      if (height >= 800 && width > 900) assert.ok(size > 199, at);
+      assert.ok(boxes["#place 0"][0] >= box[2], at + ": place not moved");
+      // Nor does the moved name, or a spot, run into anything.
+      const { "#place 0": block, ...rest } = boxes;
+      const pieces = await page.evaluate(layout, [
+        "#place label",
+        "#place h1",
+        "#spots button",
+      ]);
+      const others = Object.fromEntries(
+        Object.entries(rest).filter(([name]) => !name.startsWith("#spots")),
+      );
+      for (const [name, b] of Object.entries(pieces))
+        if (!name.startsWith("mirror"))
+          assert.deepEqual(overlapping(b, others), [], `${at}: ${name}`);
+      await page.keyboard.press("v");
+    }
+  }
+  await page.setViewportSize({ width: 960, height: 540 });
+  // The player's arrow is in the middle, and it redraws at about 10 Hz.
+  assert.equal((await mapState(page)).mode, "near");
+  const [red, green, blue] = await middle(page);
+  assert.ok(red > 180 && red > green + 50 && green > blue, "no player arrow");
+  const before = (await mapState(page)).draws;
+  await page.waitForTimeout(2000);
+  const drawn = (await mapState(page)).draws - before;
+  assert.ok(drawn > 0 && drawn <= 22, `${drawn} draws in two seconds`);
+  // M: near, whole lake, hidden, and it is remembered.
+  const stored = () => page.evaluate(() => localStorage.getItem("fuji-map"));
+  const picture = () =>
+    page.evaluate(() => document.querySelector("#minimap canvas").toDataURL());
+  const near = await picture();
+  await page.keyboard.press("m");
+  await frames(page);
+  assert.equal((await mapState(page)).mode, "whole");
+  assert.equal(await stored(), "whole");
+  await page.waitForTimeout(300);
+  assert.notEqual(await picture(), near);
+  await page.keyboard.press("m");
+  await frames(page);
+  assert.equal(await stored(), "hidden");
+  assert.equal(await page.locator("#minimap canvas").isVisible(), false);
+  assert.equal(await page.locator("#minimap button").isVisible(), false);
+  // With the map away, the place name goes back to the edge.
+  assert.ok((await page.locator("#place").boundingBox()).x < 40);
+  await page.reload();
+  await page.locator("#start").click({ timeout: 90000 });
+  await page.waitForSelector("#loading", { state: "detached", timeout: 90000 });
+  assert.equal((await mapState(page)).mode, "hidden");
+  await page.keyboard.press("m");
+  await page.locator("#minimap canvas").waitFor();
+  assert.equal(await stored(), "near");
+  // A dialog over the game takes the key.
+  await page.locator("#help").click();
+  assert.match(await page.locator("article").innerText(), /M 小地圖/);
+  await page.keyboard.press("m");
+  assert.equal(await stored(), "near");
+  await page.locator("#close").click();
+  // On foot the map follows the walker.
+  await page.keyboard.press("p");
+  await page.keyboard.press("e");
+  await page.waitForFunction(() =>
+    document.querySelector("#dash").textContent.includes("步行"),
+  );
+  const start = (await mapState(page)).followed;
+  await page.keyboard.down("s");
+  await page.waitForFunction(
+    ([x, z]) => {
+      const [u, v] = window.__check.minimap.state().followed;
+      return Math.hypot(u - x, v - z) > 1.5;
+    },
+    start,
+    { timeout: 60000 },
+  );
+  await page.keyboard.up("s");
+  await page.waitForTimeout(500);
+  const apart = await page.evaluate(() => {
+    const { camera, minimap } = window.__check,
+      [x, z] = minimap.state().followed;
+    return Math.hypot(camera.position.x - x, camera.position.z - z);
+  });
+  assert.ok(apart < 0.5, `the map is ${apart} m from the walker`);
+  // None while taking pictures, and M does nothing there.
+  await page.keyboard.press("c");
+  await page.waitForSelector("main.photo");
+  assert.equal(await page.locator("#minimap").isVisible(), false);
+  await page.keyboard.press("m");
+  assert.equal(await stored(), "near");
+  const file = page.waitForEvent("download", { timeout: 90000 });
+  await page.keyboard.press("Enter");
+  await file;
+  assert.equal(await page.locator("#minimap").isVisible(), false);
+  await page.keyboard.press("c");
+  await page.locator("#minimap canvas").waitFor();
+  // At night it is dimmed.
+  await page.locator("#time").fill("1320");
+  await page.locator("#minimap.night").waitFor({ timeout: 60000 });
+  // The editors have no map.
+  for (const query of ["?edit", "?editor=roads"]) {
+    await page.goto(URL_ + query);
+    await page.waitForSelector("#loading", {
+      state: "detached",
+      timeout: 90000,
+    });
+    assert.equal(await page.locator("#minimap").count(), 0, query);
+  }
+  assert.deepEqual(errors, []);
+  await context.close();
+  console.log("small map on a desktop ok");
+}
+
+async function mapTouchTest() {
+  const context = await browser.newContext({
+    viewport: { width: 844, height: 390 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  const page = await context.newPage(),
+    errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(URL_ + "?gl&check&autostart");
+  await page.waitForSelector("#loading", { state: "detached", timeout: 90000 });
+  await page.locator("#minimap canvas").waitFor();
+  const clear = ["#touch button", "#t-steer", "#t-stick", "#place h1", "#dash"];
+  const sizes = [
+    [844, 390],
+    [932, 430],
+    [667, 375],
+    [640, 360],
+    [568, 320],
+    [1024, 768],
+    [621, 320],
+  ];
+  async function around(selector, when) {
+    for (const [width, height] of sizes) {
+      await page.setViewportSize({ width, height });
+      await frames(page);
+      await page.waitForTimeout(500);
+      const box = await mapBox(page, selector),
+        at = `${width}x${height} ${when}`;
+      assert.deepEqual(
+        overlapping(box, await page.evaluate(layout, clear)),
+        [],
+        at,
+      );
+      assert.ok(box[1] < height * 0.35 && box[2] > width * 0.45, at);
+      assert.ok(box[2] <= width && box[2] - box[0] <= 110.5, at);
+    }
+    await page.setViewportSize({ width: 844, height: 390 });
+    await frames(page);
+  }
+  await around("#minimap canvas", "in the seat");
+  await page.locator('#touch [data-key="v"]').tap();
+  await around("#minimap canvas", "outside");
+  await page.locator('#touch [data-key="v"]').tap();
+  // A tap changes the view; a button brings a hidden map back.
+  const mode = async () => (await mapState(page)).mode;
+  await page.locator("#minimap").tap();
+  assert.equal(await mode(), "whole");
+  await page.locator("#minimap").tap();
+  assert.equal(await mode(), "hidden");
+  await page.locator("#minimap button").waitFor();
+  await around("#minimap button", "hidden");
+  // With the map away the speed readout is back at the right edge.
+  await page.locator('#touch [data-key="v"]').tap();
+  await around("#minimap button", "hidden, outside");
+  const readout = await page.locator("#dash").boundingBox();
+  assert.ok(844 - readout.x - readout.width < 13, "readout not at the edge");
+  await page.locator('#touch [data-key="v"]').tap();
+  await page.locator("#minimap button").tap();
+  assert.equal(await mode(), "near");
+  // The menu's panel covers the game, map included.
+  await page.locator("#t-menu").tap();
+  assert.equal(await page.locator("#minimap").isVisible(), false);
+  await page.locator("#t-menu").tap();
+  await page.locator('#touch [data-key="p"]').tap();
+  await page.locator('#t-extras [data-key="e"]:not(.off)').tap();
+  await page.locator('#touch[data-mode="walk"]').waitFor({ state: "attached" });
+  await around("#minimap canvas", "on foot");
+  await page.locator('#t-walk [data-key="c"]').tap();
+  await page
+    .locator('#touch[data-mode="photo"]')
+    .waitFor({ state: "attached" });
+  await frames(page);
+  assert.equal(await page.locator("#minimap").isVisible(), false);
+  // Held upright, the notice to turn the phone covers everything.
+  await page.locator('#t-shoot [data-key="c"]').tap();
+  await page.locator("#minimap canvas").waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator("#rotate").waitFor({ state: "visible" });
+  const [x0, y0, x1, y1] = await mapBox(page);
+  assert.ok(
+    await page.evaluate(
+      ([x, y]) => !!document.elementFromPoint(x, y).closest("#rotate"),
+      [(x0 + x1) / 2, (y0 + y1) / 2],
+    ),
+  );
+  assert.deepEqual(errors, []);
+  await context.close();
+  console.log("small map on a phone ok");
+}
 try {
   const page = await browser.newPage({ viewport: { width: 960, height: 540 } });
   const errors = [];
@@ -243,7 +560,7 @@ try {
     const loop = await page.evaluate(lampsInLoop);
     console.log("lamps in the loop", JSON.stringify(loop));
     assert.deepEqual(loop.wrong, []);
-    assert.match(await page.locator("header").innerText(), /v0\.5\.7/);
+    assert.match(await page.locator("header").innerText(), /v0\.5\.8/);
     await page.screenshot({ path: "/tmp/drive.png" });
     assert.equal(await page.locator("#car option").count(), 4);
     await page.locator("#level").fill("24");
@@ -468,6 +785,8 @@ try {
     assert.equal(await page.locator("#car").inputValue(), "tallwagon");
     assert.match(page.url(), /car=tallwagon/);
     await touchTest();
+    await mapDesktopTest();
+    await mapTouchTest();
     await editorTest(browser, process.env.URL || "http://localhost:5173/");
     await anchorTest(browser, process.env.URL || "http://localhost:5173/");
     await commitTest(browser, process.env.URL || "http://localhost:5173/");

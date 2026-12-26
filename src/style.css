@@ -635,6 +635,123 @@ body.touch main.photo #dash {
   }
 }
 
+/* The small map (src/minimap.ts): lower left on a desktop, with the place name
+   and spots moved to its right. The left door mirror's foot is at about 61% of
+   the height, so the map stays in what is left below. */
+#minimap {
+  position: fixed;
+  z-index: 2;
+  pointer-events: none;
+  --map-bottom: max(12px, 3vh);
+  --map: min(200px, calc(37vh - var(--map-bottom)));
+  left: 3%;
+  bottom: var(--map-bottom);
+}
+#minimap[hidden],
+#minimap button {
+  display: none;
+}
+#minimap canvas {
+  position: static;
+  display: block;
+  width: var(--map);
+  height: var(--map);
+  cursor: auto;
+}
+#minimap.away canvas {
+  display: none;
+}
+#minimap.night {
+  opacity: 0.85;
+}
+body.map-on:not(.touch) #place {
+  left: calc(3% + min(200px, calc(37vh - max(12px, 3vh))) + 16px);
+  /* Clear of the speed readout at the lower right. */
+  max-width: calc(97% - 3% - min(200px, calc(37vh - max(12px, 3vh))) - 190px);
+}
+body.map-on:not(.touch) #spots {
+  flex-wrap: wrap;
+}
+/* The hint bar runs across the window here: the map sits above it. */
+@media (max-width: 900px) {
+  body:not(.touch) #minimap {
+    --map-bottom: calc(4vh + 52px);
+    --map: max(80px, min(200px, 24vw, calc(37vh - var(--map-bottom))));
+  }
+}
+/* A narrow or short window has no room for the full place block beside the
+   map: the name is made small, and the block sits clear of the hint bar. */
+@media (max-width: 900px), (max-height: 520px) {
+  body.map-on:not(.touch) #place {
+    bottom: calc(4% + 58px);
+  }
+  body.map-on:not(.touch) #place label {
+    display: none;
+  }
+  body.map-on:not(.touch) #place h1 {
+    font-size: 18px;
+    letter-spacing: 2px;
+    margin: 0 0 6px;
+  }
+}
+@media (max-width: 900px) {
+  body.map-on:not(.touch) #place {
+    left: calc(3% + max(80px, min(200px, 24vw, calc(33vh - 52px))) + 12px);
+    max-width: calc(
+      94% - max(80px, min(200px, 24vw, calc(33vh - 52px))) - 12px
+    );
+  }
+  /* From outside the car the speed readout is at the lower right. */
+  body.map-on:not(.touch) main:not(.seated) #place {
+    bottom: calc(12% + 82px);
+  }
+}
+/* Phones: upper right, under the row of buttons and above the right mirror. */
+body.touch #minimap {
+  /* The right mirror starts about half way down. */
+  --map: min(110px, calc(50vh - var(--top) - 50px));
+  top: calc(var(--top) + 46px);
+  right: var(--right);
+  left: auto;
+  bottom: auto;
+  pointer-events: auto;
+  touch-action: none;
+}
+body.touch #minimap.away button {
+  display: block;
+  min-width: 44px;
+  min-height: 40px;
+  padding: 6px 10px;
+  font: 13px system-ui;
+  background: #102435a8;
+  backdrop-filter: none;
+}
+body.touch.panel #minimap {
+  display: none;
+}
+/* The speed readout makes room for the map. With the map away the readout is
+   back at the edge, and the button that brings the map back stands beside it. */
+body.touch #minimap.away {
+  right: calc(var(--right) + 164px);
+}
+body.touch.map-on main #dash {
+  right: calc(var(--right) + 118px);
+}
+/* Narrow phones: the buttons take two rows and the mirrors are high, leaving
+   only a small square between the second row and the right mirror. */
+@media (orientation: landscape) and (max-width: 620px) {
+  body.touch #minimap {
+    --map: 56px;
+    top: calc(var(--top) + 92px);
+  }
+  body.touch.map-on main #dash {
+    right: calc(var(--right) + 62px);
+  }
+  body.touch #minimap.away {
+    right: calc(var(--right) + 164px);
+  }
+}
+
 /* Paint from this browser's draft is on the road (the editor, ?edit). */
 #paint-draft {
   position: fixed;
