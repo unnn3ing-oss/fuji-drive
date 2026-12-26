@@ -125,6 +125,8 @@
 }
 /* The road anchor mode: tools down the left, a status line along the foot. */
 #ed.roads {
+  /* Shift-clicks and drags on the canvas must not mark the page's words. */
+  user-select: none;
   grid-template: auto minmax(0, 1fr) auto / auto minmax(0, 1fr) 280px;
 }
 #ed.roads header {

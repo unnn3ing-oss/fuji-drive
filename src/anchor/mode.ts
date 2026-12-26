@@ -252,9 +252,10 @@ export async function run() {
       g.lineWidth = Math.max(8, 2 / scale);
       g.strokeStyle = "#43464a";
       g.stroke(under.bridge);
-      g.setLineDash([5, 5]);
+      // From far off the road is thinner than a pixel: its line stays to be seen.
+      g.setLineDash(scale < 1 ? [] : [5, 5]);
       g.lineWidth = 1 / scale;
-      g.strokeStyle = "#c9c4a655";
+      g.strokeStyle = scale < 1 ? "#c9c4a6" : "#c9c4a655";
       g.stroke(under.centre);
       g.restore();
     }
@@ -1039,7 +1040,16 @@ export async function run() {
   const read = (key: string) =>
     M.readDraft({ getItem: (k) => localStorage.getItem(k) }, key);
   const last = read(M.DRAFT_KEY);
-  if (last.error) c.say(`上次的暫存無法使用（${last.error}），沒有載入`, true);
+  if (last.error) {
+    c.say(`上次的暫存無法使用（${last.error}），沒有載入`, true);
+    // Its text is set aside, so that the next save does not destroy it.
+    try {
+      localStorage.setItem(
+        M.DRAFT_KEY + ":unreadable",
+        localStorage.getItem(M.DRAFT_KEY)!,
+      );
+    } catch {}
+  }
   if (last.saved?.doc.paths.length) {
     deciding = true;
     const box = $<HTMLElement>("rd-restore");

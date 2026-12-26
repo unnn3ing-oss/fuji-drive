@@ -242,7 +242,8 @@ export class Controller {
     if (this.drag) return;
     this.nudging = false;
     this.say("");
-    this.snap = null;
+    // The pen lays its point where its preview showed it, hold and all.
+    if (this.tool !== "pen") this.snap = null;
     const world = this.world(s);
     const begin = (intent: Intent) => {
       this.drag = {

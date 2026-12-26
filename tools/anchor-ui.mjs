@@ -64,7 +64,10 @@ export function tools(page) {
       await t.move(to, ...fromOffset, { steps });
       await page.mouse.up();
     },
-    key: (k) => page.keyboard.press(k),
+    key: async (k) => {
+      await page.keyboard.press(k);
+      await t.frame();
+    },
     tool: (id) => page.locator(`#rd-tools [data-tool="${id}"]`).click(),
     import: async (doc) => {
       await page.locator("#rd-import").setInputFiles({
@@ -283,14 +286,12 @@ export async function toolTests(browser, url) {
     blur: () => page.evaluate(() => window.dispatchEvent(new Event("blur"))),
     pointercancel: () =>
       page.evaluate(() =>
-        document
-          .querySelector("#rd-map")
-          .dispatchEvent(
-            new PointerEvent("pointercancel", {
-              pointerId: 1,
-              isPrimary: true,
-            }),
-          ),
+        document.querySelector("#rd-map").dispatchEvent(
+          new PointerEvent("pointercancel", {
+            pointerId: 1,
+            isPrimary: true,
+          }),
+        ),
       ),
     lostpointercapture: () =>
       page.evaluate(() =>
@@ -396,10 +397,12 @@ export async function toolTests(browser, url) {
   // A plain drag moves it; Delete removes it, and undo brings it back.
   await e.drag(whole.paths[0].anchors[1].p, [8, 12]);
   assert.equal((await e.doc()).paths.length, 1);
+  const held = (await e.state()).paths;
   await e.key("Delete");
   assert.equal((await e.doc()).paths.length, 0);
   await e.key(`${MOD}+z`);
   assert.equal((await e.doc()).paths.length, 1);
+  assert.deepEqual((await e.state()).paths, held, "undo restores the choice");
 
   // Space drags the view; the wheel keeps what is under the pointer.
   const view = await e.view();
@@ -541,6 +544,259 @@ export async function toolTests(browser, url) {
   }
 }
 
+/** M3: snapping, the file and the draft kept on the device (I05, D01, D02). */
+export async function keepTests(browser, url) {
+  const e = await openEditor(browser, url),
+    { page } = e;
+  const two = draft([
+    [-10, -7],
+    [0, 0],
+  ]);
+  two.paths.push({
+    ...draft([
+      [20, 13],
+      [30, 20],
+    ]).paths[0],
+    id: "u",
+  });
+  two.paths[1].anchors.forEach((a, i) => (a.id = `u${i}`));
+  await e.import(two);
+  await e.key("a");
+  await e.look(5, 3, 100);
+  await page.locator("#rd-grid").uncheck();
+  const moving = async () => (await e.shown()).paths[1].anchors[0].p;
+  const d = (px) => px / Math.SQRT2;
+  const to = (px) => e.move([0, 0], d(px), d(px), { steps: 2 });
+  const start = async () => {
+    await e.move([20, 13]);
+    await page.mouse.down();
+  };
+  await start();
+  await to(13);
+  assert.equal(await e.snap(), null, "13 px: not yet");
+  await to(10);
+  assert.equal(await e.snap(), null, "10 px on the way in: not yet");
+  await to(7);
+  assert.equal((await e.snap())?.kind, "end", "7 px: in");
+  assert.deepEqual(await moving(), [0, 0]);
+  await to(10);
+  assert.equal((await e.snap())?.kind, "end", "10 px: held");
+  assert.deepEqual(await moving(), [0, 0]);
+  await to(13);
+  assert.equal(await e.snap(), null, "13 px: let go");
+  assert.notDeepEqual(await moving(), [0, 0]);
+  // S pauses at once, and lets it back when released.
+  await to(5);
+  assert.equal((await e.snap())?.kind, "end");
+  await page.keyboard.down("s");
+  assert.equal(await e.snap(), null);
+  assert.notDeepEqual(await moving(), [0, 0]);
+  await e.frame();
+  assert.match(await page.locator("#rd-snap").textContent(), /暫停/);
+  await page.keyboard.up("s");
+  assert.equal((await e.snap())?.kind, "end");
+  // Shift against snapping: the move stays on its 45° ray; pressed and let go
+  // while the mouse is still.
+  await page.keyboard.down("Shift");
+  let p = await moving();
+  const angle = (Math.atan2(p[1] - 13, p[0] - 20) * 180) / Math.PI;
+  assert(Math.abs(angle / 45 - Math.round(angle / 45)) < 1e-6, `${angle}°`);
+  assert.notDeepEqual(p, [0, 0]);
+  assert.notEqual((await e.snap())?.kind, "end");
+  await page.keyboard.up("Shift");
+  assert.deepEqual(await moving(), [0, 0]);
+  await page.mouse.up();
+  assert.deepEqual((await e.doc()).paths[1].anchors[0].p, [0, 0]);
+  // Lying together joins nothing.
+  assert.equal((await e.doc()).paths.length, 2);
+  await e.key(`${MOD}+z`);
+  // Cmd/Ctrl+U switches it off.
+  await e.key(`${MOD}+u`);
+  await start();
+  await to(3);
+  assert.equal(await e.snap(), null);
+  await e.key("Escape");
+  await page.mouse.up();
+  await e.key(`${MOD}+u`);
+  // The pen lays its point where the preview showed it.
+  await e.key("p");
+  await to(7);
+  await e.frame();
+  assert.equal((await e.snap())?.kind, "end");
+  await e.move([0, 0], d(10), d(10));
+  assert.equal((await e.snap())?.kind, "end");
+  await page.mouse.down();
+  await page.mouse.up();
+  await e.key("Escape");
+
+  // D01: out to a file and back.
+  const status = () => page.locator("#rd-status").textContent();
+  await e.key("a");
+  await e.import({ ...two, note: "kept" });
+  await e.look(5, 3, 100);
+  await e.drag([30, 20], [33, 24]);
+  await e.frame();
+  assert.match(await status(), /未匯出/);
+  const before = await e.doc();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.locator("#rd-export").click(),
+  ]);
+  const text = readFileSync(await download.path(), "utf8");
+  assert.deepEqual(JSON.parse(text), before);
+  await e.frame();
+  assert.match(await status(), /已匯出/);
+  // Only what lasts is written: no view, choice or history.
+  assert.deepEqual(Object.keys(JSON.parse(text)).sort(), [
+    "note",
+    "paths",
+    "plane",
+    "schemaVersion",
+    "units",
+  ]);
+  // Changed, the note returns; undone back to the file's state, it goes.
+  await e.drag([33, 24], [35, 20]);
+  await e.frame();
+  assert.match(await status(), /未匯出/);
+  await e.key(`${MOD}+z`);
+  await e.frame();
+  assert.match(await status(), /已匯出/);
+  await page.locator("#rd-new").click();
+  assert.equal((await e.doc()).paths.length, 0);
+  await e.import(text);
+  assert.deepEqual(await e.doc(), before);
+  await e.key(`${MOD}+z`);
+  assert.equal((await e.doc()).paths.length, 0, "an import can be undone");
+  await e.key(`Shift+${MOD}+Z`);
+  // A bad file says where, and leaves the work and its history alone.
+  const steps = await e.steps();
+  const spoil = (f) => {
+    const x = JSON.parse(text);
+    f(x);
+    return x;
+  };
+  for (const [file, where] of [
+    ["{ broken", /JSON 格式錯誤/],
+    [spoil((x) => (x.schemaVersion = 9)), /版本 9/],
+    [
+      spoil((x) => (x.paths[1].anchors[0].id = "q0")),
+      /paths\[1\]\.anchors\[0\]\.id：重複/,
+    ],
+    [
+      spoil((x) => (x.paths[0].anchors[1].p = [1, "2"])),
+      /paths\[0\]\.anchors\[1\]\.p/,
+    ],
+    [
+      spoil((x) => (x.paths[0].anchors[1].out = [1])),
+      /paths\[0\]\.anchors\[1\]\.out/,
+    ],
+  ]) {
+    await e.import(file);
+    assert.match(await page.locator("#rd-message").textContent(), where);
+    assert.deepEqual(await e.doc(), before);
+    assert.equal(await e.steps(), steps);
+  }
+  // Replacing unexported work asks first.
+  await e.key("a");
+  await e.drag([33, 24], [34, 26]);
+  await e.frame();
+  const work = await e.doc();
+  page.removeAllListeners("dialog");
+  let asked = 0;
+  page.once("dialog", (q) => (asked++, q.dismiss()));
+  await page.locator("#rd-sample").click();
+  assert.equal(asked, 1);
+  assert.deepEqual(await e.doc(), work);
+  page.once("dialog", (q) => (asked++, q.accept()));
+  await page.locator("#rd-sample").click();
+  assert.equal(asked, 2);
+  assert.equal((await e.doc()).paths[0].id, "bend");
+  page.on("dialog", (q) => q.accept());
+
+  // D02: the draft. Written half a second after a change, never mid drag.
+  const stored = () =>
+    page.evaluate(() => {
+      const t = localStorage.getItem("fuji-drive:road-anchors:v1:world-ring");
+      return t && JSON.parse(t).doc;
+    });
+  await e.frame();
+  await page.locator("#rd-status", { hasText: "本機已暫存" }).waitFor();
+  const committed = await e.doc();
+  assert.deepEqual(await stored(), committed);
+  await e.move([10, 0]);
+  await page.mouse.down();
+  await e.move([14, 4], 0, 0, { steps: 4 });
+  await page.waitForTimeout(900);
+  assert.deepEqual(await stored(), committed, "written during a drag");
+  // Reloaded in mid drag: the last commit, and only when asked for.
+  await page.reload();
+  await ready(page);
+  await page.mouse.up();
+  await page.locator("#rd-restore").waitFor();
+  assert.equal((await e.doc()).paths.length, 0, "restored unasked");
+  await page.waitForTimeout(900);
+  assert.deepEqual(await stored(), committed, "overwritten unasked");
+  await page.locator("#rd-resume").click();
+  assert.deepEqual(await e.doc(), committed);
+  // Passed over, it is set aside and not destroyed.
+  await page.reload();
+  await ready(page);
+  await page.locator("#rd-skip").click();
+  await e.click([1620, 530]);
+  await e.click([1650, 560]);
+  await page.locator("#rd-status", { hasText: "本機已暫存" }).waitFor();
+  assert.equal((await stored()).paths[0].id, "p1");
+  await page.locator("#rd-backup").click();
+  await e.frame();
+  assert.deepEqual(await e.doc(), committed);
+  // Storage that refuses: said so, and the file can still be had.
+  await page.evaluate(() => {
+    Storage.prototype.setItem = () => {
+      throw new Error("QuotaExceededError");
+    };
+  });
+  await e.key("a");
+  await e.look(5, 5, 400);
+  await e.drag([10, 0], [12, 2]);
+  await page.locator("#rd-download:visible").waitFor();
+  assert.match(await page.locator("#rd-message").textContent(), /下載 JSON/);
+  const [saved] = await Promise.all([
+    page.waitForEvent("download"),
+    page.locator("#rd-download").click(),
+  ]);
+  assert.deepEqual(
+    JSON.parse(readFileSync(await saved.path(), "utf8")),
+    await e.doc(),
+  );
+  // A draft that cannot be read is not loaded, and is said.
+  assert.deepEqual(e.errors, []);
+  await e.context.close();
+  const b = await openEditor(browser, url);
+  await b.page.evaluate(() =>
+    localStorage.setItem("fuji-drive:road-anchors:v1:world-ring", "{ broken"),
+  );
+  await b.page.reload();
+  await ready(b.page);
+  await b.frame();
+  assert.match(await b.page.locator("#rd-message").textContent(), /無法使用/);
+  assert.equal((await b.doc()).paths.length, 0);
+  assert.equal(
+    await b.page.evaluate(() =>
+      localStorage.getItem("fuji-drive:road-anchors:v1:world-ring:unreadable"),
+    ),
+    "{ broken",
+  );
+  assert.deepEqual(b.errors, []);
+  await b.context.close();
+  // Without the road, the tools still work and the reason is shown.
+  const context = await browser.newContext(),
+    page2 = await context.newPage();
+  await page2.route("**/world.json", (r) => r.abort());
+  await page2.goto(url + "?editor=roads&check");
+  await page2.locator("#rd-under-note", { hasText: "載入失敗" }).waitFor();
+  await context.close();
+}
+
 /** After leaving, the game drives and takes a picture as ever; on its own it
  * has nothing of the editor (I06, D02). */
 export async function gameTest(browser, url) {
@@ -602,6 +858,7 @@ async function assertNoEditor(page) {
 
 export async function anchorTest(browser, url) {
   await toolTests(browser, url);
+  await keepTests(browser, url);
   await gameTest(browser, url);
   console.log("road anchor editor ok");
 }

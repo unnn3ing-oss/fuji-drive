@@ -9,6 +9,7 @@ registerHooks({
 const G = await import("../src/anchor/geometry.ts");
 const M = await import("../src/anchor/model.ts");
 const O = await import("../src/anchor/ops.ts");
+const { findSnap } = await import("../src/anchor/snap.ts");
 
 const near = (a, b, by = 1e-6) => assert(Math.abs(a - b) <= by, `${a} != ${b}`);
 const vec = (a, b, by = 1e-6) => {
@@ -411,6 +412,59 @@ assert.equal(O.dragSegment(bend, "bend", 0, 0.96, [1, 1]), bend);
   assert.equal(two.paths[0], d.paths[0]);
   assert.equal(ids[0], two.paths[1].id);
   M.validate(two);
+}
+
+// --- Snapping: the order of what takes hold, and letting go (I05) ------------
+{
+  const path = (id, anchors) => ({ id, closed: false, anchors });
+  const d = {
+    ...M.empty(),
+    paths: [
+      path("h", [A("h0", [-20, 0]), A("h1", [0, 0]), A("h2", [20, 0])]),
+      path("v", [A("v0", [6, -7]), A("v1", [6, 7])]),
+    ],
+  };
+  const free = {
+    scale: 10,
+    grid: true,
+    moving: new Set(),
+    origin: null,
+    held: null,
+  };
+  const snap = (p, o = {}) => findSnap(d, p, { ...free, ...o });
+  const is = (s, kind, p) => {
+    assert.equal(s?.kind, kind, JSON.stringify(s));
+    vec(s.p, p);
+  };
+  is(snap([-19.8, 0.3]), "end", [-20, 0]);
+  is(snap([0.2, 0.3]), "anchor", [0, 0]);
+  is(snap([6.2, 0.3]), "cross", [6, 0]);
+  is(snap([-10.2, 0.3]), "middle", [-10, 0]);
+  is(snap([-4, 0.3]), "path", [-4, 0]);
+  // Level with a point, away from any line.
+  is(snap([-19.7, 5.2]), "align", [-20, 5.2]);
+  is(snap([13.9, 4.1]), "grid", [14, 4]);
+  assert.equal(snap([13.9, 4.1], { grid: false }), null);
+  // Nothing of what is being moved, nor its segments.
+  const moving = new Set(["h1"]);
+  // (Level with the points still there, but no longer "on the path".)
+  is(snap([-4, 0.3], { grid: false, moving }), "align", [-4, 0]);
+  is(snap([0.2, 0.3], { grid: false, moving }), "align", [0.2, 0]);
+  // In at 7 px, held at 10, let go at 13.
+  const diagonal = (px) => [-20 - px / 10 / Math.SQRT2, -px / 10 / Math.SQRT2];
+  const o = { grid: false };
+  const held = snap(diagonal(7), o);
+  is(held, "end", [-20, 0]);
+  assert.equal(snap(diagonal(10), o), null);
+  is(snap(diagonal(10), { ...o, held }), "end", [-20, 0]);
+  assert.equal(snap(diagonal(13), { ...o, held }), null);
+  // Held to 45°: only places on the ray; alignment meets the ray.
+  const origin = [-30, -10];
+  const s = snap([-19.9, 0.1], { grid: false, origin });
+  assert(s);
+  near(s.p[0] - origin[0], s.p[1] - origin[1], 1e-6);
+  const off = snap([-19.6, -1.9], { grid: false, origin: [-30, -1.9] });
+  is(off, "align", [-20, -1.9]);
 }
 
 console.log("road anchors ok", { "largest split deviation (m)": worst });
