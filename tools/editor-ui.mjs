@@ -31,7 +31,7 @@ export async function editorTest(browser, url, shot) {
   assert.equal(await page.locator("#ed-write").count(), 0);
   assert.match(await page.locator("#ed aside").textContent(), /AI 車道/);
 
-  // A bar laid on an orange line is shown as a fault, and undone.
+  // A bar may be laid on an orange line: the orange stays on top, no warning.
   // The point of an orange line nearest the middle of the first view.
   const orange = await page.evaluate(() => {
     const d = ([x, z]) => Math.hypot(x - 1625, z - 535);
@@ -44,20 +44,18 @@ export async function editorTest(browser, url, shot) {
   await page.locator("#ed-template").selectOption("bar");
   await page.mouse.click(...(await screen(orange)));
   assert.equal(await count(), start + 1);
-  await faults(1);
-  await page.locator("#ed-faults li", { hasText: "壓在橘線上" }).waitFor();
-  if (shot) await page.screenshot({ path: `${shot}/editor-fault.png` });
+  // The warnings are worked out a moment after the change.
+  await page.waitForTimeout(600);
+  await faults(0);
+  if (shot) await page.screenshot({ path: `${shot}/editor-orange-on-top.png` });
   // Drag it away with the mouse.
   const [x, y] = await screen(orange);
   await page.mouse.move(x, y);
   await page.mouse.down();
   await page.mouse.move(x - 40, y - 40, { steps: 5 });
   await page.mouse.up();
-  await faults(0);
   await page.locator("#ed-undo").click();
-  await faults(1);
   await page.locator("#ed-undo").click();
-  await faults(0);
   assert.equal(await count(), start);
   await page.locator("#ed-redo").click();
   assert.equal(await count(), start + 1);

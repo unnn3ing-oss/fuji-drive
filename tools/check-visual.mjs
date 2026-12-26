@@ -694,9 +694,6 @@ for (const island of [...NORTH.islands, NORTH.gravel])
         );
         tried++;
         if (!under(x, z) || figure(x, z)) continue;
-        // The tip of one hatch bar on the bridge approach reaches the middle of
-        // the line beside it, as traced; the approach is left as it was.
-        if (Math.hypot(x - 1570.9, z - 586.2) < 0.9) continue;
         // A stop line may close the end of the line it is drawn to.
         if (
           mesh.isInstancedMesh &&

@@ -1,6 +1,7 @@
 import { bridgeRoad } from "./bridge";
 import { junctions, junctionAreas } from "./junction";
-import { ringCovered, ringSpans } from "./northpaint";
+import { paintData, ringCovered, ringSpans } from "./northpaint";
+import { orangeCover } from "./paintdraw";
 import {
   makePath,
   deckAt,
@@ -289,7 +290,8 @@ export function build(scene, map, dem, profile: Profile, ground: ArrayBuffer) {
   }
   scene.add(
     new T.Mesh(
-      markingsMesh.geometry(),
+      // The data file's orange lines lie on top of everything (paintdraw.ts).
+      orangeCover(paintData())(markingsMesh.geometry()),
       new T.MeshBasicMaterial({ vertexColors: true }),
     ),
   );

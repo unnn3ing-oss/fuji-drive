@@ -1,10 +1,11 @@
-// The editor's live warnings: the rules of tools/check-visual.mjs section 7,
-// on the paint as it would be drawn, seen from above. Keep the two alike. The
-// one addition is `gap`: two orange ends facing each other 6 to 50 cm apart.
-import { textCorners, type P, type PaintData } from "./paintdata";
+// The editor's live warnings: the rules of tools/check-visual.mjs section 7 for
+// the orange lines, on the paint as it would be drawn, seen from above. Keep the
+// two alike. The one addition is `gap`: two orange ends facing each other 6 to
+// 50 cm apart. Paint under an orange line is no fault: it is cut away.
+import type { P, PaintData } from "./paintdata";
 import { buildPaint } from "./paintdraw";
 
-export type Fault = { kind: "overlap" | "step" | "crack" | "gap"; at: P };
+export type Fault = { kind: "step" | "crack" | "gap"; at: P };
 type Triangle = [P, P, P];
 
 const d = (a: P, b: P) => Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -36,41 +37,35 @@ function stack(triangles: Triangle[]) {
     );
 }
 
-/** The triangles of the lines, orange ones apart. Orange figures are lettering,
- * not lines, and are left out of both. */
+/** The triangles of the orange lines. Orange figures are lettering, not lines,
+ * and are left out. */
 function inked(data: PaintData) {
   const { traced, faded, edge } = buildPaint(
     { ...data, shapes: data.shapes.filter((s) => s.color !== "orange") },
     () => 0,
   );
-  const orange: Triangle[] = [],
-    white: Triangle[] = [];
+  const orange: Triangle[] = [];
   for (const g of [traced, faded, edge]) {
     const p = g.getAttribute("position"),
       c = g.getAttribute("color");
     for (let i = 0; i < p.count; i += 3) {
-      const t = [0, 1, 2].map((k): P => [
-        p.getX(i + k),
-        p.getZ(i + k),
-      ]) as Triangle;
       const isOrange =
         c.getX(i) > 0.6 &&
         c.getY(i) > 0.2 &&
         c.getY(i) < 0.55 &&
         c.getZ(i) < 0.15;
-      (isOrange ? orange : white).push(t);
+      if (isOrange)
+        orange.push(
+          [0, 1, 2].map((k): P => [p.getX(i + k), p.getZ(i + k)]) as Triangle,
+        );
     }
     g.dispose();
   }
-  for (const text of data.texts) {
-    const [a, b, c, e] = textCorners(text);
-    white.push([a, b, c], [a, c, e]);
-  }
-  return { orange, white };
+  return orange;
 }
 
 export function paintFaults(data: PaintData): Fault[] {
-  const { orange, white } = inked(data);
+  const orange = inked(data);
   // The stubs beyond the area go on from where its lines end.
   const outside = inked({
     ...data,
@@ -80,7 +75,7 @@ export function paintFaults(data: PaintData): Fault[] {
     lines: data.outside
       .filter((l) => l.color === "orange")
       .map((l, i) => ({ ...l, id: `outside-${i}` })),
-  }).orange;
+  });
   orange.push(...outside);
   const ink = stack(orange),
     faults: Fault[] = [];
@@ -88,34 +83,6 @@ export function paintFaults(data: PaintData): Fault[] {
     if (!faults.some((f) => f.kind === kind && d(f.at, at) < 3))
       faults.push({ kind, at: [+at[0].toFixed(2), +at[1].toFixed(2)] });
   };
-
-  // Nothing lies on an orange line's middle: paint may abut one, never reach it.
-  const under = (x: number, z: number) =>
-    [-0.05, 0.05].every((u) => ink(x + u, z) && ink(x, z + u));
-  const hits = new Map<string, { at: P; count: number }>();
-  for (const t of white) {
-    const long = Math.max(...[0, 1, 2].map((i) => d(t[(i + 1) % 3], t[i])));
-    const n = Math.min(80, Math.ceil(long / 0.05));
-    for (let i = 0; i < n; i++)
-      for (let j = 0; i + j < n; j++) {
-        const [x, z] = [0, 1].map(
-          (k) =>
-            t[0][k] +
-            ((t[1][k] - t[0][k]) * (i + 1 / 3) +
-              (t[2][k] - t[0][k]) * (j + 1 / 3)) /
-              n,
-        );
-        if (!under(x, z)) continue;
-        // The traced tip of one hatch bar on the bridge approach.
-        if (Math.hypot(x - 1570.9, z - 586.2) < 0.9) continue;
-        const key = `${Math.round(x / 3)} ${Math.round(z / 3)}`;
-        const hit = hits.get(key) ?? { at: [x, z] as P, count: 0 };
-        hit.count++;
-        hits.set(key, hit);
-      }
-  }
-  for (const { at, count } of hits.values())
-    if (count > 3) fault("overlap", at);
 
   // Where one piece of an orange line takes over from another.
   const key = (p: P) => `${p[0].toFixed(3)} ${p[1].toFixed(3)}`;

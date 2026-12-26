@@ -146,7 +146,9 @@ const orange = file.lines.filter((l) => l.color === "orange");
 const kinds = (data) => [...new Set(paintFaults(data).map((f) => f.kind))];
 // A bar laid on the orange line.
 const mid = orange[0].points[Math.floor(orange[0].points.length / 2)];
-assert.deepEqual(kinds(P.place(file, "bar", mid, 0).data), ["overlap"]);
+// Orange is on top: that is no fault, the paint under it being cut away
+// (check-overpaint.mjs).
+assert.deepEqual(kinds(P.place(file, "bar", mid, 0).data), []);
 // An orange line cut in two, the far piece 5 cm aside, then 3 cm short.
 const straight = (from, to, z) => ({
   id: `t${from}`,

@@ -1,5 +1,6 @@
 // Road paint from the data of paintdata.ts, for the game, the editor's canvas
 // and its warnings alike.
+import { cutter } from "./overpaint";
 import { LINES, WHITE, WORN, YELLOW, roadPaint, snapLines } from "./roadpaint";
 import {
   SHORTEST,
@@ -8,6 +9,7 @@ import {
   type P,
   type PaintData,
 } from "./paintdata";
+import { Color, type BufferGeometry } from "three/webgpu";
 
 type Height = (x: number, z: number) => number;
 
@@ -28,11 +30,8 @@ const byWidth = (lines: Line[]) => {
   return out;
 };
 
-/**
- * `traced`: the junction's paint. `faded`: older paint under it. `edge`: the
- * edge lines running on along the roads. Texts are not here: they are sheets.
- */
-export function buildPaint(data: PaintData, height: Height) {
+/** The three layers of the paint as the data has it, one over another. */
+function draw(data: PaintData, height: Height) {
   const traced = roadPaint(height, 0.035),
     faded = roadPaint(height, 0.03),
     edge = roadPaint(height, 0.024);
@@ -85,4 +84,65 @@ export function buildPaint(data: PaintData, height: Height) {
     faded: faded.geometry(),
     edge: edge.geometry(),
   };
+}
+
+/**
+ * Orange is always on top: the footprint of the data's orange lines, and of
+ * those going on outside the area. The function given back cuts it out of white
+ * or worn paint. Orange figures are lettering, not lines, and cover nothing.
+ */
+export function orangeCover(data: PaintData) {
+  const lines = data.lines.filter((l) => l.color === "orange"),
+    outside = data.outside.filter((l) => l.color === "orange");
+  // Edits leave what they do not touch as it was, so the footprint of the same
+  // orange lines is kept.
+  const same = (a: unknown[], b: unknown[]) =>
+    a.length === b.length && a.every((item, i) => item === b[i]);
+  if (last && same(last.lines, lines) && same(last.outside, outside))
+    return last.cover;
+  const { traced, edge } = draw(
+    {
+      ...data,
+      lines: [
+        ...lines,
+        ...outside.map((l, i) => ({ ...l, id: `outside-${i}` })),
+      ],
+      shapes: [],
+      hatches: [],
+    },
+    () => 0,
+  );
+  const cut = cutter([traced, edge]);
+  const amber = new Color(YELLOW);
+  const cover = (geometry: BufferGeometry) => {
+    const color = geometry.getAttribute("color");
+    // The orange itself is left as it is.
+    return cut(
+      geometry,
+      color &&
+        ((i) =>
+          Math.abs(color.getX(i) - amber.r) < 1e-3 &&
+          Math.abs(color.getY(i) - amber.g) < 1e-3),
+    );
+  };
+  last = { lines, outside, cover };
+  return cover;
+}
+let last:
+  | {
+      lines: unknown[];
+      outside: unknown[];
+      cover: (geometry: BufferGeometry) => BufferGeometry;
+    }
+  | undefined;
+
+/**
+ * `traced`: the junction's paint. `faded`: older paint under it. `edge`: the
+ * edge lines running on along the roads. Texts are not here: they are sheets.
+ * What orange covers of the others is cut away.
+ */
+export function buildPaint(data: PaintData, height: Height) {
+  const { traced, faded, edge } = draw(data, height),
+    cut = orangeCover(data);
+  return { traced: cut(traced), faded: cut(faded), edge: cut(edge) };
 }

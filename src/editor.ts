@@ -29,7 +29,6 @@ type Drag =
 
 const COLOR = { white: "#f1f0e8", orange: "#e89a2c", worn: "#a09f98" };
 const FAULT = {
-  overlap: "有標線壓在橘線上",
   step: "橘線接合處錯位",
   crack: "橘線接合處有裂縫",
   gap: "橘線之間有缺口",
@@ -297,7 +296,10 @@ export async function run() {
       g.drawImage(under.image, 0, 0);
       g.restore();
     }
-    for (const [color, path] of paint(data)) {
+    // Orange is on top of everything, lettering too, as in the game.
+    const drawn = paint(data),
+      amber = drawn.filter(([color]) => color === COLOR.orange);
+    for (const [color, path] of drawn.filter((p) => !amber.includes(p))) {
       g.fillStyle = color;
       g.fill(path);
     }
@@ -313,6 +315,10 @@ export async function run() {
       g.textBaseline = "middle";
       g.fillText(t.char, 0, 0);
       g.restore();
+    }
+    for (const [color, path] of amber) {
+      g.fillStyle = color;
+      g.fill(path);
     }
     g.globalAlpha = 0.45;
     for (const l of data.outside) {

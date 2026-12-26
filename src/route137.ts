@@ -16,6 +16,7 @@ import { retro } from "./lamps";
 import { builder, canvas } from "./furniture";
 import { roadHeight, southHeight } from "./junction";
 import { paintData } from "./northpaint";
+import { orangeCover } from "./paintdraw";
 import { roadSign, type Face } from "./markings";
 import { flat, inPolygon, type Path } from "./network";
 import { WALK_TOP } from "./northdata";
@@ -650,7 +651,8 @@ export function route137(
       polygonOffsetFactor: -4,
       polygonOffsetUnits: -4,
     });
-    const surface = southHeight([ring], { x: 0, z: 0 });
+    const surface = southHeight([ring], { x: 0, z: 0 }),
+      covered = orangeCover(paintData());
     for (const { char, at, angle, width, length } of texts) {
       const g = new T.PlaneGeometry(width, length);
       const uv = g.getAttribute("uv");
@@ -662,7 +664,7 @@ export function route137(
       const vertices = g.getAttribute("position");
       for (let i = 0; i < vertices.count; i++)
         vertices.setY(i, surface(vertices.getX(i), vertices.getZ(i)) + 0.035);
-      add(g, paintedText);
+      add(covered(g), paintedText);
     }
   }
 
