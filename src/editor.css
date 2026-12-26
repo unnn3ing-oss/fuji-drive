@@ -192,6 +192,9 @@
 #ed.roads input[data-field] {
   width: 110px;
 }
+#ed.roads input[type="checkbox"][data-field] {
+  width: auto;
+}
 #ed input[aria-invalid="true"] {
   border-color: #ff5050;
   outline: 1px solid #ff5050;

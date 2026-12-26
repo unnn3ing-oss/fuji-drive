@@ -244,6 +244,8 @@ export async function cutTests(browser, url) {
   await page.locator("#rd-reverse").click();
   await e.frame();
   assert.equal((await paths())[0].anchors[0].id, first);
+  // No field can be typed into while the preview shows.
+  assert.equal(await page.locator("#rd-props input").count(), 0);
   await e.key("Enter");
   assert.equal((await paths())[0].anchors.at(-1).id, first);
   assert.equal(await e.steps(), ++steps);

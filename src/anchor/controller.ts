@@ -97,7 +97,13 @@ export class Controller {
   tool: Tool = "pen";
   drag: Drag | null = null;
   preview: M.Doc | null = null;
-  pending: (Pending & { exact: boolean; values: Partial<State> }) | null = null;
+  pending:
+    | (Pending & {
+        exact: boolean;
+        turned?: string[];
+        values: Partial<State>;
+      })
+    | null = null;
   /** The pen's first point, not yet part of any path. */
   first: O.Laid | null = null;
   hover: Hit = {};
@@ -110,6 +116,8 @@ export class Controller {
   grid = true;
   snap: Snap | null = null;
   private lastSide = new Map<string, M.Side>();
+  /** What the drag under way was last refused for. */
+  private refusal = "";
   private nudging = false;
 
   constructor(doc: M.Doc = M.empty()) {
@@ -140,7 +148,12 @@ export class Controller {
   }
   /** Takes a new draft into the history, if it may be. `exact` marks a split,
    * which leaves the shape beside a locked anchor as it was. */
-  commit(doc: M.Doc, values: Partial<State> = {}, exact = false) {
+  commit(
+    doc: M.Doc,
+    values: Partial<State> = {},
+    exact = false,
+    turned?: string[],
+  ) {
     this.preview = null;
     this.pending = null;
     this.nudging = false;
@@ -148,7 +161,7 @@ export class Controller {
       this.choose(values);
       return true;
     }
-    const why = O.fault(doc) ?? X.lockFault(this.state.doc, doc, exact);
+    const why = O.fault(doc) ?? X.lockFault(this.state.doc, doc, exact, turned);
     if (why) {
       this.say(`無法套用。${why}`, true);
       return false;
@@ -576,7 +589,8 @@ export class Controller {
     if (why) {
       this.preview = base;
       this.say(why, true);
-    }
+    } else if (this.preview && this.message === this.refusal) this.say("");
+    this.refusal = why || "";
   }
 
   private converted(base: M.Doc, id: string, by: Vec, mods: Mods) {
@@ -696,6 +710,11 @@ export class Controller {
     } else if (i.k === "resume") {
       const same =
         this.state.pen?.path === i.path && this.state.pen.atStart === i.atStart;
+      // A handle pulled from a locked end would reshape it.
+      if (moved && i.v && M.locate(drag.base, i.anchor)?.anchor.locked) {
+        i.v = null;
+        this.say("鎖定點不能拉出把手", true);
+      }
       const pen: PenState = {
         path: i.path,
         atStart: i.atStart,
@@ -802,7 +821,8 @@ export class Controller {
     this.cancel();
     this.endPen();
     if (r.error) return this.say(r.error, true);
-    const why = O.fault(r.doc) ?? X.lockFault(this.state.doc, r.doc, exact);
+    const why =
+      O.fault(r.doc) ?? X.lockFault(this.state.doc, r.doc, exact, r.turned);
     if (why) return this.say(`無法套用。${why}`, true);
     this.say("");
     this.pending = {
@@ -810,13 +830,23 @@ export class Controller {
       label,
       ids: r.ids,
       exact,
-      values: { anchors: r.ids, paths: [] },
+      turned: r.turned,
+      // The path tool keeps whole paths chosen.
+      values:
+        this.tool === "path"
+          ? {
+              anchors: [],
+              paths: r.doc.paths
+                .filter((p) => p.anchors.some((a) => r.ids.includes(a.id)))
+                .map((p) => p.id),
+            }
+          : { anchors: r.ids, paths: [] },
     };
   }
   private apply_pending() {
     const p = this.pending!;
     this.say("");
-    this.commit(p.doc, p.values, p.exact);
+    this.commit(p.doc, p.values, p.exact, p.turned);
   }
   /** The paths chosen, whole or by a point on them. */
   private chosenPaths() {
@@ -870,10 +900,13 @@ export class Controller {
   deleteAnchors(ids: string[]) {
     const r = O.deleteAnchors(this.state.doc, ids, this.state.born);
     if (r.error) return this.say(r.error, true);
-    this.commit(r.doc, { anchors: [], pen: this.penAfter(r.doc) });
+    this.commit(r.doc, { anchors: [], pen: this.penAfter(r.doc) }, r.exact);
   }
   remove() {
+    // With a preview showing, the key only drops it.
+    const shown = !!this.pending;
     this.cancel();
+    if (shown) return;
     if (this.tool === "path") {
       const doc = O.removePaths(this.state.doc, this.state.paths);
       this.commit(doc, { paths: [], anchors: [], pen: this.penAfter(doc) });
@@ -890,7 +923,11 @@ export class Controller {
   /** Arrow keys. One held down is one step of the history. */
   nudge(by: Vec, repeat: boolean) {
     if (this.drag) return;
-    this.pending = null;
+    // With a preview showing, the key only drops it.
+    if (this.pending) {
+      this.pending = null;
+      return;
+    }
     const doc = O.moveAnchors(this.state.doc, this.selected(), by);
     if (doc === this.state.doc) return;
     if (repeat && this.nudging) {

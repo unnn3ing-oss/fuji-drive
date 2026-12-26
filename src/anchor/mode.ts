@@ -687,6 +687,7 @@ export async function run() {
     const found = ids.length === 1 ? M.locate(c.doc, ids[0]) : undefined;
     const key = JSON.stringify([
       c.tool === "path",
+      !!c.pending,
       ids,
       paths,
       found && [found.path.closed, found.index, found.path.anchors.length],
@@ -704,6 +705,8 @@ export async function run() {
       p.textContent = words;
       box.append(p);
     };
+    // The fields would read the preview and write to what is committed.
+    if (c.pending) return note("預覽中：套用或取消後才能改屬性");
     if (paths.length) return note(`已選 ${paths.length} 條路徑`);
     if (!ids.length) return note("尚未選取");
     if (ids.length > 1) {

@@ -1,12 +1,18 @@
 // Scissors, reversing, joining and locking. Like ops.ts, each takes a document
 // and gives a new one; `error` says why nothing was done. No DOM.
-import { dist, type Vec } from "./geometry";
+import { dist } from "./geometry";
 import * as M from "./model";
 import { insertAt, replacePath } from "./ops";
 import type { Anchor, Doc, Path } from "./model";
 
 /** What an operation gives: the new draft, and the anchors it is about. */
-export type Result = { doc: Doc; ids: string[]; error?: string };
+export type Result = {
+  doc: Doc;
+  ids: string[];
+  error?: string;
+  /** Anchors of paths turned round, whose two handles have changed places. */
+  turned?: string[];
+};
 const no = (doc: Doc, error: string): Result => ({ doc, ids: [], error });
 
 /** A point within this of the other end is the same point, in metres. */
@@ -31,10 +37,13 @@ const hold = (a: Anchor): Anchor =>
   a.mode !== "auto"
     ? a
     : { ...a, mode: a.in || a.out ? "smooth" : "corner" };
-/** Each mode says no more than the handles bear out. */
-const settle = (path: Path): Path => ({
+/** At the anchors worked on, each mode says no more than the handles bear
+ * out. The others are left as they were read. */
+const settle = (path: Path, ids: string[]): Path => ({
   ...path,
-  anchors: path.anchors.map((a, i) => M.reconcile(a, path, i)),
+  anchors: path.anchors.map((a, i) =>
+    ids.includes(a.id) ? M.reconcile(a, path, i) : a,
+  ),
 });
 
 export type Place = { anchor: string } | { path: string; seg: number; t: number };
@@ -55,24 +64,31 @@ export function cut(doc: Doc, at: Place): Result {
   const anchors = path.anchors.slice();
   anchors[index] = hold(anchors[index]);
   const here = anchors[index],
-    twin: Anchor = { ...here, id: M.freeId(from, "n") };
+    twin: Anchor = { ...here, id: M.freeId(from, "n") },
+    ends = [here.id, twin.id];
   let paths: Path[];
   if (path.closed) {
     const turned = [...anchors.slice(index), ...anchors.slice(0, index)];
     turned[0] = { ...here, in: null };
     turned.push({ ...twin, out: null });
-    paths = [settle({ ...path, closed: false, anchors: turned })];
+    paths = [settle({ ...path, closed: false, anchors: turned }, ends)];
   } else {
     paths = [
-      settle({
-        ...path,
-        anchors: [...anchors.slice(0, index), { ...here, out: null }],
-      }),
-      settle({
-        ...path,
-        id: M.freeId(from, "p"),
-        anchors: [{ ...twin, in: null }, ...anchors.slice(index + 1, n)],
-      }),
+      settle(
+        {
+          ...path,
+          anchors: [...anchors.slice(0, index), { ...here, out: null }],
+        },
+        ends,
+      ),
+      settle(
+        {
+          ...path,
+          id: M.freeId(from, "p"),
+          anchors: [{ ...twin, in: null }, ...anchors.slice(index + 1, n)],
+        },
+        ends,
+      ),
     ];
   }
   return {
@@ -97,12 +113,14 @@ export function reverse(doc: Doc, pathIds: string[]): Result {
   if (!chosen.length) return no(doc, "請先選取要反轉的路徑或其上的錨點");
   const stuck = chosen.find((p) => unknown(p).length);
   if (stuck) return no(doc, unmapped(stuck));
+  const ids = chosen.flatMap((p) => p.anchors.map((a) => a.id));
   return {
     doc: {
       ...doc,
       paths: doc.paths.map((p) => (pathIds.includes(p.id) ? turned(p) : p)),
     },
-    ids: chosen.flatMap((p) => p.anchors.map((a) => a.id)),
+    ids,
+    turned: ids,
   };
 }
 
@@ -117,9 +135,19 @@ export function join(doc: Doc, a: string, b: string): Result {
     return no(doc, "接合要選兩個不同的開放端點");
   const touching = dist(x.anchor.p, y.anchor.p) <= MERGE;
 
-  /** The one point left where two touched: the locked one stays where it is. */
+  /** The one of two touching points that stays: the locked one, if any. */
+  const stays = (last: Anchor, first: Anchor) =>
+    first.locked && !last.locked ? first : last;
+  /** Why the other may not go: it carries what would go with it. */
+  const lostBy = (last: Anchor, first: Anchor) => {
+    const gone = stays(last, first) === last ? first : last,
+      keys = Object.keys(gone).filter((k) => !ANCHOR_KEYS.includes(k));
+    if (keys.length)
+      return `錨點 ${gone.id} 帶有編輯器不認得的資料（${keys.join("、")}），合併會遺失`;
+  };
+  /** The one point left where two touched. */
   const merged = (last: Anchor, first: Anchor): Anchor => {
-    const keep = first.locked && !last.locked ? first : last,
+    const keep = stays(last, first),
       into = last.in,
       out = first.out;
     const opposed =
@@ -145,10 +173,15 @@ export function join(doc: Doc, a: string, b: string): Result {
     let kept = list;
     if (touching) {
       if (n < 4) return no(doc, "合併首尾後閉合路徑不足 3 點");
+      const lost = lostBy(list[n - 1], list[0]);
+      if (lost) return no(doc, lost);
       const one = merged(list[n - 1], list[0]);
       kept = [one, ...list.slice(1, n - 1)];
     } else if (n < 3) return no(doc, "閉合路徑至少要 3 點");
-    const path = settle({ ...x.path, closed: true, anchors: kept });
+    const path = settle(
+      { ...x.path, closed: true, anchors: kept },
+      touching ? [kept[0].id] : [a, b],
+    );
     return {
       doc: replacePath(doc, path),
       ids: touching ? [kept[0].id] : [a, b],
@@ -180,10 +213,15 @@ export function join(doc: Doc, a: string, b: string): Result {
   front[front.length - 1] = last;
   rear[0] = first;
   let anchors = [...front, ...rear];
+  const lost = touching && lostBy(last, first);
+  if (lost) return no(doc, lost);
   if (touching)
     anchors = [...front.slice(0, -1), merged(last, first), ...rear.slice(1)];
   // The earlier path keeps its id and place.
-  const path = settle({ ...early.path, closed: false, anchors });
+  const worked = touching
+    ? [anchors[front.length - 1].id]
+    : [last.id, first.id];
+  const path = settle({ ...early.path, closed: false, anchors }, worked);
   return {
     doc: {
       ...doc,
@@ -191,7 +229,8 @@ export function join(doc: Doc, a: string, b: string): Result {
         p.id === early.path.id ? [path] : p.id === late.path.id ? [] : [p],
       ),
     },
-    ids: touching ? [anchors[front.length - 1].id] : [last.id, first.id],
+    ids: worked,
+    turned: flipped?.anchors.map((a) => a.id),
   };
 }
 
@@ -213,15 +252,17 @@ export function setLock(doc: Doc, ids: string[], locked: boolean): Doc {
 }
 
 /** Why a change may not be made, if it moves, removes or reshapes a locked
- * anchor. `exact` marks a split, which changes handles but not the shape. */
+ * anchor. `exact` marks a split or its undoing, which changes handles but not
+ * the shape; `turned` names anchors whose two sides have changed places. */
 export function lockFault(
   before: Doc,
   after: Doc,
   exact = false,
+  turned: string[] = [],
 ): string | undefined {
   const now = new Map(M.anchorsOf(after).map((a) => [a.id, a]));
-  const sides = (a: Anchor) =>
-    [a.in, a.out].map((v: Vec | null) => JSON.stringify(v)).sort();
+  const sides = (a: Anchor, swap: boolean) =>
+    JSON.stringify(swap ? [a.out, a.in] : [a.in, a.out]);
   for (const a of M.anchorsOf(before)) {
     if (!a.locked) continue;
     const b = now.get(a.id);
@@ -230,7 +271,8 @@ export function lockFault(
       b.p[0] !== a.p[0] ||
       b.p[1] !== a.p[1] ||
       (!exact &&
-        (b.mode !== a.mode || sides(a).join() !== sides(b).join()))
+        (b.mode !== a.mode ||
+          sides(a, turned.includes(a.id)) !== sides(b, false)))
     )
       return `錨點 ${a.id} 已鎖定，不能移動、刪除或改形；請先解除鎖定`;
   }

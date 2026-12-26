@@ -881,4 +881,74 @@ const X = await import("../src/anchor/cut.ts");
   }
 }
 
+// --- Found by review ---------------------------------------------------------
+{
+  const three = () =>
+    doc([
+      A("a", [0, 0]),
+      { ...A("b", [10, 0], "symmetric", [-4, 0], [4, 0]), locked: true },
+      A("c", [20, 0]),
+    ]);
+  // Handles of a locked anchor may not change places, but turn with the path.
+  let c = controller(three(), "direct");
+  c.setHandle("b", "out", [-4, 0]);
+  assert.deepEqual(c.state.doc, three(), "handles swapped");
+  c.history.now = { ...c.state, anchors: ["b"] };
+  c.reverse();
+  c.finish();
+  assert.equal(c.state.doc.paths[0].anchors[0].id, "c", c.message);
+  // A preview is dropped by an arrow or Delete, and nothing else happens.
+  for (const act of [(c) => c.nudge([1, 0], false), (c) => c.remove()]) {
+    c = controller(three(), "direct");
+    c.history.now = { ...c.state, anchors: ["a"] };
+    c.reverse();
+    act(c);
+    assert.equal(c.pending, null);
+    assert.deepEqual(c.state.doc, three());
+  }
+  // Reversing with the path tool leaves the path chosen.
+  c = controller(three(), "path");
+  c.history.now = { ...c.state, paths: ["p1"] };
+  c.reverse();
+  c.finish();
+  assert.deepEqual(c.state.paths, ["p1"]);
+  // Merging does not lose data the editor does not know.
+  const ring = doc([
+    A("a", [0, 0]),
+    A("b", [10, 0]),
+    A("c", [5, 8]),
+    A("d", [0, 0.0005]),
+  ]);
+  ring.paths[0].anchors[0].tag = "keep";
+  const r = X.join(ring, "a", "d");
+  assert(r.error ? r.doc === ring : r.doc.paths[0].anchors[0].tag === "keep");
+  // A point just inserted beside a locked one can be taken out again.
+  const bent = () =>
+    doc([
+      { ...A("a", [0, 0], "broken", null, [0, 8]), locked: true },
+      A("b", [20, 0], "broken", [0, 8], null),
+    ]);
+  c = controller(bent(), "insert");
+  c.down(c.screen(G.pointAt(cubic(bent(), 0), 0.5)), none);
+  c.up(c.cursor, none);
+  c.setTool("direct");
+  c.deleteAnchors(c.state.anchors.slice());
+  assert.deepEqual(c.state.doc, bent(), c.message);
+  // The pen draws on from a locked end without pulling a handle from it.
+  c = controller(three(), "pen");
+  c.history.now.doc.paths[0].anchors[2].locked = true;
+  gesture(c, [20, 0], [24, 4]);
+  gesture(c, [30, -5]);
+  assert.equal(c.state.doc.paths[0].anchors.length, 4, c.message);
+  // Cutting elsewhere leaves a locked anchor's mode as it was read.
+  const skew = doc([
+    A("a", [0, 0]),
+    { ...A("b", [10, 0], "smooth", [-4, 0], [4, 0.0002]), locked: true },
+    A("c", [20, 0]),
+    A("d", [30, 0]),
+  ]);
+  M.validate(skew);
+  assert.equal(at(X.cut(skew, { anchor: "c" }).doc, "b").mode, "smooth");
+}
+
 console.log("road anchors ok", { "largest split deviation (m)": worst });
