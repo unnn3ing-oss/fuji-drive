@@ -17,6 +17,7 @@ import {
 import * as X from "./cut";
 import * as M from "./model";
 import * as O from "./ops";
+import * as S from "./shape";
 import { findSnap, type Snap } from "./snap";
 
 export type Tool =
@@ -77,6 +78,18 @@ type Intent =
   | { k: "convert"; id: string };
 /** An operation shown but not yet made. */
 export type Pending = { doc: M.Doc; label: string; ids: string[] };
+/** An operation that takes a number, which may be changed while it shows. */
+export type Kind = "simplify" | "smooth" | "remove" | "fillet" | "offset";
+export const KINDS: Record<
+  Kind,
+  { name: string; field: string; start: number }
+> = {
+  simplify: { name: "簡化", field: "最大偏差 (m)", start: 0.05 },
+  smooth: { name: "平滑", field: "最大偏移 (m)", start: 0.5 },
+  remove: { name: "擬合刪點", field: "最大偏差 (m)", start: 0.05 },
+  fillet: { name: "圓角", field: "半徑 (m)", start: 2 },
+  offset: { name: "偏移", field: "距離 (m，正值向左)", start: 3 },
+};
 export type Drag = {
   start: Vec;
   world: Vec;
@@ -115,6 +128,8 @@ export class Controller {
   snapPaused = false;
   grid = true;
   snap: Snap | null = null;
+  /** The numbered operation open, whether or not it could be shown. */
+  op: { kind: Kind; value: number } | null = null;
   private lastSide = new Map<string, M.Side>();
   /** What the drag under way was last refused for. */
   private refusal = "";
@@ -146,6 +161,11 @@ export class Controller {
   private choose(values: Partial<State>) {
     this.history = { ...this.history, now: { ...this.state, ...values } };
   }
+  /** Puts away what was being shown. */
+  private drop() {
+    this.pending = null;
+    this.op = null;
+  }
   /** Takes a new draft into the history, if it may be. `exact` marks a split,
    * which leaves the shape beside a locked anchor as it was. */
   commit(
@@ -155,7 +175,7 @@ export class Controller {
     turned?: string[],
   ) {
     this.preview = null;
-    this.pending = null;
+    this.drop();
     this.nudging = false;
     if (doc === this.state.doc) {
       this.choose(values);
@@ -283,7 +303,7 @@ export class Controller {
 
   down(s: Vec, mods: Mods) {
     if (this.drag) return;
-    this.pending = null;
+    this.drop();
     this.nudging = false;
     this.say("");
     // The pen lays its point where its preview showed it, hold and all.
@@ -762,8 +782,8 @@ export class Controller {
 
   /** Gives up the drag or the operation under way; nothing of it is kept. */
   cancel() {
-    if (this.pending) {
-      this.pending = null;
+    if (this.pending || this.op) {
+      this.drop();
       return true;
     }
     if (!this.drag) return false;
@@ -827,7 +847,7 @@ export class Controller {
     this.say("");
     this.pending = {
       doc: r.doc,
-      label,
+      label: r.note ? `${label}：${r.note}` : label,
       ids: r.ids,
       exact,
       turned: r.turned,
@@ -856,6 +876,31 @@ export class Controller {
       : [...new Set(s.anchors.map((id) => M.locate(s.doc, id)?.path.id))].filter(
           (x): x is string => !!x,
         );
+  }
+  /** Shows a numbered operation on what is chosen, worked out anew from what
+   * is committed each time. */
+  ask(kind: Kind, value = KINDS[kind].start) {
+    const doc = this.state.doc,
+      paths = this.chosenPaths(),
+      points = this.tool === "path" ? [] : this.state.anchors;
+    this.cancel();
+    this.endPen();
+    let r: X.Result;
+    if (kind === "simplify") r = S.simplify(doc, paths, value);
+    else if (kind === "offset") r = S.offset(doc, paths, value);
+    else if (kind === "smooth") r = S.smooth(doc, points, value);
+    else if (points.length !== 1)
+      return this.say(
+        `${KINDS[kind].name}要先用直接選取（A）選一個錨點`,
+        true,
+      );
+    else
+      r =
+        kind === "fillet"
+          ? S.fillet(doc, points[0], value)
+          : S.removeFitted(doc, points[0], value);
+    this.propose(r, KINDS[kind].name);
+    this.op = { kind, value };
   }
   reverse() {
     this.propose(X.reverse(this.state.doc, this.chosenPaths()), "反轉路徑");
@@ -925,7 +970,7 @@ export class Controller {
     if (this.drag) return;
     // With a preview showing, the key only drops it.
     if (this.pending) {
-      this.pending = null;
+      this.drop();
       return;
     }
     const doc = O.moveAnchors(this.state.doc, this.selected(), by);

@@ -16,7 +16,14 @@ import {
 } from "./geometry";
 import * as M from "./model";
 import * as O from "./ops";
-import { Controller, REACH, type Mods, type Tool } from "./controller";
+import {
+  Controller,
+  KINDS,
+  REACH,
+  type Kind,
+  type Mods,
+  type Tool,
+} from "./controller";
 
 /** Pixels to a metre at 100 %. */
 const FULL = 8,
@@ -91,6 +98,14 @@ export async function run() {
       <span><button id="rd-join">接合</button></span>
     </span>
     <span class="group">
+      ${Object.entries(KINDS)
+        .map(
+          ([kind, k]) =>
+            `<span><button data-kind="${kind}">${k.name}</button></span>`,
+        )
+        .join("")}
+    </span>
+    <span class="group">
       <button id="rd-snap" title="吸附開關（${MOD}+U；按住 S 暫停）">吸附</button>
       <label title="格線吸附，間距 1 公尺"><input id="rd-grid" type="checkbox" checked />格線 1 m</label>
       <label title="唯讀的真實道路底圖"><input id="rd-under" type="checkbox" checked />道路底圖</label>
@@ -126,6 +141,7 @@ export async function run() {
       <h3>操作</h3>
       <p>快捷鍵只在畫布取得焦點時有效。空白鍵拖曳平移，滾輪以游標為中心縮放。方向鍵移動 0.1 m（Shift 1 m）。${MOD}+Z 復原，Shift+${MOD}+Z 重做。Esc 取消拖曳、結束鋼筆、清除選取。Shift＋點選可複選錨點（直接選取）或整條路徑（路徑選取），Shift＋拖框加選。拖曳時按 Shift 限制 45°，Option／Alt 解除把手連動。</p>
       <p>剪刀、反轉路徑、接合（${MOD}+J，先用直接選取選兩個開放端點）都先顯示預覽，按 Enter 套用、Esc 取消。在屬性欄勾「鎖定」的錨點（橘色）不能移動、刪除或改形。</p>
+      <p>簡化、平滑、擬合刪點、圓角、偏移也先預覽；下方欄位可改數值，改完按 Enter 更新預覽，再按一次才套用。虛線是原本的線。圓角只支援兩段直線的轉角；曲線之間的尖角偏移尚未實作。</p>
       <p>鋼筆：拖曲線可直接彎曲（正在畫的路徑不會中斷），點一下曲線插入錨點；太靠近端點時請改拖端點。</p>
       <p>${EXPLAIN}</p>
       ${
@@ -141,6 +157,7 @@ export async function run() {
     <span id="rd-message" role="alert"></span>
     <span id="rd-pending" hidden>
       <span id="rd-pending-words"></span>
+      <label id="rd-value-box"><span></span> <input id="rd-value" inputmode="decimal" /></label>
       <button id="rd-apply">套用（Enter）</button>
       <button id="rd-discard">取消（Esc）</button>
     </span>
@@ -311,6 +328,16 @@ export async function run() {
       state = c.state,
       chosen = new Set(state.anchors),
       whole = new Set(c.tool === "path" ? state.paths : []);
+    if (c.pending) {
+      g.setLineDash([3, 4]);
+      g.lineWidth = 1.5;
+      g.strokeStyle = "#ffb020";
+      for (const path of state.doc.paths) {
+        tracePath(path);
+        g.stroke();
+      }
+      g.setLineDash([]);
+    }
     for (const path of doc.paths) {
       // A copy under way is chosen before it is committed.
       const on =
@@ -797,6 +824,8 @@ export async function run() {
     b.disabled = !!off;
     b.title = b.parentElement!.title = off ? `${title}：${off}` : title;
   }
+  /** What the number field was last filled with. */
+  let valueShown = "";
   function refresh() {
     changed();
     for (const b of document.querySelectorAll<HTMLButtonElement>(
@@ -828,10 +857,47 @@ export async function run() {
         : "請先用直接選取（A）選兩個開放端點",
       `接合（${MOD}+J）`,
     );
-    $<HTMLElement>("rd-pending").hidden = !c.pending;
+    for (const b of document.querySelectorAll<HTMLButtonElement>(
+      "#ed [data-kind]",
+    )) {
+      const kind = b.dataset.kind as Kind,
+        direct = c.tool !== "path" && c.state.anchors.length,
+        off =
+          kind === "simplify" || kind === "offset"
+            ? picked
+              ? ""
+              : "請先選取路徑或其上的錨點"
+            : kind === "smooth"
+              ? direct && c.state.anchors.length >= 3
+                ? ""
+                : "請先用直接選取（A）連續選至少 3 點"
+              : direct && c.state.anchors.length === 1
+                ? ""
+                : "請先用直接選取（A）選一個錨點";
+      b.disabled = deciding || !!off;
+      const title = deciding ? WAIT : off ? `${KINDS[kind].name}：${off}` : KINDS[kind].name;
+      b.title = b.parentElement!.title = title;
+    }
+    const op = c.op;
+    $<HTMLElement>("rd-pending").hidden = !c.pending && !op;
     $("rd-pending-words").textContent = c.pending
       ? `預覽：${c.pending.label}（尚未套用）`
-      : "";
+      : op
+        ? `${KINDS[op.kind].name}：目前無法預覽`
+        : "";
+    $<HTMLButtonElement>("rd-apply").disabled = !c.pending;
+    $<HTMLElement>("rd-value-box").hidden = !op;
+    if (op) {
+      $("rd-value-box").firstElementChild!.textContent = KINDS[op.kind].field;
+      // What is being typed is not written over.
+      const shown = `${op.kind} ${op.value}`;
+      if (valueShown !== shown) {
+        valueShown = shown;
+        $<HTMLInputElement>("rd-value").value = Number.isNaN(op.value)
+          ? $<HTMLInputElement>("rd-value").value
+          : String(op.value);
+      }
+    } else valueShown = "";
     button(
       "rd-redo",
       c.history.next.length ? "" : "沒有可重做的步驟",
@@ -846,7 +912,7 @@ export async function run() {
         ? "吸附：暫停"
         : "吸附：開";
     for (const el of document.querySelectorAll<HTMLInputElement>(
-      "#ed header button:not(#rd-undo, #rd-redo, #rd-reverse, #rd-join), #ed header input, #rd-kept [data-use]",
+      "#ed header button:not(#rd-undo, #rd-redo, #rd-reverse, #rd-join, [data-kind]), #ed header input, #rd-kept [data-use]",
     ))
       el.disabled = deciding;
     if (deciding)
@@ -1107,6 +1173,36 @@ export async function run() {
       setTool(b.dataset.tool as Tool);
       redraw();
     };
+  for (const b of document.querySelectorAll<HTMLButtonElement>(
+    "#ed [data-kind]",
+  ))
+    b.onclick = () => {
+      canvas.focus({ preventScroll: true });
+      if (!deciding) c.ask(b.dataset.kind as Kind);
+      redraw();
+    };
+  const value = $<HTMLInputElement>("rd-value");
+  /** Works the preview out again with the number typed. */
+  const retry = () => {
+    if (!c.op || deciding) return;
+    const typed = value.value.trim(),
+      v = typed ? Number(typed) : NaN;
+    if (Object.is(v, c.op.value)) return;
+    c.ask(c.op.kind, v);
+    valueShown = c.op ? `${c.op.kind} ${c.op.value}` : "";
+    redraw();
+  };
+  value.onchange = retry;
+  value.onkeydown = (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === "Enter") retry();
+    else if (e.key === "Escape") c.cancel();
+    else return;
+    // The next Enter, on the map, takes the preview up.
+    e.preventDefault();
+    canvas.focus({ preventScroll: true });
+    redraw();
+  };
   act("rd-reverse", () => c.reverse());
   act("rd-join", () => c.join());
   act("rd-apply", () => c.finish());

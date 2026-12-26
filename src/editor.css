@@ -269,3 +269,6 @@
 #sc-warn {
   color: #ffd24a;
 }
+#ed.roads #rd-value {
+  width: 80px;
+}

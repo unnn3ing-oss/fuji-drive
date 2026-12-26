@@ -267,6 +267,94 @@ export async function cutTests(browser, url) {
   await e.context.close();
 }
 
+/** M4b: the numbered operations, their field and their preview. */
+export async function shapeTests(browser, url) {
+  const e = await openEditor(browser, url),
+    { page } = e;
+  await e.key(`${MOD}+u`);
+  await e.import(
+    draft([
+      [0, 0],
+      [10, 0],
+      [10, 10],
+    ]),
+  );
+  await e.look(5, 5, 250);
+  const anchors = async () => (await e.doc()).paths[0].anchors,
+    shown = async () => (await e.shown()).paths[0].anchors,
+    value = page.locator("#rd-value"),
+    op = (kind) => page.locator(`#ed [data-kind="${kind}"]`);
+  let steps = await e.steps();
+  assert(await op("fillet").isDisabled());
+
+  // Asked for with the usual radius, changed in the field, then taken up.
+  await e.key("a");
+  await e.click([10, 0]);
+  await op("fillet").click();
+  await e.frame();
+  assert.equal(await value.inputValue(), "2");
+  near((await shown())[1].p, [8, 0], 1e-6);
+  await value.fill("4");
+  await value.press("Enter");
+  await e.frame();
+  near((await shown())[1].p, [6, 0], 1e-6);
+  assert.equal(await e.steps(), steps, "the first Enter only shows it");
+  // Too large: said so, nothing to take up.
+  await value.fill("40");
+  await value.press("Enter");
+  await e.frame();
+  assert(await page.locator("#rd-apply").isDisabled());
+  assert.match(await page.locator("#rd-message").textContent(), /上限/);
+  await e.key("Enter");
+  assert.equal(await e.steps(), steps);
+  await op("fillet").click();
+  await value.fill("3");
+  // Pressed straight from the field: the number typed is the one used.
+  await page.locator("#rd-apply").click();
+  await e.frame();
+  near((await anchors())[1].p, [7, 0], 1e-6);
+  assert.equal(await e.steps(), ++steps);
+  await e.key(`${MOD}+z`);
+  steps--;
+
+  // Offset: a new path, the old one left alone.
+  await e.key("v");
+  await e.click([5, 0]);
+  await op("offset").click();
+  await e.frame();
+  assert.equal((await e.shown()).paths.length, 2);
+  await e.key("Escape");
+  assert.equal((await e.shown()).paths.length, 1);
+  await op("offset").click();
+  await e.key("Enter");
+  assert.equal((await e.doc()).paths.length, 2);
+  near((await e.doc()).paths[1].anchors[0].p, [0, -3], 1e-6);
+  assert.equal(await e.steps(), ++steps);
+
+  // Simplify a line with points it does not need.
+  await e.import(
+    draft([
+      [0, 0],
+      [3, 0],
+      [6, 0],
+      [10, 0],
+    ]),
+  );
+  await e.key("v");
+  await e.click([1, 0]);
+  await op("simplify").click();
+  await e.frame();
+  assert.match(
+    await page.locator("#rd-pending-words").textContent(),
+    /移除 2 點/,
+  );
+  await e.key("Enter");
+  assert.equal((await anchors()).length, 2);
+
+  assert.deepEqual(e.errors, []);
+  await e.context.close();
+}
+
 /** M2: the tools and what the pointer and the keys do (I01-I04, I06). */
 export async function toolTests(browser, url) {
   const e = await openEditor(browser, url),
@@ -1289,6 +1377,7 @@ export async function anchorTest(browser, url) {
   await multiSelectTests(browser, url);
   await keepTests(browser, url);
   await cutTests(browser, url);
+  await shapeTests(browser, url);
   await gameTest(browser, url);
   console.log("road anchor editor ok");
 }

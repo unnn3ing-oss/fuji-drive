@@ -12,6 +12,8 @@ export type Result = {
   error?: string;
   /** Anchors of paths turned round, whose two handles have changed places. */
   turned?: string[];
+  /** What to tell of the result before it is taken up. */
+  note?: string;
 };
 const no = (doc: Doc, error: string): Result => ({ doc, ids: [], error });
 
@@ -33,13 +35,13 @@ const unmapped = (path: Path) =>
 
 /** An automatic anchor held as it stands, so that a new neighbour, or the
  * lack of one, does not move its handles. */
-const hold = (a: Anchor): Anchor =>
+export const hold = (a: Anchor): Anchor =>
   a.mode !== "auto"
     ? a
     : { ...a, mode: a.in || a.out ? "smooth" : "corner" };
 /** At the anchors worked on, each mode says no more than the handles bear
  * out. The others are left as they were read. */
-const settle = (path: Path, ids: string[]): Path => ({
+export const settle = (path: Path, ids: string[]): Path => ({
   ...path,
   anchors: path.anchors.map((a, i) =>
     ids.includes(a.id) ? M.reconcile(a, path, i) : a,

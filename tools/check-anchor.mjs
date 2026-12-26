@@ -951,4 +951,377 @@ const X = await import("../src/anchor/cut.ts");
   assert.equal(at(X.cut(skew, { anchor: "c" }).doc, "b").mode, "smooth");
 }
 
+// --- M4b: simplify, smooth, fitted removal, fillet, offset -------------------
+const S = await import("../src/anchor/shape.ts");
+{
+  /** Dense points of a path. */
+  const points = (path, per = 200) => {
+    const out = [];
+    for (let i = 0; i < M.segments(path); i++) {
+      const c = G.controls(...M.ends(path, i));
+      for (let k = 0; k <= per; k++) out.push(G.pointAt(c, k / per));
+    }
+    return out;
+  };
+  const toPath = (q, path) => {
+    let d = Infinity;
+    for (let i = 0; i < M.segments(path); i++)
+      d = Math.min(d, G.nearest(G.controls(...M.ends(path, i)), q, 1e-3).d);
+    return d;
+  };
+  /** The larger of the two one-way distances. */
+  const apart = (a, b) =>
+    Math.max(
+      ...points(a, 60).map((q) => toPath(q, b)),
+      ...points(b, 60).map((q) => toPath(q, a)),
+    );
+  const corners = (ps, closed = false) =>
+    doc(
+      ps.map((p, i) => A(`q${i}`, p)),
+      closed,
+    );
+  const ok = (r) => {
+    assert.equal(r.error, undefined);
+    M.validate(r.doc);
+    return r.doc;
+  };
+
+  // Simplify: points on a straight line go, and it stays straight.
+  let d = ok(
+    S.simplify(
+      corners([
+        [0, 0],
+        [5, 0],
+        [10, 0],
+        [15, 0],
+        [20, 0],
+      ]),
+      ["p1"],
+      0.05,
+    ),
+  );
+  assert.deepEqual(
+    d.paths[0].anchors.map((a) => [a.id, a.in, a.out]),
+    [
+      ["q0", null, null],
+      ["q4", null, null],
+    ],
+  );
+  // A curve split into many pieces comes back to few, within the tolerance.
+  let split = M.sample();
+  for (let k = 0; k < 4; k++)
+    for (let seg = M.segments(split.paths[0]) - 1; seg >= 0; seg--)
+      split = O.insertAt(split, "bend", seg, 0.5).doc;
+  d = ok(S.simplify(split, ["bend"], 0.05));
+  assert(d.paths[0].anchors.length <= 3, `${d.paths[0].anchors.length}`);
+  assert(apart(d.paths[0], split.paths[0]) <= 0.0501);
+  // Corners, locked anchors and foreign data stay.
+  const zig = () =>
+    corners([
+      [0, 0],
+      [5, 0],
+      [10, 0],
+      [10, 5],
+      [10, 10],
+      [10, 15],
+    ]);
+  d = ok(S.simplify(zig(), ["p1"], 0.05));
+  assert.deepEqual(
+    d.paths[0].anchors.map((a) => a.id),
+    ["q0", "q2", "q5"],
+  );
+  const kept = zig();
+  kept.paths[0].anchors[1].locked = true;
+  kept.paths[0].anchors[3].tag = "survey";
+  d = ok(S.simplify(kept, ["p1"], 0.05));
+  assert.deepEqual(
+    d.paths[0].anchors.map((a) => a.id),
+    ["q0", "q1", "q2", "q3", "q5"],
+  );
+  // A point another path ends on is a junction and stays.
+  const tee = zig();
+  tee.paths.push({
+    id: "p2",
+    closed: false,
+    anchors: [A("t0", [5, 0]), A("t1", [5, -5])],
+  });
+  assert(
+    ok(S.simplify(tee, ["p1"], 0.05)).paths[0].anchors.some(
+      (a) => a.id === "q1",
+    ),
+  );
+  // Nothing to take out is said, not done.
+  assert(S.simplify(corners([[0, 0], [10, 0]]), ["p1"], 0.05).error);
+  assert(S.simplify(zig(), ["p1"], 0).error);
+  // A closed path keeps at least three points.
+  const ring = corners(
+    [
+      [0, 0],
+      [5, 0],
+      [10, 0],
+      [10, 10],
+      [0, 10],
+    ],
+    true,
+  );
+  d = ok(S.simplify(ring, ["p1"], 0.05));
+  assert.equal(d.paths[0].anchors.length, 4);
+
+  // Fitted removal: one point, or nothing if the shape cannot be held.
+  d = ok(S.removeFitted(one.doc, one.id, 0.05));
+  assert(apart(d.paths[0], bend.paths[0]) <= 0.001);
+  const was = zig();
+  let r = S.removeFitted(was, "q2", 0.05);
+  assert(r.error && r.doc === was);
+  assert(S.removeFitted(was, "q0", 0.05).error);
+
+  // Smoothing: only inside the selection, its ends and their tangents stay.
+  const rough = () =>
+    corners([
+      [0, 0],
+      [10, 1],
+      [20, -1],
+      [30, 1],
+      [40, 0],
+    ]);
+  d = ok(S.smooth(rough(), ["q1", "q2", "q3"], 2));
+  const [a0, a1, a2, a3, a4] = d.paths[0].anchors;
+  assert.equal(a2.mode, "smooth");
+  assert.deepEqual([a0, a1, a3, a4], [0, 1, 3, 4].map((i) => rough().paths[0].anchors[i]));
+  assert(apart(d.paths[0], rough().paths[0]) <= 2);
+  const before = rough();
+  r = S.smooth(before, ["q1", "q2", "q3"], 0.01);
+  assert(r.error && r.doc === before && /0\.01/.test(r.error));
+  assert(S.smooth(rough(), ["q1", "q2"], 2).error);
+  // All of a closed path, across the end of its list.
+  d = ok(S.smooth(ring, ["q4", "q0", "q1"], 3));
+  assert.equal(d.paths[0].anchors[0].mode, "smooth");
+
+  // Fillet: a right angle with radius 2 touches 2 m from the corner.
+  const elbow = () =>
+    corners([
+      [0, 0],
+      [10, 0],
+      [10, 10],
+    ]);
+  d = ok(S.fillet(elbow(), "q1", 2));
+  const f = d.paths[0].anchors;
+  assert.equal(f.length, 4);
+  vec(f[1].p, [8, 0]);
+  vec(f[2].p, [10, 2]);
+  for (let k = 0; k <= 100; k++)
+    near(
+      G.dist(G.pointAt(cubic(d, 1), k / 100), [8, 2]),
+      2,
+      0.001,
+    );
+  assert.deepEqual(cubic(d, 0)[1], G.lerp([0, 0], [8, 0], 1 / 3));
+  // A sharper turn is made of more than one piece.
+  d = ok(
+    S.fillet(
+      corners([
+        [0, 0],
+        [10, 0],
+        [2, 4],
+      ]),
+      "q1",
+      1,
+    ),
+  );
+  assert.equal(d.paths[0].anchors.length, 5);
+  const e0 = elbow();
+  r = S.fillet(e0, "q1", 11);
+  assert(r.error && r.doc === e0 && /9\.99/.test(r.error), r.error);
+  for (const [dd, id, radius] of [
+    [elbow(), "q0", 2],
+    [elbow(), "q1", 0],
+    [corners([[0, 0], [5, 0], [10, 0]]), "q1", 2],
+    [corners([[0, 0], [5, 0], [1, 0]]), "q1", 2],
+    [bend, "a", 2],
+    [S.fillet(elbow(), "q1", 2).doc, "q1", 1],
+    [X.setLock(elbow(), ["q1"], true), "q1", 2],
+  ])
+    assert(S.fillet(dd, id, radius).error, `${id} ${radius}`);
+
+  // Offset: left of the way it runs is (dz, -dx). Heading east, left is north.
+  const east = corners([
+    [0, 0],
+    [10, 0],
+  ]);
+  d = ok(S.offset(east, ["p1"], 3));
+  assert.equal(d.paths.length, 2);
+  assert.deepEqual(d.paths[0], east.paths[0]);
+  assert.deepEqual(
+    d.paths[1].anchors.map((a) => a.p),
+    [
+      [0, -3],
+      [10, -3],
+    ],
+  );
+  // Corners meet, inside and out.
+  d = ok(S.offset(elbow(), ["p1"], 3));
+  assert.deepEqual(
+    d.paths[1].anchors.map((a) => a.p),
+    [
+      [0, -3],
+      [13, -3],
+      [13, 10],
+    ],
+  );
+  d = ok(S.offset(elbow(), ["p1"], -3));
+  vec(d.paths[1].anchors[1].p, [7, 3]);
+  // A very sharp corner is cut off rather than run out to a point.
+  d = ok(
+    S.offset(
+      corners([
+        [0, 0],
+        [20, 0],
+        [0, 3],
+      ]),
+      ["p1"],
+      1,
+    ),
+  );
+  assert.equal(d.paths[1].anchors.length, 4);
+  // A curve keeps its distance all along.
+  for (const way of [1, -1]) {
+    d = ok(S.offset(M.sample(), ["bend"], way * 2));
+    for (const q of points(d.paths[1], 100))
+      near(toPath(q, d.paths[0]), 2, 0.03);
+  }
+  // A loop stays a loop.
+  d = ok(
+    S.offset(
+      corners(
+        [
+          [0, 0],
+          [20, 0],
+          [20, 20],
+          [0, 20],
+        ],
+        true,
+      ),
+      ["p1"],
+      2,
+    ),
+  );
+  assert.equal(d.paths[1].closed, true);
+  assert.equal(d.paths[1].anchors.length, 4);
+  // Folding back, crossing itself or a curve tighter than the distance: no.
+  for (const [dd, by] of [
+    [M.sample(), 12],
+    [M.sample(), -12],
+    [elbow(), -11],
+    [corners([[0, 0], [20, 0], [20, 4], [0, 4]]), -3],
+    [corners([[0, 0], [10, 10], [10, 0], [0, 10]]), 1],
+    [east, 0],
+  ]) {
+    const got = S.offset(dd, [dd.paths[0].id], by);
+    if (got.error) assert.equal(got.doc, dd);
+    else {
+      // Only a result that keeps its distance everywhere may pass.
+      for (const q of points(got.doc.paths[1], 100))
+        assert(toPath(q, got.doc.paths[0]) >= Math.abs(by) - 0.03, `${by}`);
+    }
+  }
+  assert(S.offset(corners([[0, 0], [20, 0], [20, 4], [0, 4]]), ["p1"], -3).error);
+  assert(S.offset(corners([[0, 0], [10, 10], [10, 0], [0, 10]]), ["p1"], 1).error);
+
+  // Locked anchors are kept from all of these.
+  {
+    const c = controller(X.setLock(elbow(), ["q1"], true), "direct");
+    c.history.now = { ...c.state, anchors: ["q1"] };
+    for (const [kind, value] of [
+      ["remove", 20],
+      ["fillet", 2],
+    ]) {
+      c.ask(kind, value);
+      assert(!c.pending && c.error, kind);
+    }
+  }
+  // Asked for, changed, refused and asked again: always from what is committed.
+  {
+    const c = controller(elbow(), "direct");
+    c.history.now = { ...c.state, anchors: ["q1"] };
+    c.ask("fillet", 2);
+    assert.equal(c.doc.paths[0].anchors.length, 4);
+    c.ask("fillet", 4);
+    vec(c.doc.paths[0].anchors[1].p, [6, 0]);
+    c.ask("fillet", 50);
+    assert.equal(c.pending, null);
+    assert.equal(c.op.kind, "fillet");
+    c.finish();
+    assert.equal(c.history.past.length, 0);
+    assert.equal(c.op, null);
+    c.ask("fillet", NaN);
+    assert(!c.pending && c.error);
+    c.ask("fillet", 2);
+    c.finish();
+    assert.equal(c.history.past.length, 1);
+    assert.equal(c.op, null);
+    c.undo();
+    assert.deepEqual(c.state.doc, elbow());
+    c.escape();
+    c.history.now = { ...c.state, anchors: [] };
+    c.ask("offset", 3);
+    assert(!c.pending && c.error, "offset without a choice");
+  }
+  // Whatever the shape, what passes is sound and keeps the locked points.
+  {
+    let seed = 7;
+    const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    let done = 0;
+    for (let n = 0; n < 150; n++) {
+      const closed = rand() < 0.3,
+        count = 3 + Math.floor(rand() * 6);
+      let dd = doc(
+        Array.from({ length: count }, (_, i) =>
+          closed
+            ? A(`r${i}`, [
+                30 * Math.cos((i / count) * 6.283) + rand() * 6,
+                30 * Math.sin((i / count) * 6.283) + rand() * 6,
+              ])
+            : A(`r${i}`, [i * 12 + rand() * 4, rand() * 10]),
+        ),
+        closed,
+      );
+      for (const a of dd.paths[0].anchors)
+        if (rand() < 0.4)
+          dd = O.setMode(
+            dd,
+            a.id,
+            ["auto", "smooth", "symmetric"][Math.floor(rand() * 3)],
+          );
+      const locked = `r${Math.floor(rand() * count)}`;
+      if (rand() < 0.5) dd = X.setLock(dd, [locked], true);
+      M.validate(dd);
+      const ids = dd.paths[0].anchors.map((a) => a.id),
+        pick = ids[Math.floor(rand() * ids.length)];
+      for (const [name, got, tolerance] of [
+        ["simplify", S.simplify(dd, ["p1"], 1), 1],
+        ["remove", S.removeFitted(dd, pick, 1), 1],
+        ["smooth", S.smooth(dd, ids, 3), 3],
+        ["fillet", S.fillet(dd, pick, 1), 0],
+        ["offset", S.offset(dd, ["p1"], rand() * 8 - 4), 0],
+      ]) {
+        if (got.error) {
+          assert.equal(got.doc, dd, name);
+          continue;
+        }
+        M.validate(got.doc);
+        const lock = X.lockFault(dd, got.doc);
+        // What the controller would refuse is refused there.
+        if (lock) continue;
+        done++;
+        if (tolerance && name !== "smooth")
+          assert(
+            apart(got.doc.paths[0], dd.paths[0]) <= tolerance + 0.01,
+            `${name} ${n}`,
+          );
+      }
+    }
+    assert(done > 100, `only ${done} went through`);
+  }
+}
+
 console.log("road anchors ok", { "largest split deviation (m)": worst });
