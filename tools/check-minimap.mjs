@@ -76,4 +76,65 @@ assert.deepEqual(ring.covered, [[0, 1]]);
 assert.deepEqual(ring.open, [[1, 2, 3, 4, 5, 6, 7, 0]]);
 assert.deepEqual(split(points, [], false), { open: [points], covered: [] });
 
+// Every road and paving the map draws is one the game paves: asphalt within
+// 2 m, so nothing is in local coordinates, invented or left in the lake.
+const { gameScene, trianglesIn, stack } = await import("./scene.mjs");
+const { mapShapes } = await import("../src/minimap.ts");
+const { scene, road } = gameScene();
+let asphalt;
+scene.traverse((o) => {
+  if (road.slabs.includes(o.geometry)) asphalt = o.material;
+});
+assert.ok(asphalt, "no asphalt material");
+// The 追坂 bore is floored with concrete rather than asphalt.
+const T = await import("three/webgpu");
+const { oisaka } = await import("../src/oisaka.ts");
+const bore = new T.Scene().add(new T.Mesh(oisaka(() => 0).floor.concrete));
+const everywhere = [-1e5, -1e5, 1e5, 1e5];
+const paving = stack(
+  [
+    ...trianglesIn(scene, everywhere, (o) => o.material !== asphalt),
+    ...trianglesIn(bore, everywhere),
+  ],
+  4,
+);
+const paved = ([x, z]) =>
+  [0, 0.5, 1, 2].some((r) =>
+    Array.from({ length: 8 }, (_, k) => (k * Math.PI) / 4).some(
+      (a) => paving(x + r * Math.cos(a), z + r * Math.sin(a)).length,
+    ),
+  );
+const shapes = mapShapes(road);
+const along = (line) =>
+  line.slice(1).flatMap(([x, z], i) => {
+    const [u, v] = line[i],
+      n = Math.ceil(Math.hypot(x - u, z - v) / 3) || 1;
+    return Array.from({ length: n + 1 }, (_, k) => [
+      u + ((x - u) * k) / n,
+      v + ((z - v) * k) / n,
+    ]);
+  });
+for (const [name, points] of [
+  ["open road", shapes.open.flatMap(along)],
+  ["tunnel", shapes.covered.flatMap(along)],
+  ["paving", shapes.triangles.flat()],
+  ["pad", shapes.pads.flat()],
+]) {
+  const off = points.filter((p) => !paved(p));
+  assert.equal(
+    off.length,
+    0,
+    `${name}: ${off.length} of ${points.length} off the road, ` +
+      JSON.stringify(off.slice(0, 4)),
+  );
+  assert.ok(points.length > 0, name);
+}
+// And the south junction's paving is at the south junction.
+const node = road.junctions[1];
+assert.ok(
+  shapes.pads
+    .flat()
+    .every(([x, z]) => Math.hypot(x - node.x, z - node.z) < 120),
+);
+
 console.log("small map ok");

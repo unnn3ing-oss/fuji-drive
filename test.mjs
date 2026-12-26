@@ -254,6 +254,9 @@ async function mapDesktopTest() {
     [1280, 600],
     [960, 540],
     [800, 600],
+    [1280, 400],
+    [800, 450],
+    [390, 700],
   ]) {
     await page.setViewportSize({ width, height });
     // The seat view has the mirrors, the outside view the speed readout.
@@ -274,11 +277,24 @@ async function mapDesktopTest() {
               at,
             );
       // Lower left, and about 200 px where the window is tall enough.
-      assert.ok(box[0] < width * 0.05 && box[3] > height * 0.85, at);
+      assert.ok(box[0] < width * 0.05 && box[3] > height * 0.8, at);
       const size = box[2] - box[0];
       assert.ok(size >= 80 && size <= 200.5, `${at}: ${size} px`);
       if (height >= 800 && width > 900) assert.ok(size > 199, at);
       assert.ok(boxes["#place 0"][0] >= box[2], at + ": place not moved");
+      // Nor does the moved name, or a spot, run into anything.
+      const { "#place 0": block, ...rest } = boxes;
+      const pieces = await page.evaluate(layout, [
+        "#place label",
+        "#place h1",
+        "#spots button",
+      ]);
+      const others = Object.fromEntries(
+        Object.entries(rest).filter(([name]) => !name.startsWith("#spots")),
+      );
+      for (const [name, b] of Object.entries(pieces))
+        if (!name.startsWith("mirror"))
+          assert.deepEqual(overlapping(b, others), [], `${at}: ${name}`);
       await page.keyboard.press("v");
     }
   }
@@ -395,6 +411,7 @@ async function mapTouchTest() {
     [640, 360],
     [568, 320],
     [1024, 768],
+    [621, 320],
   ];
   async function around(selector, when) {
     for (const [width, height] of sizes) {
@@ -426,6 +443,12 @@ async function mapTouchTest() {
   assert.equal(await mode(), "hidden");
   await page.locator("#minimap button").waitFor();
   await around("#minimap button", "hidden");
+  // With the map away the speed readout is back at the right edge.
+  await page.locator('#touch [data-key="v"]').tap();
+  await around("#minimap button", "hidden, outside");
+  const readout = await page.locator("#dash").boundingBox();
+  assert.ok(844 - readout.x - readout.width < 13, "readout not at the edge");
+  await page.locator('#touch [data-key="v"]').tap();
   await page.locator("#minimap button").tap();
   assert.equal(await mode(), "near");
   // The menu's panel covers the game, map included.

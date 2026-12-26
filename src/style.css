@@ -678,6 +678,23 @@ body.map-on:not(.touch) #spots {
     --map-bottom: calc(4vh + 52px);
     --map: max(80px, min(200px, 24vw, calc(37vh - var(--map-bottom))));
   }
+}
+/* A narrow or short window has no room for the full place block beside the
+   map: the name is made small, and the block sits clear of the hint bar. */
+@media (max-width: 900px), (max-height: 520px) {
+  body.map-on:not(.touch) #place {
+    bottom: calc(4% + 58px);
+  }
+  body.map-on:not(.touch) #place label {
+    display: none;
+  }
+  body.map-on:not(.touch) #place h1 {
+    font-size: 18px;
+    letter-spacing: 2px;
+    margin: 0 0 6px;
+  }
+}
+@media (max-width: 900px) {
   body.map-on:not(.touch) #place {
     left: calc(3% + max(80px, min(200px, 24vw, calc(33vh - 52px))) + 12px);
     max-width: calc(
@@ -686,14 +703,13 @@ body.map-on:not(.touch) #spots {
   }
   /* From outside the car the speed readout is at the lower right. */
   body.map-on:not(.touch) main:not(.seated) #place {
-    max-width: calc(
-      94% - max(80px, min(200px, 24vw, calc(33vh - 52px))) - 12px - 170px
-    );
+    bottom: calc(12% + 82px);
   }
 }
 /* Phones: upper right, under the row of buttons and above the right mirror. */
 body.touch #minimap {
-  --map: 110px;
+  /* The right mirror starts about half way down. */
+  --map: min(110px, calc(50vh - var(--top) - 50px));
   top: calc(var(--top) + 46px);
   right: var(--right);
   left: auto;
@@ -713,8 +729,12 @@ body.touch #minimap.away button {
 body.touch.panel #minimap {
   display: none;
 }
-/* The speed readout makes room for it. */
-body.touch main #dash {
+/* The speed readout makes room for the map. With the map away the readout is
+   back at the edge, and the button that brings the map back stands beside it. */
+body.touch #minimap.away {
+  right: calc(var(--right) + 164px);
+}
+body.touch.map-on main #dash {
   right: calc(var(--right) + 118px);
 }
 /* Narrow phones: the buttons take two rows and the mirrors are high, leaving
@@ -724,8 +744,11 @@ body.touch main #dash {
     --map: 56px;
     top: calc(var(--top) + 92px);
   }
-  body.touch main #dash {
+  body.touch.map-on main #dash {
     right: calc(var(--right) + 62px);
+  }
+  body.touch #minimap.away {
+    right: calc(var(--right) + 164px);
   }
 }
 

@@ -16,7 +16,7 @@ import {
   view,
 } from "./minimap-logic";
 import { OISAKA, PAINT, place } from "./oisaka";
-import { LAKESIDE, SOUTH } from "./rules";
+import { fromSouth, LAKESIDE, SOUTH } from "./rules";
 import { TUNNELS } from "./tunnels";
 
 type Point = [number, number];
@@ -50,8 +50,11 @@ function polygon(points: readonly (readonly number[])[]) {
   return path;
 }
 
-/** Everything that does not move, as paths in world metres. */
-function drawing(road: any, lake: Point[]) {
+/**
+ * Everything that does not move, in world metres: road centre lines in the
+ * open and in tunnels, and paving given by its outline or its triangles.
+ */
+export function mapShapes(road: any) {
   const open: Point[][] = [],
     covered: Point[][] = [];
   for (const path of road.paths) {
@@ -78,16 +81,29 @@ function drawing(road: any, lake: Point[]) {
     [start, end] = OISAKA.bore as Point;
   covered.push([xz(place(start, middle)), xz(place(end, middle))]);
   open.push([xz(place(end, middle)), xz(place(OISAKA.far, middle))]);
-  const paving = new Path2D();
   const { vertices, triangles } = INTERCHANGE.paving;
-  for (const t of triangles) {
-    const [a, b, c] = t.map((i) => vertices[i]!);
-    paving.moveTo(a![0]!, a![2]!);
-    paving.lineTo(b![0]!, b![2]!);
-    paving.lineTo(c![0]!, c![2]!);
+  return {
+    open,
+    covered,
+    triangles: triangles.map((t) =>
+      t.map((i): Point => [vertices[i]![0]!, vertices[i]![2]!]),
+    ),
+    // Traced in metres along and across from the south junction's node.
+    pads: [SOUTH.pad.map((p) => fromSouth(road.junctions[1], p))],
+  };
+}
+
+/** The shapes as paths, built once. */
+function drawing(road: any, lake: Point[]) {
+  const { open, covered, triangles, pads } = mapShapes(road);
+  const paving = new Path2D();
+  for (const [a, b, c] of triangles) {
+    paving.moveTo(...a!);
+    paving.lineTo(...b!);
+    paving.lineTo(...c!);
     paving.closePath();
   }
-  paving.addPath(polygon(SOUTH.pad));
+  for (const pad of pads) paving.addPath(polygon(pad));
   return {
     water: polygon(lake),
     open: lines(open),
