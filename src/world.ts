@@ -239,7 +239,7 @@ export function build(
     [museum.paving, asphalt],
     [
       museum.verge,
-      new T.MeshBasicMaterial({ color: 0x99978c, side: T.DoubleSide }),
+      new T.MeshBasicMaterial({ map: grass, side: T.DoubleSide }),
     ],
     [museum.walk, tinted(0.55, 0.83, 1.1)],
     [museum.faces, concrete],
