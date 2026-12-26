@@ -26,6 +26,7 @@ import { DRAFT, clearDraft, readDraft } from "./paintdata";
 import { buildPaint } from "./paintdraw";
 import { usePaint } from "./northpaint";
 import { recall, remember, stage, startMenu } from "./menu";
+import { miniMap } from "./minimap";
 import { isTouch, portrait, touchControls, type TouchInput } from "./touch";
 const $ = (s: string): any => document.querySelector(s);
 const clockText = (minutes: number) =>
@@ -354,11 +355,21 @@ async function start() {
     touch?.release();
   }
   jump(spot === stops.length ? -1 : spot);
+  // Each spot where its button puts the car.
+  const map2d = miniMap(
+    road,
+    map.lake,
+    [
+      ...stops.map(([name], i) => ({ name: String(name), ...road.at(ids[i]) })),
+      { name: "河口湖大橋", ...road.bridge.pts[100] },
+    ],
+    isTouch,
+  );
   // For the browser test, which sweeps the scene for things on the road.
   if (param.has("check"))
     (window as any).__check = {
       ...{ T, scene, camera, road, v, traffic },
-      ...{ lamps, renderer },
+      ...{ lamps, renderer, minimap: map2d },
     };
   function size() {
     cap = [900, 720, 900, 1080, 1440][$("#quality").selectedIndex];
@@ -385,8 +396,8 @@ async function start() {
   $("#help").onclick = () =>
     show(
       isTouch
-        ? "<h2>湖畔自駕</h2>左下滑桿轉向　右下油門、煞車<br>P 停車　R 倒車　N 空檔　D 前進（先踩煞車停穩再換檔；D、R 放開煞車會緩慢蠕行）<br>拖曳畫面環顧　停穩入 P 檔後按「下車」<br>步行用左下搖桿　「攝影」後可變焦、曝光、景深與拍照<br>「☰ 選單」可換景點、車款、畫質與音效"
-        : '<h2>湖畔自駕</h2>W 加速　S 煞車　A / D 轉向　空白鍵 手煞車<br>P 停車　R 倒車　N 空檔　Shift+D 前進（D、R 放開煞車會緩慢蠕行，換檔前按住 S 停穩）<br>拖曳環顧　V 切換視角　T 回正　E 上下車（先停穩入 P 檔）<br>步行 WASD（按住 Shift 跑步）　C 攝影　L 湖畔　G 回車旁　F 面向富士山　B 景深　[ ] 對焦　滾輪變焦　＋ / − 曝光　Enter 拍照　Shift+Enter 4K<br>Q / Z 左右方向燈　H 車燈　J 雨刷　手把左搖桿、RT 油門、LT 煞車<br>F3 效能　Esc 暫停　點景點快速移動<br><a href="?bench=three">Three.js 測試</a>　<a href="?bench=babylon">Babylon.js 測試</a>',
+        ? "<h2>湖畔自駕</h2>左下滑桿轉向　右下油門、煞車<br>P 停車　R 倒車　N 空檔　D 前進（先踩煞車停穩再換檔；D、R 放開煞車會緩慢蠕行）<br>拖曳畫面環顧　停穩入 P 檔後按「下車」<br>點小地圖切換近景／全湖／隱藏（隱藏後按「地圖」叫回）<br>步行用左下搖桿　「攝影」後可變焦、曝光、景深與拍照<br>「☰ 選單」可換景點、車款、畫質與音效"
+        : '<h2>湖畔自駕</h2>W 加速　S 煞車　A / D 轉向　空白鍵 手煞車<br>P 停車　R 倒車　N 空檔　Shift+D 前進（D、R 放開煞車會緩慢蠕行，換檔前按住 S 停穩）<br>拖曳環顧　V 切換視角　T 回正　E 上下車（先停穩入 P 檔）<br>步行 WASD（按住 Shift 跑步）　C 攝影　L 湖畔　G 回車旁　F 面向富士山　B 景深　[ ] 對焦　滾輪變焦　＋ / − 曝光　Enter 拍照　Shift+Enter 4K<br>Q / Z 左右方向燈　H 車燈　J 雨刷　手把左搖桿、RT 油門、LT 煞車<br>M 小地圖（近景／全湖／隱藏）　F3 效能　Esc 暫停　點景點快速移動<br><a href="?bench=three">Three.js 測試</a>　<a href="?bench=babylon">Babylon.js 測試</a>',
     );
   $("#album").onclick = () => {
     show("讀取中…");
@@ -423,6 +434,8 @@ async function start() {
       }
       if (k === "j") wiper = !wiper;
     }
+    // Not while taking pictures, where there is no map.
+    if (k === "m" && mode !== "photo") map2d.cycle();
     if (k === "f3") {
       $("pre").hidden = !$("pre").hidden;
     }
@@ -782,6 +795,23 @@ async function start() {
           ? "L 湖畔　F 富士山　B 景深　滾輪變焦　± 曝光　Enter 拍照　C 返回"
           : "WASD 步行　L 湖畔　G 回車旁　C 攝影　E 上車";
     }
+    map2d.update(t, () => {
+      if (mode === "photo") return null;
+      const driving = mode === "drive",
+        who = driving ? v.car.position : walk,
+        // A walker faces where they look.
+        facing = driving
+          ? vec(0, 0, -1).applyQuaternion(v.car.quaternion)
+          : vec(-Math.sin(yaw), 0, -Math.cos(yaw));
+      return {
+        x: who.x,
+        z: who.z,
+        fx: facing.x,
+        fz: facing.z,
+        parked: driving ? null : v.car.position,
+        dark,
+      };
+    });
     touch?.update({
       mode,
       gear,
