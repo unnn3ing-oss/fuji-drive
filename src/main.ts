@@ -22,13 +22,49 @@ import { vehicle } from "./car";
 import type { ModelId } from "./vehicles";
 import { eye } from "./cockpit";
 import { db, download, album } from "./photo";
+import { DRAFT, clearDraft, readDraft } from "./paintdata";
+import { buildPaint } from "./paintdraw";
+import { usePaint } from "./northpaint";
 import { recall, remember, stage, startMenu } from "./menu";
 import { isTouch, portrait, touchControls, type TouchInput } from "./touch";
 const $ = (s: string): any => document.querySelector(s);
 const clockText = (minutes: number) =>
   `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 const param = new URLSearchParams(location.search);
+/** Paint saved in this browser by the editor takes the file's place, and the
+ * screen says so. */
+function useDraft() {
+  // Drawn once on trial: a draft that fails must not keep the game from loading.
+  const { data: draft, broken } = readDraft(
+    { getItem: (k) => localStorage.getItem(k) },
+    (data) => buildPaint(data, () => 0),
+  );
+  const note = document.createElement("div");
+  note.id = "paint-draft";
+  const show = (text: string) => {
+    note.innerHTML = `<span></span><a href="?edit">編輯器</a><button>捨棄暫存</button>`;
+    note.querySelector("span")!.textContent = text;
+    note.querySelector("button")!.onclick = () => {
+      clearDraft(localStorage);
+      location.reload();
+    };
+    document.body.append(note);
+  };
+  if (draft) {
+    usePaint(draft);
+    show("使用本機暫存標線（僅此裝置）");
+  } else if (broken) show("暫存標線無法使用，已改用專案檔的標線");
+  window.addEventListener("storage", (e) => {
+    if (e.key === DRAFT) show("標線暫存已變更，重新整理後套用");
+  });
+}
 async function start() {
+  // The road anchor editor: its own page, with none of the game's controls.
+  if (param.get("editor") === "roads")
+    return (await import("./anchor/mode")).run();
+  // The road marking editor, fetched only when asked for.
+  if (param.has("edit")) return (await import("./editor")).run();
+  useDraft();
   // Phones start lighter unless the player has chosen otherwise.
   // The date is always today in Japan until the player picks another.
   $("#date").value = new Date(Date.now() + 9 * 3600000)

@@ -93,7 +93,8 @@ export function ringPoints(
   if (!paced) {
     const pts = curve.getSpacedPoints(Math.round(curve.getLength() / 3));
     pts.pop();
-    return { curve, pts, beat: pts.map((_, i) => i), rejoin: undefined };
+    const beat = pts.map((_, i) => i);
+    return { curve, pts, beat, rejoin: undefined, before: undefined };
   }
   const old = [...road];
   old.splice(paced.from, paced.points.length, ...paced.points);
@@ -130,6 +131,7 @@ export function ringPoints(
     pts,
     beat: pts.map((_, i) => (i < rejoin ? i : i + past - rejoin)),
     rejoin,
+    before: t.map((v) => before.getPoint(v)),
   };
 }
 
@@ -148,7 +150,10 @@ export function roadNetwork(
   stretches: Stretch[], // none for the estimated road alone
 ) {
   const vec = ([x, z]: number[]) => new T.Vector3(x, 0, z);
-  const { curve, pts, beat, rejoin } = ringPoints(map.road, map.paced);
+  const { curve, pts, beat, rejoin, before } = ringPoints(
+    map.road,
+    map.paced,
+  );
   lift(pts, profile.paths.ring, true);
   // The estimated crossfall is that of the road before the survey, so that it
   // stays the same right up to a surveyed stretch.
@@ -162,6 +167,7 @@ export function roadNetwork(
   ring.survey = survey;
   ring.beat = beat;
   ring.rejoin = rejoin;
+  ring.before = before;
   const node = vec([map.nodes[0].x, map.nodes[0].z]);
   const north = pts.reduce(
     (best, p, i) => (flat(p, node) < flat(pts[best], node) ? i : best),

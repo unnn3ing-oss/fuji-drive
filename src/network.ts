@@ -34,6 +34,8 @@ export type Path = {
   /** The ring only: see `ringPoints` in elevation.ts. */
   beat?: number[];
   rejoin?: number;
+  /** The ring as it ran before it was realigned (elevation.ts). */
+  before?: T.Vector3[];
 };
 
 export const flat = (a: T.Vector3, b: T.Vector3) =>

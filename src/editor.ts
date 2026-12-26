@@ -1,0 +1,1145 @@
+// The road marking editor (?edit): the north junction and Route 137's
+// north-east arm seen from straight above, north up. Loaded only when asked
+// for. It draws with the game's own paint geometry (paintdraw.ts).
+import "./editor.css";
+import * as P from "./paintdata";
+import { buildPaint } from "./paintdraw";
+import { paintFaults, type Fault } from "./paintfaults";
+import { paintData } from "./northpaint";
+import { loadRoad, toScreen as screenOf, toWorld, zoomAt } from "./editorview";
+import { route137Layout } from "./route137";
+import { inPolygon } from "./network";
+import { NORTH } from "./rules";
+
+type Point = P.P;
+type Grip = { ring: number; index: number };
+type Tool = "select" | "line" | "place" | "align";
+type Drag =
+  | { kind: "pan"; from: Point; cx: number; cz: number }
+  | { kind: "move"; from: Point; screen: Point; base: P.PaintData; on: boolean }
+  | {
+      kind: "point";
+      grip: Grip;
+      from: Point;
+      screen: Point;
+      base: P.PaintData;
+      on: boolean;
+    }
+  | { kind: "turn"; centre: Point; from: number; base: P.PaintData }
+  /** Shift-dragged on nothing: a box that adds what lies in it. */
+  | { kind: "box"; from: Point; to: Point };
+
+const COLOR = { white: "#f1f0e8", orange: "#e89a2c", worn: "#a09f98" };
+const FAULT = {
+  step: "橘線接合處錯位",
+  crack: "橘線接合處有裂縫",
+  gap: "橘線之間有缺口",
+};
+const KINDS = {
+  arrow: "箭頭",
+  letter: "文字筆畫",
+  chevron: "人字標記",
+  dash: "虛線段",
+  bar: "橫條",
+  nose: "分流端塗面",
+  piece: "其他塗面",
+};
+
+export async function run() {
+  const file = paintData();
+  let fileData = file;
+  const { data: draft, broken } = P.readDraft(
+    { getItem: (k) => localStorage.getItem(k) },
+    (data) => buildPaint(data, () => 0),
+  );
+  let history = P.history(draft ?? file),
+    saved = history.now,
+    hasDraft = !!draft,
+    preview: P.PaintData | undefined;
+  const now = () => preview ?? history.now;
+
+  let tool: Tool = "select",
+    chosen: string[] = [],
+    grip: Grip | undefined,
+    drawing: Point[] = [],
+    drag: Drag | undefined,
+    faults: Fault[] = [],
+    cursor: Point = [1615, 540],
+    space = false;
+  const view = { cx: 1625, cz: 535, scale: 7 };
+  // The picture underneath: its own pixels to map metres. Never stored.
+  let under: { image: HTMLImageElement; at: P.Transform } | undefined;
+  let aligning: Point[] = [];
+
+  document.title = "道路標線編輯器 · Fuji Drive";
+  document.body.innerHTML = `
+<div id="ed">
+  <header>
+    <b>道路標線編輯器</b><span id="ed-source"></span>
+    <span class="group">
+      <button data-tool="select">選取／移動</button>
+      <button data-tool="line">畫線</button>
+      <select id="ed-line">
+        <option value="white">白實線</option>
+        <option value="orange">橘實線</option>
+        <option value="dashed">白虛線</option>
+      </select>
+    </span>
+    <span class="group">
+      <button data-tool="place">放置範本</button>
+      <select id="ed-template">${P.TEMPLATES.map(
+        (t) => `<option value="${t.id}">${t.label}</option>`,
+      ).join("")}</select>
+      <input id="ed-text" value="止まれ" size="6" aria-label="路面文字內容" />
+      <label>方向 <input id="ed-heading" type="number" value="0" step="5" />°</label>
+    </span>
+    <span class="group">
+      <button id="ed-undo">復原</button><button id="ed-redo">重做</button>
+      <button id="ed-delete">刪除</button>
+    </span>
+    <a href="?editor=roads">道路錨點</a>
+    <a href="./">回到遊戲</a>
+  </header>
+  <canvas id="ed-map"></canvas>
+  <aside>
+    <section id="ed-props"></section>
+    <section>
+      <h3>警告 <span id="ed-count"></span></h3>
+      <ul id="ed-faults"></ul>
+    </section>
+    <section>
+      <h3>儲存</h3>
+      <button id="ed-save">瀏覽器暫存</button>
+      <button id="ed-discard">丟棄暫存</button>
+      ${import.meta.env.DEV ? '<button id="ed-write">寫回專案檔</button><button id="ed-commit" title="寫回 src/road-data/north-paint.json 並只 commit 這個檔案；不推送">存檔＋本機 commit</button>' : ""}
+      <button id="ed-export">匯出 JSON</button>
+      <label class="file">匯入 JSON<input id="ed-import" type="file" accept=".json,application/json" /></label>
+      <p>暫存只存在這台裝置的這個瀏覽器，遊戲重新整理後套用。${
+        import.meta.env.DEV
+          ? ""
+          : "寫回專案檔只在開發伺服器（npm run dev）提供。"
+      }</p>
+      <p id="ed-message" role="status"></p>
+    </section>
+    <section>
+      <h3>底圖（街景截圖或地圖）</h3>
+      <label class="file">載入圖片<input id="ed-image" type="file" accept="image/*" /></label>
+      <button id="ed-align" disabled>兩點對齊</button>
+      <button id="ed-unload" disabled>移除</button>
+      <label>透明度 <input id="ed-opacity" type="range" min="0" max="100" value="60" /></label>
+      <p>圖片只留在這個分頁的記憶體，不上傳、不存檔。</p>
+    </section>
+    <section>
+      <p class="warn">AI 車道與停車位置是另一份資料，改標線不會讓車流跟著改。</p>
+      <p>只能編輯大橋北端路口與國道 137 號東北段；灰色虛框外與半透明線段僅供參考。</p>
+      <p>滾輪縮放，拖曳空白處或按住空白鍵拖曳平移。點選物件（文字會整組選取，Alt 只選一筆）。Shift＋點選可加選或取消，Shift＋在空白處拖框加選框內物件；選多個時可一起拖曳、刪除、改共同屬性。拖曳方點移動節點，在線上雙擊新增節點，點選節點後按 Delete 刪除。上方圓點或 R／Shift+R 旋轉，方向鍵微調 1 cm（Shift 10 cm）。畫線時按 Enter 或雙擊結束，Esc 取消，端點會吸附（按住 Alt 停用）。</p>
+    </section>
+  </aside>
+  <div id="ed-hint"></div>
+</div>`;
+  const $ = <T extends HTMLElement = HTMLInputElement>(id: string) =>
+    document.getElementById(id) as unknown as T;
+  const canvas = $<HTMLCanvasElement>("ed-map"),
+    g = canvas.getContext("2d")!;
+  const say = (text: string) => ($("ed-message").textContent = text);
+
+  // --- The road underneath, from the game's own geometry -------------------
+
+  const background: { fill: string; outlines: Point[][] }[] = [];
+  try {
+    const { map, ring, centers, quads } = await loadRoad();
+    const roads: Point[][] = quads.filter(
+      ([[x, z]]) => x > 1350 && x < 2000 && z < 800,
+    );
+    const widening = route137Layout(ring, centers[0]).outline;
+    background.push(
+      { fill: "#3b3c3e", outlines: [...roads, NORTH.paving, widening] },
+      {
+        fill: "#7d6c60",
+        outlines: [[...NORTH.walk.inner, ...[...NORTH.walk.outer].reverse()]],
+      },
+      { fill: "#6c685c", outlines: [NORTH.gravel] },
+      {
+        fill: "#5f7444",
+        outlines: [...NORTH.islands, ...Object.values(NORTH.beds)],
+      },
+    );
+  } catch (e) {
+    say(`道路底圖載入失敗：${e}`);
+  }
+
+  // --- Coordinates ----------------------------------------------------------
+
+  const size = () => [canvas.clientWidth, canvas.clientHeight];
+  const toScreen = (p: Point): Point => {
+    const [w, h] = size();
+    return screenOf(view, w, h, p);
+  };
+  const toMap = (p: Point): Point => {
+    const [w, h] = size(),
+      clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v)),
+      [x, z] = toWorld(view, w, h, p);
+    return [
+      clamp(x, P.BOUNDS.x0, P.BOUNDS.x1),
+      clamp(z, P.BOUNDS.z0, P.BOUNDS.z1),
+    ];
+  };
+  const dist = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+
+  // --- Geometry of the drawing, rebuilt when it changes --------------------
+
+  let cached: P.PaintData | undefined,
+    paths: [string, Path2D][] = [];
+  function paint(data: P.PaintData) {
+    if (data === cached) return paths;
+    cached = data;
+    const byColor = new Map<string, Path2D>();
+    const made = buildPaint(data, () => 0);
+    for (const geometry of [made.faded, made.traced, made.edge]) {
+      const p = geometry.getAttribute("position"),
+        c = geometry.getAttribute("color");
+      for (let i = 0; i < p.count; i += 3) {
+        const kind =
+          c.getZ(i) < 0.15 ? "orange" : c.getX(i) < 0.6 ? "worn" : "white";
+        if (!byColor.has(kind)) byColor.set(kind, new Path2D());
+        const path = byColor.get(kind)!;
+        path.moveTo(p.getX(i), p.getZ(i));
+        path.lineTo(p.getX(i + 1), p.getZ(i + 1));
+        path.lineTo(p.getX(i + 2), p.getZ(i + 2));
+        path.closePath();
+      }
+      geometry.dispose();
+    }
+    paths = ["worn", "white", "orange"].flatMap((k) =>
+      byColor.has(k)
+        ? [
+            [COLOR[k as keyof typeof COLOR], byColor.get(k)!] as [
+              string,
+              Path2D,
+            ],
+          ]
+        : [],
+    );
+    return paths;
+  }
+
+  // --- Drawing --------------------------------------------------------------
+
+  let pending = false;
+  const redraw = () => {
+    if (pending) return;
+    pending = true;
+    requestAnimationFrame(draw);
+  };
+  const trace = (points: Point[], close = false) => {
+    points.forEach(([x, z], i) => (i ? g.lineTo(x, z) : g.moveTo(x, z)));
+    if (close) g.closePath();
+  };
+  /** The outline of an item, for showing that it is chosen. */
+  const outlineOf = (item: P.Item): { points: Point[]; close: boolean }[] =>
+    "char" in item
+      ? [{ points: P.textCorners(item), close: true }]
+      : P.rings(item).map((points) => ({ points, close: !("points" in item) }));
+  const chosenItems = (data = now()) =>
+    chosen.flatMap((id) => P.find(data, id) ?? []);
+  function bounds(items: P.Item[]) {
+    const all = items.flatMap((i) => outlineOf(i).flatMap((o) => o.points));
+    if (!all.length) return;
+    const xs = all.map((p) => p[0]),
+      zs = all.map((p) => p[1]);
+    return {
+      x0: Math.min(...xs),
+      x1: Math.max(...xs),
+      z0: Math.min(...zs),
+      z1: Math.max(...zs),
+    };
+  }
+  /** Where the handle that turns the chosen things is, on the screen. */
+  function turner() {
+    const box = bounds(chosenItems());
+    if (!box) return;
+    const centre: Point = [(box.x0 + box.x1) / 2, (box.z0 + box.z1) / 2];
+    const top = toScreen([centre[0], box.z0]);
+    return { centre, at: [top[0], top[1] - 28] as Point, top };
+  }
+
+  function draw() {
+    pending = false;
+    const data = now(),
+      dpr = devicePixelRatio,
+      [w, h] = size();
+    if (canvas.width !== Math.round(w * dpr))
+      canvas.width = Math.round(w * dpr);
+    if (canvas.height !== Math.round(h * dpr))
+      canvas.height = Math.round(h * dpr);
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.fillStyle = "#24333c";
+    g.fillRect(0, 0, w, h);
+    const world = () => {
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const [x, y] = toScreen([0, 0]);
+      g.translate(x, y);
+      g.scale(view.scale, view.scale);
+    };
+    world();
+    for (const { fill, outlines } of background) {
+      g.fillStyle = fill;
+      for (const o of outlines) {
+        g.beginPath();
+        trace(o, true);
+        g.fill();
+      }
+    }
+    if (under) {
+      const { a, b, tx, ty } = under.at;
+      g.save();
+      g.transform(a, b, -b, a, tx, ty);
+      g.globalAlpha = Number($("ed-opacity").value) / 100;
+      g.drawImage(under.image, 0, 0);
+      g.restore();
+    }
+    // Orange is on top of everything, lettering too, as in the game.
+    const drawn = paint(data),
+      amber = drawn.filter(([color]) => color === COLOR.orange);
+    for (const [color, path] of drawn.filter((p) => !amber.includes(p))) {
+      g.fillStyle = color;
+      g.fill(path);
+    }
+    for (const t of data.texts) {
+      g.save();
+      g.translate(...t.at);
+      g.rotate(-t.angle);
+      g.scale(t.width / 128, t.length / 256);
+      g.transform(1, 0, 0, 2.1, 0, 0);
+      g.fillStyle = COLOR.white;
+      g.font = "bold 116px sans-serif";
+      g.textAlign = "center";
+      g.textBaseline = "middle";
+      g.fillText(t.char, 0, 0);
+      g.restore();
+    }
+    for (const [color, path] of amber) {
+      g.fillStyle = color;
+      g.fill(path);
+    }
+    g.globalAlpha = 0.45;
+    for (const l of data.outside) {
+      g.strokeStyle = COLOR[l.color];
+      g.lineWidth = l.width;
+      g.beginPath();
+      trace(l.points);
+      g.stroke();
+    }
+    g.globalAlpha = 1;
+    g.setLineDash([4 / view.scale, 4 / view.scale]);
+    g.strokeStyle = "#ffffff40";
+    g.lineWidth = 1 / view.scale;
+    g.strokeRect(
+      P.BOUNDS.x0,
+      P.BOUNDS.z0,
+      P.BOUNDS.x1 - P.BOUNDS.x0,
+      P.BOUNDS.z1 - P.BOUNDS.z0,
+    );
+    g.setLineDash([]);
+
+    // What is chosen, what is being drawn, and the warnings, in screen sizes.
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const items = chosenItems(data);
+    g.strokeStyle = "#45d7ff";
+    g.lineWidth = 1.5;
+    for (const item of items)
+      for (const { points, close } of outlineOf(item)) {
+        g.beginPath();
+        trace(points.map(toScreen), close);
+        g.stroke();
+      }
+    if (items.length === 1)
+      P.rings(items[0]).forEach((points, ring) =>
+        points.forEach((p, index) => {
+          const [x, y] = toScreen(p),
+            on = grip?.ring === ring && grip.index === index;
+          g.fillStyle = on ? "#ffd24a" : "#45d7ff";
+          const r = on ? 5 : 3;
+          g.fillRect(x - r, y - r, 2 * r, 2 * r);
+        }),
+      );
+    const turn = tool === "select" && turner();
+    if (turn) {
+      g.beginPath();
+      g.moveTo(...turn.top);
+      g.lineTo(...turn.at);
+      g.stroke();
+      g.beginPath();
+      g.arc(...turn.at, 6, 0, 7);
+      g.fillStyle = "#45d7ff";
+      g.fill();
+    }
+    if (drawing.length) {
+      g.strokeStyle = "#45d7ff";
+      g.beginPath();
+      trace([...drawing, cursor].map(toScreen));
+      g.stroke();
+    }
+    if (drag?.kind === "box") {
+      g.setLineDash([4, 3]);
+      g.lineWidth = 1;
+      g.strokeStyle = "#45d7ff";
+      g.strokeRect(
+        ...drag.from,
+        drag.to[0] - drag.from[0],
+        drag.to[1] - drag.from[1],
+      );
+      g.setLineDash([]);
+    }
+    g.strokeStyle = "#ff2d2d";
+    g.fillStyle = "#ff2d2d55";
+    g.lineWidth = 3;
+    for (const f of faults) {
+      g.beginPath();
+      g.arc(...toScreen(f.at), Math.max(14, 1.2 * view.scale), 0, 7);
+      g.fill();
+      g.stroke();
+    }
+    g.font = "bold 13px system-ui";
+    g.fillStyle = "#ffd24a";
+    aligning.forEach((p, i) => {
+      const [x, y] = toScreen(i % 2 ? p : under ? P.apply(under.at, p) : p);
+      g.fillText(`✛ ${"AB"[i >> 1]}${i % 2 ? "′" : ""}`, x - 5, y + 4);
+    });
+  }
+
+  // --- State ----------------------------------------------------------------
+
+  let timer = 0;
+  function check() {
+    clearTimeout(timer);
+    timer = window.setTimeout(() => {
+      faults = paintFaults(history.now);
+      $("ed-count").textContent = faults.length ? `（${faults.length}）` : "";
+      $("ed-faults").replaceChildren(
+        ...(faults.length ? faults : [undefined]).map((f) => {
+          const li = document.createElement("li");
+          if (!f) li.textContent = "沒有發現問題";
+          else {
+            const b = document.createElement("button");
+            b.textContent = `${FAULT[f.kind]}（${f.at[0].toFixed(0)}, ${f.at[1].toFixed(0)}）`;
+            b.onclick = () => {
+              Object.assign(view, {
+                cx: f.at[0],
+                cz: f.at[1],
+                scale: Math.max(view.scale, 30),
+              });
+              redraw();
+            };
+            li.append(b);
+          }
+          return li;
+        }),
+      );
+      redraw();
+    }, 120);
+  }
+  function status() {
+    const unsaved = history.now !== saved;
+    $("ed-source").textContent =
+      (hasDraft ? "遊戲目前使用：瀏覽器暫存" : "遊戲目前使用：專案檔") +
+      (unsaved ? "　●尚未儲存" : "");
+    $("ed-source").className = hasDraft ? "draft" : "";
+    $<HTMLButtonElement>("ed-undo").disabled = !history.past.length;
+    $<HTMLButtonElement>("ed-redo").disabled = !history.next.length;
+    $<HTMLButtonElement>("ed-discard").disabled = !hasDraft;
+    $<HTMLButtonElement>("ed-delete").disabled = !chosen.length;
+    for (const b of document.querySelectorAll<HTMLElement>("[data-tool]"))
+      b.classList.toggle("on", b.dataset.tool === tool);
+    $("ed-hint").textContent =
+      tool === "line"
+        ? "點擊加入節點，Enter 或雙擊結束，Esc 取消"
+        : tool === "place"
+          ? "點擊地圖放置範本"
+          : tool === "align"
+            ? [
+                "點底圖上的特徵點 A",
+                "點地圖上 A 應在的位置",
+                "點底圖上的特徵點 B",
+                "點地圖上 B 應在的位置",
+              ][aligning.length]
+            : "";
+  }
+  /** After any change of what is shown. */
+  function refresh() {
+    chosen = chosen.filter((id) => P.find(history.now, id));
+    if (chosen.length !== 1) grip = undefined;
+    status();
+    properties();
+    redraw();
+  }
+  /** Takes a new drawing into the history, if it is sound. */
+  function change(next: P.PaintData) {
+    preview = undefined;
+    if (next !== history.now) {
+      try {
+        P.validate(next);
+        history = P.commit(history, next);
+        check();
+      } catch (e: any) {
+        say(e.message);
+      }
+    }
+    refresh();
+  }
+  const travel = (to: P.History) => {
+    history = to;
+    preview = undefined;
+    check();
+    refresh();
+  };
+  const pick = (t: Tool) => {
+    tool = t;
+    drawing = [];
+    aligning = [];
+    refresh();
+  };
+
+  function finishLine() {
+    const points = drawing.filter(
+      (p, i) => !i || dist(p, drawing[i - 1]) > 0.01,
+    );
+    drawing = [];
+    if (points.length < 2) return redraw();
+    const kind = $<HTMLSelectElement>("ed-line").value,
+      id = P.freeId(history.now, "line");
+    const line: P.Line = {
+      id,
+      color: kind === "orange" ? "orange" : "white",
+      width: 0.15,
+      ...(kind === "dashed" ? { dash: 5, gap: 5 } : {}),
+      points: points.map(([x, z]) => [
+        Math.round(x * 1000) / 1000,
+        Math.round(z * 1000) / 1000,
+      ]),
+    };
+    chosen = [id];
+    change({ ...history.now, lines: [...history.now.lines, line] });
+  }
+
+  /** The nearest line end or point to snap to, within 9 px. */
+  function snap(at: Point, data: P.PaintData, but: string[] = []) {
+    let best = 9 / view.scale,
+      found = at;
+    for (const l of [
+      ...data.lines,
+      ...data.outside.map((o) => ({ ...o, id: "" })),
+    ])
+      if (!but.includes(l.id))
+        for (const p of [l.points[0], l.points.at(-1)!])
+          if (dist(p, at) < best) [best, found] = [dist(p, at), p];
+    return found;
+  }
+
+  function segmentDistance(p: Point, a: Point, b: Point) {
+    const u = b[0] - a[0],
+      v = b[1] - a[1],
+      t = Math.max(
+        0,
+        Math.min(
+          1,
+          ((p[0] - a[0]) * u + (p[1] - a[1]) * v) / (u * u + v * v || 1),
+        ),
+      );
+    return Math.hypot(p[0] - a[0] - u * t, p[1] - a[1] - v * t);
+  }
+  const nearPath = (p: Point, points: Point[], close: boolean) =>
+    Math.min(
+      ...points
+        .slice(close ? 0 : 1)
+        .map((b, i) => segmentDistance(p, points.at(close ? i - 1 : i)!, b)),
+    );
+  const area = (o: Point[]) =>
+    Math.abs(
+      o.reduce((s, [x, z], i) => {
+        const [u, v] = o.at(i - 1)!;
+        return (
+          s + (u - o[0][0]) * (z - o[0][1]) - (x - o[0][0]) * (v - o[0][1])
+        );
+      }, 0),
+    );
+
+  /** What lies at a place: text, then the smallest shape, a line, a hatch. */
+  function hit(at: Point): P.Item | undefined {
+    const data = history.now,
+      reach = 6 / view.scale;
+    const text = data.texts.find((t) => inPolygon(...at, P.textCorners(t)));
+    if (text) return text;
+    let best: P.Item | undefined,
+      least = Infinity;
+    for (const s of data.shapes)
+      if (
+        inPolygon(...at, s.outline) ||
+        nearPath(at, s.outline, true) < reach / 2
+      )
+        if (area(s.outline) < least) [best, least] = [s, area(s.outline)];
+    if (best) return best;
+    least = Infinity;
+    for (const l of data.lines) {
+      const d = nearPath(at, l.points, false) - l.width / 2;
+      if (d < reach && d < least) [best, least] = [l, d];
+    }
+    return best ?? data.hatches.find((h) => inPolygon(...at, h.outline));
+  }
+
+  const groupOf = (item: P.Item) =>
+    item.group
+      ? P.itemsOf(history.now)
+          .filter((i) => i.group === item.group)
+          .map((i) => i.id)
+      : [item.id];
+  /** Adds what lies wholly in a box on the screen, with the rest of its group. */
+  function take(from: Point, to: Point) {
+    const x = [from[0], to[0]].sort((a, b) => a - b),
+      y = [from[1], to[1]].sort((a, b) => a - b);
+    const inside = P.itemsOf(history.now).filter((item) =>
+      outlineOf(item).every((o) =>
+        o.points.every((p) => {
+          const [u, v] = toScreen(p);
+          return u >= x[0] && u <= x[1] && v >= y[0] && v <= y[1];
+        }),
+      ),
+    );
+    chosen = [...new Set([...chosen, ...inside.flatMap(groupOf)])];
+  }
+
+  // --- Pointer and keys -----------------------------------------------------
+
+  const local = (e: MouseEvent): Point => {
+    const r = canvas.getBoundingClientRect();
+    return [e.clientX - r.left, e.clientY - r.top];
+  };
+  const heading = () => (Number($("ed-heading").value) * Math.PI) / 180;
+
+  canvas.onpointerdown = (e) => {
+    // A value still being typed is taken for what was chosen then.
+    (document.activeElement as HTMLElement | null)?.blur();
+    canvas.setPointerCapture(e.pointerId);
+    const screen = local(e),
+      at = toMap(screen);
+    if (e.button !== 0 || space) {
+      drag = { kind: "pan", from: screen, cx: view.cx, cz: view.cz };
+      return;
+    }
+    if (tool === "line") {
+      drawing.push(e.altKey ? at : snap(at, history.now));
+      return redraw();
+    }
+    if (tool === "place") {
+      const made = P.place(
+        history.now,
+        $<HTMLSelectElement>("ed-template").value as P.TemplateId,
+        at,
+        heading(),
+        $("ed-text").value,
+      );
+      tool = "select";
+      chosen = made.ids;
+      grip = undefined;
+      return change(made.data);
+    }
+    if (tool === "align" && under) {
+      // Picture points are kept in its own pixels, so it may be moved later.
+      const { a, b, tx, ty } = under.at,
+        d = a * a + b * b;
+      const x = at[0] - tx,
+        y = at[1] - ty;
+      aligning.push(
+        aligning.length % 2 ? at : [(a * x + b * y) / d, (a * y - b * x) / d],
+      );
+      if (aligning.length === 4) {
+        const [p1, q1, p2, q2] = aligning,
+          to = P.align(p1, p2, q1, q2);
+        if (to) under.at = to;
+        say(to ? "底圖已對齊" : "兩點太接近，請重新對齊");
+        return pick("select");
+      }
+      status();
+      return redraw();
+    }
+    const turn = turner();
+    if (turn && dist(screen, turn.at) < 9) {
+      drag = {
+        kind: "turn",
+        centre: turn.centre,
+        from: Math.atan2(at[1] - turn.centre[1], at[0] - turn.centre[0]),
+        base: history.now,
+      };
+      return;
+    }
+    // With Shift a press is about what is chosen, never about one of its points.
+    const only =
+      !e.shiftKey && chosen.length === 1 && P.find(history.now, chosen[0]);
+    if (only)
+      for (const [ring, points] of P.rings(only).entries()) {
+        const index = points.findIndex((p) => dist(toScreen(p), screen) < 7);
+        if (index >= 0) {
+          grip = { ring, index };
+          drag = {
+            kind: "point",
+            grip,
+            from: at,
+            screen,
+            base: history.now,
+            on: false,
+          };
+          return refresh();
+        }
+      }
+    grip = undefined;
+    const item = hit(at);
+    if (!item) {
+      if (e.shiftKey) {
+        drag = { kind: "box", from: screen, to: screen };
+        return refresh();
+      }
+      chosen = [];
+      drag = { kind: "pan", from: screen, cx: view.cx, cz: view.cz };
+      return refresh();
+    }
+    const group = e.altKey ? [item.id] : groupOf(item);
+    if (e.shiftKey) {
+      const off = chosen.includes(item.id);
+      chosen = off
+        ? chosen.filter((id) => !group.includes(id))
+        : [...new Set([...chosen, ...group])];
+      // What was taken out is not dragged, nor is the rest by its place.
+      if (off) return refresh();
+    } else if (!chosen.includes(item.id)) chosen = group;
+    else if (e.altKey) chosen = group;
+    drag = { kind: "move", from: at, screen, base: history.now, on: false };
+    refresh();
+  };
+
+  canvas.onpointermove = (e) => {
+    const screen = local(e),
+      at = toMap(screen);
+    cursor = at;
+    if (!drag) {
+      if (drawing.length) redraw();
+      return;
+    }
+    if (drag.kind === "box") drag.to = screen;
+    else if (drag.kind === "pan") {
+      view.cx = drag.cx - (screen[0] - drag.from[0]) / view.scale;
+      view.cz = drag.cz - (screen[1] - drag.from[1]) / view.scale;
+    } else if (drag.kind === "move") {
+      if (!drag.on && dist(screen, drag.screen) < 4) return;
+      drag.on = true;
+      preview = P.translate(
+        drag.base,
+        chosen,
+        at[0] - drag.from[0],
+        at[1] - drag.from[1],
+      );
+    } else if (drag.kind === "point") {
+      if (!drag.on && dist(screen, drag.screen) < 4) return;
+      drag.on = true;
+      const item = P.find(drag.base, chosen[0])!,
+        was = P.rings(item)[drag.grip.ring][drag.grip.index];
+      // Moved by as much as the mouse, wherever beside it the press was.
+      const to: Point = [
+        was[0] + at[0] - drag.from[0],
+        was[1] + at[1] - drag.from[1],
+      ];
+      preview = P.movePoint(
+        drag.base,
+        chosen[0],
+        drag.grip.ring,
+        drag.grip.index,
+        "points" in item && !e.altKey ? snap(to, drag.base, chosen) : to,
+      );
+    } else {
+      const to = Math.atan2(at[1] - drag.centre[1], at[0] - drag.centre[0]);
+      preview = P.rotate(drag.base, chosen, to - drag.from, drag.centre);
+    }
+    redraw();
+  };
+
+  canvas.onpointerup = canvas.onpointercancel = (event) => {
+    const was = drag;
+    drag = undefined;
+    if (preview) change(preview);
+    else if (was?.kind === "box") {
+      if (event.type === "pointerup") take(was.from, was.to);
+      refresh();
+    }
+  };
+
+  canvas.ondblclick = (e) => {
+    const at = toMap(local(e));
+    if (tool === "line") return finishLine();
+    if (tool !== "select" || chosen.length !== 1) return;
+    const item = P.find(history.now, chosen[0])!;
+    for (const [ring, points] of P.rings(item).entries()) {
+      const close = !("points" in item);
+      for (let i = 0; i < points.length - (close ? 0 : 1); i++) {
+        const next = points[(i + 1) % points.length];
+        if (segmentDistance(at, points[i], next) < 7 / view.scale) {
+          if (points.some((p) => dist(p, at) < 7 / view.scale)) return;
+          grip = { ring, index: i + 1 };
+          return change(P.insertPoint(history.now, item.id, ring, i, at));
+        }
+      }
+    }
+  };
+
+  canvas.onwheel = (e) => {
+    e.preventDefault();
+    const [w, h] = size();
+    zoomAt(view, w, h, local(e), Math.exp(-e.deltaY * 0.0015), 1.5, 200);
+    redraw();
+  };
+  canvas.oncontextmenu = (e) => e.preventDefault();
+
+  function erase() {
+    if (grip && chosen.length === 1) {
+      const next = P.deletePoint(history.now, chosen[0], grip.ring, grip.index);
+      if (next === history.now) say("節點已是最少數量，請刪除整個物件");
+      grip = undefined;
+      return change(next);
+    }
+    if (chosen.length) change(P.remove(history.now, chosen));
+  }
+  const turnBy = (degrees: number) => {
+    const box = bounds(chosenItems(history.now));
+    if (box)
+      change(
+        P.rotate(history.now, chosen, (degrees * Math.PI) / 180, [
+          (box.x0 + box.x1) / 2,
+          (box.z0 + box.z1) / 2,
+        ]),
+      );
+  };
+
+  window.onkeydown = (e) => {
+    const field = (e.target as HTMLElement).matches("input,select,textarea");
+    // Nor while a question is open over the drawing.
+    if (field || document.querySelector("dialog[open]")) return;
+    const key = e.key.toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && (key === "z" || key === "y")) {
+      e.preventDefault();
+      return travel(
+        key === "y" || e.shiftKey ? P.redo(history) : P.undo(history),
+      );
+    }
+    if (e.ctrlKey || e.metaKey) return;
+    if (key === " ") {
+      space = true;
+      e.preventDefault();
+    } else if (key === "delete" || key === "backspace") {
+      e.preventDefault();
+      if (tool === "line" && drawing.length) {
+        drawing.pop();
+        redraw();
+      } else erase();
+    } else if (key === "escape") {
+      if (!drawing.length && tool === "select") chosen = [];
+      pick("select");
+    } else if (key === "enter" && tool === "line") finishLine();
+    else if (key === "r") turnBy(e.shiftKey ? -5 : 5);
+    else if (key.startsWith("arrow") && chosen.length) {
+      e.preventDefault();
+      const by = e.shiftKey ? 0.1 : 0.01;
+      const [dx, dz] = {
+        arrowleft: [-by, 0],
+        arrowright: [by, 0],
+        arrowup: [0, -by],
+        arrowdown: [0, by],
+      }[key]!;
+      change(P.translate(history.now, chosen, dx, dz));
+    }
+  };
+  window.onkeyup = (e) => {
+    if (e.key === " ") space = false;
+  };
+
+  // --- Panels ---------------------------------------------------------------
+
+  /** Changes some items' own settings. */
+  const set = (ids: string[], values: Record<string, unknown>) => {
+    const all = history.now;
+    const map = (item: any) =>
+      ids.includes(item.id) ? { ...item, ...values } : item;
+    const next = {
+      ...all,
+      lines: all.lines.map(map),
+      shapes: all.shapes.map(map),
+      texts: all.texts.map(map),
+      hatches: all.hatches.map(map),
+    };
+    // A setting given as undefined is taken away.
+    change(JSON.parse(JSON.stringify(next)));
+  };
+  function properties() {
+    const box = $("ed-props"),
+      items = chosenItems(history.now),
+      // The fields speak for these, whatever is chosen when they are left.
+      ids = [...chosen];
+    box.innerHTML = "<h3>屬性</h3>";
+    if (!items.length) {
+      box.insertAdjacentHTML("beforeend", "<p>尚未選取物件</p>");
+      return;
+    }
+    const first: any = items[0];
+    const name =
+      "char" in first
+        ? "路面文字"
+        : "points" in first
+          ? first.role === "stop"
+            ? "停止線"
+            : first.role === "zone"
+              ? "導流帶外框"
+              : first.role === "edge"
+                ? "路面邊線"
+                : "線"
+          : "kind" in first
+            ? KINDS[first.kind as keyof typeof KINDS]
+            : "導流帶（斜紋）";
+    box.insertAdjacentHTML(
+      "beforeend",
+      `<p>${items.length > 1 ? `已選 ${items.length} 個物件` : name}</p>`,
+    );
+    const field = (
+      label: string,
+      input: HTMLInputElement | HTMLSelectElement,
+      apply: (value: string) => void,
+    ) => {
+      const wrap = document.createElement("label");
+      wrap.append(`${label} `, input);
+      input.onchange = () => apply(input.value);
+      box.append(wrap);
+    };
+    /** The value all of them have, or undefined where they differ. */
+    const common = (key: string) =>
+      items.every((i: any) => i[key] === first[key]) ? first[key] : undefined;
+    const number = (
+      label: string,
+      value: number | undefined,
+      key: string,
+      step: number,
+      scale = 1,
+    ) => {
+      const input = document.createElement("input");
+      input.type = "number";
+      input.step = String(step);
+      input.value =
+        value === undefined ? "" : String(+(value / scale).toFixed(3));
+      field(label, input, (v) => {
+        if (v !== "") set(ids, { [key]: Number(v) * scale });
+      });
+    };
+    if (items.every((i) => "color" in i)) {
+      const select = document.createElement("select");
+      select.innerHTML =
+        '<option value="white">白</option><option value="orange">橘</option><option value="worn">磨損（灰）</option>';
+      // Nothing shows where they differ.
+      select.value = common("color") ?? "";
+      field("顏色", select, (color) => set(ids, { color }));
+    }
+    if (items.every((i) => "points" in i)) {
+      number("線寬（公尺）", common("width"), "width", 0.05);
+      const dashed = document.createElement("input");
+      dashed.type = "checkbox";
+      dashed.checked = items.every((i: any) => i.dash);
+      dashed.indeterminate = !dashed.checked && items.some((i: any) => i.dash);
+      field("虛線", dashed, () =>
+        set(
+          ids,
+          dashed.checked
+            ? { dash: 5, gap: 5, role: undefined }
+            : { dash: undefined, gap: undefined },
+        ),
+      );
+      if (items.every((i: any) => i.dash)) {
+        number("實段（公尺）", common("dash"), "dash", 0.5);
+        number("間隔（公尺）", common("gap"), "gap", 0.5);
+      }
+    }
+    if (items.length === 1 && "char" in first) {
+      const input = document.createElement("input");
+      input.value = first.char;
+      input.maxLength = 2;
+      field("字", input, (v) => {
+        const char = [...v][0];
+        if (char) set(ids, { char });
+      });
+    }
+    if (items.every((i) => "char" in i)) {
+      number("字寬", common("width"), "width", 0.1);
+      number("字長", common("length"), "length", 0.1);
+    }
+    if (items.every((i) => "heading" in i)) {
+      number("斜紋角度（度）", common("angle"), "angle", 5, Math.PI / 180);
+      number("條寬（公尺）", common("width"), "width", 0.05);
+      number("間距（公尺）", common("pitch"), "pitch", 0.1);
+    }
+    const row = document.createElement("p");
+    row.append("旋轉 ");
+    for (const by of [-15, -1, 1, 15]) {
+      const b = document.createElement("button");
+      b.textContent = `${by > 0 ? "+" : ""}${by}°`;
+      b.onclick = () => turnBy(by);
+      row.append(b);
+    }
+    box.append(row);
+  }
+
+  for (const b of document.querySelectorAll<HTMLElement>("[data-tool]"))
+    b.onclick = () => {
+      b.blur();
+      pick(b.dataset.tool as Tool);
+    };
+  $("ed-template").onchange = () => pick("place");
+  const button = (id: string, act: () => void) => {
+    const b = $(id);
+    if (b)
+      b.onclick = () => {
+        b.blur();
+        act();
+      };
+  };
+  button("ed-undo", () => travel(P.undo(history)));
+  button("ed-redo", () => travel(P.redo(history)));
+  button("ed-delete", erase);
+  button("ed-save", () => {
+    try {
+      P.saveDraft(localStorage, history.now);
+      hasDraft = true;
+      saved = history.now;
+      say("已存到瀏覽器暫存，重新整理遊戲即套用（僅此裝置）。");
+    } catch (e: any) {
+      say(`無法暫存：${e.message}`);
+    }
+    status();
+  });
+  button("ed-discard", () => {
+    if (!confirm("丟棄瀏覽器暫存，回到專案檔的標線？（可再按復原取回）"))
+      return;
+    P.clearDraft(localStorage);
+    hasDraft = false;
+    saved = fileData;
+    say("已丟棄暫存。");
+    change(fileData);
+  });
+  // Only the dev server can write the file; the built game has none of this.
+  const writeBack = async () => {
+    const data = history.now;
+    try {
+      const res = await fetch("/__paint", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: P.serialise(data),
+      });
+      const reply = await res.json();
+      if (!res.ok) throw new Error(reply.message || `HTTP ${res.status}`);
+      P.clearDraft(localStorage);
+      hasDraft = false;
+      fileData = saved = data;
+      say("已寫回 src/road-data/north-paint.json，請跑 npm test 後提交。");
+    } catch (e: any) {
+      say(`寫回失敗：${e.message}`);
+    }
+    status();
+  };
+  if (import.meta.env.DEV) {
+    button("ed-write", writeBack);
+    button("ed-commit", async () => {
+      const data = history.now;
+      const { saveAndCommit } = await import("./savecommit");
+      const result = await saveAndCommit("paint", data);
+      if (!result?.saved) return;
+      P.clearDraft(localStorage);
+      hasDraft = false;
+      fileData = saved = data;
+      say(result.message);
+      status();
+    });
+  }
+  button("ed-export", () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(
+      new Blob([P.serialise(history.now)], { type: "application/json" }),
+    );
+    a.download = "north-paint.json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+  $("ed-import").onchange = async () => {
+    const chosenFile = $("ed-import").files?.[0];
+    $("ed-import").value = "";
+    if (!chosenFile) return;
+    try {
+      if (chosenFile.size > 1e6) throw new Error("檔案太大");
+      change(P.validate(JSON.parse(await chosenFile.text())));
+      say("已匯入，確認後請儲存。");
+    } catch (e: any) {
+      say(`匯入失敗：${e.message}`);
+    }
+  };
+
+  const underlay = () => {
+    $<HTMLButtonElement>("ed-align").disabled = !under;
+    $<HTMLButtonElement>("ed-unload").disabled = !under;
+    redraw();
+  };
+  $("ed-image").onchange = () => {
+    const picture = $("ed-image").files?.[0];
+    $("ed-image").value = "";
+    if (!picture) return;
+    const url = URL.createObjectURL(picture),
+      image = new Image();
+    image.onload = () => {
+      URL.revokeObjectURL(url);
+      // Laid across the middle of the view until it is aligned.
+      const a = (size()[0] * 0.6) / view.scale / image.width;
+      under = {
+        image,
+        at: {
+          a,
+          b: 0,
+          tx: view.cx - (a * image.width) / 2,
+          ty: view.cz - (a * image.height) / 2,
+        },
+      };
+      say("底圖已載入，請用「兩點對齊」。");
+      underlay();
+    };
+    image.onerror = () => say("無法讀取這個圖片");
+    image.src = url;
+  };
+  button("ed-align", () => pick("align"));
+  button("ed-unload", () => {
+    under = undefined;
+    pick("select");
+    underlay();
+  });
+  $("ed-opacity").oninput = redraw;
+
+  window.onresize = redraw;
+  window.onbeforeunload = (e) => {
+    if (history.now !== saved) e.preventDefault();
+  };
+  refresh();
+  check();
+  if (broken)
+    say("瀏覽器裡的暫存無法使用，已改開專案檔；再按「瀏覽器暫存」會蓋掉它。");
+  // For the browser test.
+  if (new URLSearchParams(location.search).has("check"))
+    (window as any).__editor = {
+      data: () => history.now,
+      faults: () => faults,
+      screen: (at: Point) => {
+        const r = canvas.getBoundingClientRect(),
+          [x, y] = toScreen(at);
+        return [r.left + x, r.top + y];
+      },
+      chosen: () => chosen,
+      steps: () => history.past.length,
+    };
+}

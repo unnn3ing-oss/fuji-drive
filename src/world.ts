@@ -3,7 +3,8 @@ import { drawOisaka } from "./oisakadraw";
 import { drape, interchange } from "./interchange";
 import { bridgeRoad } from "./bridge";
 import { junctions, junctionAreas } from "./junction";
-import { ringCovered, ringSpans } from "./northpaint";
+import { ringCovered, ringSpans, roadPaintData } from "./northpaint";
+import { orangeCover } from "./paintdraw";
 import {
   makePath,
   deckAt,
@@ -327,7 +328,8 @@ export function build(
       (i) =>
         open[i] &&
         open[(i + 1) % n] &&
-        !ringCovered(spans, s, i) &&
+        // In the data file's area (northpaint.ts).
+        !(i >= spans.far && i < spans.to) &&
         // Past the far end of a stretch the lake-side line carries straight on.
         (s < 0
           ? !inSurvey(ring, i) && !(inside(i) && !inSurvey(ring, i + 1))
@@ -337,7 +339,8 @@ export function build(
   }
   scene.add(
     new T.Mesh(
-      markingsMesh.geometry(),
+      // The data file's orange lines lie on top of everything (paintdraw.ts).
+      orangeCover(roadPaintData(ring))(markingsMesh.geometry()),
       new T.MeshBasicMaterial({ vertexColors: true }),
     ),
   );
