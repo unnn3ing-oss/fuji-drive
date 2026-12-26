@@ -1,6 +1,6 @@
 # 交接：目前狀態與待辦
 
-更新日期：2026-12-26。公開版本 v0.5.8（https://unnn3ing-oss.github.io/fuji-drive/ ）。
+更新日期：2026-12-26。公開版本 v0.5.9（https://unnn3ing-oss.github.io/fuji-drive/ ）。
 本檔記錄「接下來做什麼」。程式結構、建置、測試與已知限制看 [CLAUDE.md](../CLAUDE.md)（開頭的版本說明偏舊，以本檔的版本為準）。開工前先 `git fetch` 並確認分支，狀態可能已比本檔新。
 
 ## 工作規則
@@ -14,14 +14,6 @@
 - `src/road-data/north-paint.json` 是使用者自己修改的標線，不要代改。
 - 使用者本機可能有未提交的修改。開工前看 `git status`，不要 reset、clean 或覆蓋。
 - 多個助理接力時各用自己的分支（例如 ChatGPT／Codex 用 `codex/…`，Claude 用 `claude/…`），不要直接推別人的分支。
-
-## 尚未合併的工作
-
-| 分支 | 內容 | 狀態 |
-|---|---|---|
-| `claude/gifted-noether-bntfo1` | 錨點編輯器 M4a（剪刀、反轉、接合、鎖點）、M4b（簡化、平滑、擬合刪點、圓角、偏移）與 M4c（平行、垂直、延伸、等距、切線輔助） | M4a、M4b 使用者已確認；M4c 已複查，等試玩。未合併 |
-
-動到 `src/anchor/` 之前先確認這個分支是否已合併。
 
 ## 使用者訂的優先順序
 
@@ -42,7 +34,7 @@
 | 大橋北端停車區 | 側邊隧道入口前右側可開下去的停車區與步道（先診斷規劃，照片要向使用者索取） |
 | 夜間燈光第二、三階段 | 標線與反光標、路燈。見 [夜間燈光設計](superpowers/specs/2026-12-24-night-lighting-design.md)。路燈位置未查證 |
 | 南端路口 AI | 地面有轉彎箭頭，AI 目前只直行 |
-| 錨點編輯器 | M4 已做完（在上述分支）；M5（接回遊戲）未開始。見 [委託書](superpowers/specs/2026-12-26-road-anchor-editor-spec.md) |
+| 錨點編輯器 | M4 已做完（v0.5.9 起）；M5（接回遊戲）未開始，開工前先交計畫。見 [委託書](superpowers/specs/2026-12-26-road-anchor-editor-spec.md) |
 
 ## 發布注意
 
