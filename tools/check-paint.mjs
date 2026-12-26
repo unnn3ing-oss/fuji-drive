@@ -170,7 +170,10 @@ const paint = northPaint(paths, node);
 const gap = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
 const near = ([x, z]) => Math.hypot(x - node.x, z - node.z) < 110;
 const white = snapLines(paint.solid, 0.6).map((s) => s.points);
-paint.zones.forEach(({ outline }) => white.push([...outline, outline[0]]));
+// An open zone's missing side is another of the white lines, not a chord here.
+paint.zones.forEach(({ outline, closed }) =>
+  white.push(closed ? [...outline, outline[0]] : outline),
+);
 // The ring's and the bridge's own edge lines, as world.ts and bridgework.ts
 // lay them, their segments chained into lines.
 const run = (segment) => {
@@ -388,9 +391,12 @@ for (const lane of lanes) {
 }
 // Guides start and end beside a line or a zone, and keep off hatching. How far
 // short of it the outermost dash stops is measured in the scan, end by end.
+// The two far ends are as the owner moved the lines beside them (decided
+// 2026-12-26): 0.51 m at (1628.8, 541.5) and 1.47 m at (1625.4, 546.8), where
+// the scan measures 0.25 and 1.06.
 const SHORT = [
-  [0.64, 0.25],
-  [1.1, 1.06],
+  [0.64, 0.51],
+  [1.1, 1.47],
 ];
 for (const [k, guide] of paint.guides.entries()) {
   for (const [i, e] of ends(guide).entries()) {

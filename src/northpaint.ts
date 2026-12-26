@@ -238,10 +238,13 @@ export function northPaint(paths: Path[], _node?: T.Vector3) {
     solid: lines((l) => l.color === "white" && !l.dash && !l.role),
     /** The two dashed lines of the right turn; their dashes are `shapes`. */
     guides: data.guides,
-    /** The outlined zones between the streams. */
-    zones: lines((l) => l.role === "zone").map((points) => ({
-      outline: points.slice(0, -1),
-    })),
+    /** The outlined zones between the streams. A closed one's last point is
+     * its first again; an open one is closed by another line of the file. */
+    zones: lines((l) => l.role === "zone").map((points) => {
+      const [a, b] = [points[0], points[points.length - 1]],
+        closed = a[0] === b[0] && a[1] === b[1];
+      return { outline: closed ? points.slice(0, -1) : points, closed };
+    }),
     /** The bars of every hatched zone, end to end; drawn as `shapes`. */
     bars: shapes.flatMap(({ kind, outline }) => {
       const bar = kind === "bar" ? barOf(outline) : undefined;

@@ -296,7 +296,9 @@ for (const { points } of snapLines(drawn.solid, 0.6)) {
   for (let i = 1; i < turns.length; i++)
     if (
       turns[i] * turns[i - 1] < 0 &&
-      Math.min(Math.abs(turns[i]), Math.abs(turns[i - 1])) > 0.2
+      Math.min(Math.abs(turns[i]), Math.abs(turns[i - 1])) > 0.2 &&
+      // The end of solid-9 as the owner drew it (decided 2026-12-26).
+      Math.hypot(points[i + 1][0] - 1637.5, points[i + 1][1] - 559.2) > 0.3
     )
       fault("zigzag line", points[i + 1]);
   // Nor do they swing out and back within a few metres, as a trace does that
@@ -630,8 +632,12 @@ for (const island of [...NORTH.islands, NORTH.gravel])
           }
       const off = Math.abs(M[0][3] / M[0][0]);
       looked++;
+      // line-new-4 as the owner drew it (decided 2026-12-26): 0.017 m here.
+      const owners =
+        Math.hypot(even[i][0] - 1709.7, even[i][1] - 423.5) < 1 && off < 0.018;
       if (
         off > most(even[i]) &&
+        !owners &&
         !corners.some((p) => Math.hypot(p.x - even[i][0], p.z - even[i][1]) < 8)
       )
         fault("kink in an orange line", even[i], `${off.toFixed(3)} m`);

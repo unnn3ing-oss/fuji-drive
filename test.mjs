@@ -243,7 +243,7 @@ try {
     const loop = await page.evaluate(lampsInLoop);
     console.log("lamps in the loop", JSON.stringify(loop));
     assert.deepEqual(loop.wrong, []);
-    assert.match(await page.locator("header").innerText(), /v0\.5\.6/);
+    assert.match(await page.locator("header").innerText(), /v0\.5\.7/);
     await page.screenshot({ path: "/tmp/drive.png" });
     assert.equal(await page.locator("#car option").count(), 4);
     await page.locator("#level").fill("24");

@@ -70,9 +70,15 @@ d = P.deletePoint(d, line.id, 0, 1);
 assert.deepEqual(P.find(d, line.id).points, line.points);
 const two = file.lines.find((l) => l.points.length === 2);
 assert.equal(P.deletePoint(file, two.id, 0, 0), file, "a line keeps two ends");
-// A closed line stays closed.
+// A closed line stays closed. zone-1 is open in the owner's drawing (decided
+// 2026-12-26), so it is closed here first; open, its far end stays put.
 const zone = file.lines.find((l) => l.role === "zone");
 d = P.movePoint(file, zone.id, 0, 0, [1600, 540]);
+assert.deepEqual(P.find(d, zone.id).points.at(-1), zone.points.at(-1));
+const closed = structuredClone(file),
+  ring = closed.lines.find((l) => l.id === zone.id);
+ring.points.push([...ring.points[0]]);
+d = P.movePoint(closed, zone.id, 0, 0, [1600, 540]);
 assert.deepEqual(P.find(d, zone.id).points.at(-1), [1600, 540]);
 
 d = P.translate(file, [line.id, file.shapes[0].id, file.texts[0].id], 2, -1);
