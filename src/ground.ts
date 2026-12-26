@@ -67,10 +67,13 @@ export function groundGeometry(
   model: GroundModel,
   grid: Profile["grid"],
   bores: T.Vector3[][],
+  // A bore off the ring: the land is left open for it, and only its own trees
+  // go. Those elsewhere are drawn by chance in turn, and must not move.
+  apart: T.Vector3[] = [],
 ) {
   // Bore points near each cell, so most of the map is dismissed at once.
   const beside = new Map<number, Set<T.Vector3[]>>();
-  for (const points of bores)
+  for (const points of [...bores, apart])
     for (const p of points)
       for (let a = -1; a <= 1; a++)
         for (let b = -1; b <= 1; b++) {
@@ -80,10 +83,11 @@ export function groundGeometry(
           beside.get(k)!.add(points);
         }
   /** Beside a tunnel bore, where the tunnel draws its own mountain. */
-  const bored = (x: number, z: number) =>
+  const bored = (x: number, z: number, but?: T.Vector3[]) =>
     [
       ...(beside.get(Math.floor(x / 30) * 100000 + Math.floor(z / 30)) ?? []),
     ].some((points) => {
+      if (points === but) return false;
       let best = 0;
       points.forEach((p, i) => {
         const b = points[best];
@@ -245,13 +249,19 @@ export function groundGeometry(
           z = grid.north + (j + random()) * size;
         if (random() > 0.35) continue;
         const near = model.nearest(x, z);
-        if (!near || near.distance < 30 || bored(x, z)) continue;
+        if (!near || near.distance < 30 || bored(x, z, apart)) continue;
+        if (model.height(x, z, true) - near.y < 4) continue;
         const y = model.height(x, z);
-        if (y - near.y < 4) continue;
         const tall = 4 + random() * 5,
           id = Math.floor(x / TILE) + "," + Math.floor(z / TILE);
-        // None on the road past the tunnel; drawn first, so no other moves.
-        if (model.tunnel.outside(x, z) < 6) continue;
+        // None on the interchange or in the tunnel; drawn first, so no other
+        // moves.
+        if (
+          bored(x, z) ||
+          model.laid.distance(x, z) < 3 ||
+          model.tunnel.outside(x, z) < 6
+        )
+          continue;
         if (!trees.has(id)) trees.set(id, []);
         trees
           .get(id)!

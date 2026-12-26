@@ -95,7 +95,7 @@ assert(Math.abs(local(across[0].p.x, across[0].p.z).s - far) < 0.5);
 
 // The land: never in the bore, never through the road past it.
 const ground = drawnHeight(
-  groundGeometry(model, profile.grid, [boreLine()]).tiles,
+  groundGeometry(model, profile.grid, [], boreLine()).tiles,
 );
 const hill = over([mesh(parts.mound.hill)]);
 for (let s = start + 0.5; s <= far - 0.5; s += 1)

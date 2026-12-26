@@ -188,7 +188,7 @@ export function scenery(
     return pts.slice(a, b + 1);
   });
   const grass = green;
-  const land = groundGeometry(model, grid, [...bored, boreLine()]);
+  const land = groundGeometry(model, grid, bored, boreLine());
   group.add(groundMeshes(land, grass));
   const bores: number[][] = [];
   // Tunnels: lining, portals and the mountain they run through.

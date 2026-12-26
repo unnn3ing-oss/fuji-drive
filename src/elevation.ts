@@ -497,7 +497,8 @@ export function groundModel(
       T.MathUtils.smoothstep(out, WALKS[0] + SQUARE, WALKS[1]),
     );
   }
-  function height(x: number, z: number) {
+  /** `bare` leaves out what the interchange and tunnel do to the land. */
+  function height(x: number, z: number, bare = false) {
     const near = nearest(x, z);
     let y: number;
     if (!near) y = inLake(x, z) ? natural(x, z) : FLOOR;
@@ -526,7 +527,7 @@ export function groundModel(
     if (d < 14) y = Math.min(y, natural(x, z) + Math.max(0, d - 6) * 0.8);
     // Round the interchange, then under the surveyed road, then again below
     // its paving, which may lie lower than that road.
-    const range = museum.range(x, z) ?? tunnel.range(x, z);
+    const range = bare ? undefined : (museum.range(x, z) ?? tunnel.range(x, z));
     if (range) y = T.MathUtils.clamp(y, ...range);
     y = besideWalks(x, z, y);
     if (range) y = Math.min(y, range[1]);
