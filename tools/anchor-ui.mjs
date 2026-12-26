@@ -104,6 +104,94 @@ export const draft = (anchors, closed = false) => ({
 const near = (a, b, by) =>
   assert(Math.hypot(a[0] - b[0], a[1] - b[1]) <= by, `${a} != ${b}`);
 
+/** Shift while choosing adds and takes away, in both selection tools. */
+export async function multiSelectTests(browser, url) {
+  const e = await openEditor(browser, url),
+    { page } = e;
+  await e.key(`${MOD}+u`);
+  const two = draft([
+    [0, 0],
+    [10, 0],
+  ]);
+  two.paths.push({
+    ...two.paths[0],
+    id: "u",
+    anchors: two.paths[0].anchors.map((a, i) => ({
+      ...a,
+      id: `r${i}`,
+      p: [a.p[0], 10],
+    })),
+  });
+  await e.import(two);
+  await e.look(5, 5, 250);
+  const chosen = async () => (await e.state()).anchors.slice().sort(),
+    paths = async () => (await e.state()).paths.slice().sort();
+  const shift = async (act) => {
+    await page.keyboard.down("Shift");
+    await act();
+    await page.keyboard.up("Shift");
+    await e.frame();
+  };
+
+  // Direct select: points of different paths, one by one and by box.
+  await e.key("a");
+  await e.click([0, 0]);
+  await shift(() => e.click([10, 10]));
+  assert.deepEqual(await chosen(), ["q0", "r1"]);
+  await shift(() => e.click([10, 10]));
+  assert.deepEqual(await chosen(), ["q0"]);
+  await shift(() => e.drag([7, 7], [13, 13]));
+  assert.deepEqual(await chosen(), ["q0", "r1"]);
+  // A segment clicked with Shift adds its ends, or takes them away.
+  await shift(() => e.click([5, 10]));
+  assert.deepEqual(await chosen(), ["q0", "r0", "r1"]);
+  await shift(() => e.click([5, 10]));
+  assert.deepEqual(await chosen(), ["q0"]);
+
+  // Path selection: whole paths.
+  await e.key("v");
+  await e.click([5, 0]);
+  await shift(() => e.click([5, 10]));
+  assert.deepEqual(await paths(), ["t", "u"]);
+  assert.match(await page.locator("#rd-props").textContent(), /已選 2 條路徑/);
+  await shift(() => e.click([5, 0]));
+  assert.deepEqual(await paths(), ["u"]);
+  // Shift on nothing keeps what is chosen.
+  await shift(() => e.click([5, 5]));
+  assert.deepEqual(await paths(), ["u"]);
+  // A box adds the paths that lie wholly in it.
+  await shift(() => e.drag([-3, -3], [6, 3]));
+  assert.deepEqual(await paths(), ["u"]);
+  await shift(() => e.drag([-3, -3], [13, 3]));
+  assert.deepEqual(await paths(), ["t", "u"]);
+
+  // All of them move together, Shift still holding the way to 45 degrees,
+  let steps = await e.steps();
+  await shift(() => e.drag([3, 0], [9, 1]));
+  let doc = await e.doc();
+  for (const path of doc.paths) {
+    near(
+      path.anchors[1].p,
+      [path.anchors[0].p[0] + 10, path.anchors[0].p[1]],
+      0.01,
+    );
+    assert(path.anchors[0].p[0] > 5, "moved");
+  }
+  near(doc.paths[0].anchors[0].p, [doc.paths[1].anchors[0].p[0], 0], 0.01);
+  assert.equal(await e.steps(), steps + 1);
+  assert.deepEqual(await paths(), ["t", "u"]);
+  await e.key(`${MOD}+z`);
+  // and are deleted and restored together.
+  steps = await e.steps();
+  await e.key("Delete");
+  assert.equal((await e.doc()).paths.length, 0);
+  assert.equal(await e.steps(), steps + 1);
+  await e.key(`${MOD}+z`);
+  assert.equal((await e.doc()).paths.length, 2);
+  assert.deepEqual(e.errors, []);
+  await e.context.close();
+}
+
 /** M2: the tools and what the pointer and the keys do (I01-I04, I06). */
 export async function toolTests(browser, url) {
   const e = await openEditor(browser, url),
@@ -1123,6 +1211,7 @@ async function assertNoEditor(page) {
 export async function anchorTest(browser, url) {
   await toolTests(browser, url);
   await penBendTests(browser, url);
+  await multiSelectTests(browser, url);
   await keepTests(browser, url);
   await gameTest(browser, url);
   console.log("road anchor editor ok");

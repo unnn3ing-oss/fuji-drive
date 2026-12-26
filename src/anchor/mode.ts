@@ -105,7 +105,7 @@ export async function run() {
     </section>
     <section>
       <h3>操作</h3>
-      <p>快捷鍵只在畫布取得焦點時有效。空白鍵拖曳平移，滾輪以游標為中心縮放。方向鍵移動 0.1 m（Shift 1 m）。${MOD}+Z 復原，Shift+${MOD}+Z 重做。Esc 取消拖曳、結束鋼筆、清除選取。拖曳時按 Shift 限制 45°，Option／Alt 解除把手連動。</p>
+      <p>快捷鍵只在畫布取得焦點時有效。空白鍵拖曳平移，滾輪以游標為中心縮放。方向鍵移動 0.1 m（Shift 1 m）。${MOD}+Z 復原，Shift+${MOD}+Z 重做。Esc 取消拖曳、結束鋼筆、清除選取。Shift＋點選可複選錨點（直接選取）或整條路徑（路徑選取），Shift＋拖框加選。拖曳時按 Shift 限制 45°，Option／Alt 解除把手連動。</p>
       <p>鋼筆：拖曲線可直接彎曲（正在畫的路徑不會中斷），點一下曲線插入錨點；太靠近端點時請改拖端點。</p>
       <p>${EXPLAIN}</p>
       ${
@@ -368,7 +368,8 @@ export async function run() {
       g.fillText("＋", p[0] + 6, p[1] - 6);
     }
     const drag = c.drag;
-    if (drag?.intent.k === "marquee" && drag.moved && c.tool !== "path") {
+    const marquee = drag?.intent.k === "marquee" ? drag.intent : null;
+    if (drag?.moved && marquee && (c.tool !== "path" || marquee.union)) {
       g.setLineDash([4, 3]);
       g.lineWidth = 1;
       g.strokeStyle = "#45d7ff";

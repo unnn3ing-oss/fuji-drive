@@ -3,6 +3,141 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
+/** Shift while choosing: many things, moved, changed and deleted as one. Leaves
+ * the drawing as it was. */
+async function multiSelect(page, screen) {
+  const data = () => page.evaluate(() => window.__editor.data()),
+    chosen = () => page.evaluate(() => window.__editor.chosen());
+  const before = await data(),
+    steps = () => page.evaluate(() => window.__editor.steps());
+  const first = await steps();
+  const spot = [
+    [1664, 566],
+    [1670, 566],
+    [1676, 566],
+  ];
+  await page.locator("#ed-template").selectOption("bar");
+  const ids = [];
+  for (const at of spot) {
+    await page.locator('[data-tool="place"]').click();
+    await page.mouse.click(...(await screen(at)));
+    ids.push((await chosen())[0]);
+  }
+  await page.keyboard.press("Escape");
+  const sorted = async () => (await chosen()).slice().sort(),
+    three = [...ids].sort();
+  const shift = async (act) => {
+    await page.keyboard.down("Shift");
+    await act();
+    await page.keyboard.up("Shift");
+  };
+  const click = async (at) => page.mouse.click(...(await screen(at)));
+  const drag = async (from, to) => {
+    await page.mouse.move(...(await screen(from)));
+    await page.mouse.down();
+    await page.mouse.move(...(await screen(to)), { steps: 5 });
+    await page.mouse.up();
+  };
+  const count = page.locator("#ed-props p").first();
+
+  // Shift+click adds and takes away, on a corner of the only one chosen too.
+  await click(spot[0]);
+  await shift(() => click(spot[1]));
+  assert.deepEqual(await sorted(), [ids[0], ids[1]].sort());
+  assert.equal(await count.textContent(), "已選 2 個物件");
+  await shift(() => click(spot[1]));
+  assert.deepEqual(await chosen(), [ids[0]]);
+  await shift(() => click([spot[0][0] + 0.2, spot[0][1] + 1.4]));
+  assert.deepEqual(await chosen(), []);
+  // Shift+drag on nothing adds what lies wholly in the box, and does not pan.
+  await click(spot[0]);
+  const still = await screen(spot[0]);
+  await shift(() => drag([1667, 562], [1679, 570]));
+  assert.deepEqual(await sorted(), three);
+  assert.deepEqual(await screen(spot[0]), still);
+  assert.equal(await count.textContent(), "已選 3 個物件");
+
+  // One drag moves them all, and one undo puts them all back.
+  const places = async () =>
+    (await data()).shapes
+      .filter((s) => ids.includes(s.id))
+      .map((s) => s.outline[0]);
+  const was = await places();
+  let steps0 = await steps();
+  await drag(spot[1], [spot[1][0] + 2, spot[1][1] + 3]);
+  const now = await places();
+  for (const [i, p] of now.entries()) {
+    assert(Math.abs(p[0] - was[i][0] - 2) < 0.2, `${p} from ${was[i]}`);
+    assert(Math.abs(p[1] - was[i][1] - 3) < 0.2);
+  }
+  assert.equal(await steps(), steps0 + 1);
+  await page.keyboard.press("Control+z");
+  assert.deepEqual(await places(), was);
+  // A shared setting goes to all of them, in one step.
+  const color = page.locator("#ed-props label", { hasText: "顏色" });
+  await color.locator("select").selectOption("worn");
+  assert.deepEqual(
+    (await data()).shapes.filter((s) => ids.includes(s.id)).map((s) => s.color),
+    ["worn", "worn", "worn"],
+  );
+  assert.equal(await steps(), steps0 + 1);
+  await page.keyboard.press("Control+z");
+  // Deleted together, back together.
+  steps0 = await steps();
+  await page.keyboard.press("Delete");
+  assert.equal((await places()).length, 0);
+  assert.equal(await steps(), steps0 + 1);
+  await page.keyboard.press("Control+z");
+  assert.equal((await places()).length, 3);
+
+  // Where the chosen differ, a field shows nothing; only shared fields show,
+  // and none of them speaks for one thing alone.
+  await page.keyboard.press("Escape");
+  await page.locator('[data-tool="line"]').click();
+  const lines = [];
+  for (const [z, kind] of [
+    [572, "white"],
+    [578, "orange"],
+  ]) {
+    await page.locator("#ed-line").selectOption(kind);
+    await page.locator('[data-tool="line"]').click();
+    await click([1664, z]);
+    await click([1674, z]);
+    await page.keyboard.press("Enter");
+    lines.push((await chosen())[0]);
+  }
+  await page.locator('[data-tool="select"]').click();
+  const width = () =>
+    page.locator("#ed-props label", { hasText: "線寬" }).locator("input");
+  await click([1669, 578]);
+  await width().fill("0.3");
+  await width().press("Tab");
+  await shift(() => click([1669, 572]));
+  assert.equal(await width().inputValue(), "", "two widths");
+  assert.equal(await color.locator("select").inputValue(), "", "two colours");
+  const two = async () =>
+    (await data()).lines.filter((l) => lines.includes(l.id));
+  await width().fill("0.2");
+  await width().press("Tab");
+  assert.deepEqual(
+    (await two()).map((l) => l.width),
+    [0.2, 0.2],
+  );
+  assert.deepEqual(
+    (await two()).map((l) => l.color),
+    ["white", "orange"],
+  );
+  // A bar with the lines: only what all of them have.
+  await shift(() => click(spot[0]));
+  assert.equal(await width().count(), 0);
+  assert.equal(await color.count(), 1);
+
+  // Back to where it began.
+  await page.keyboard.press("Escape");
+  while ((await steps()) > first) await page.keyboard.press("Control+z");
+  assert.deepEqual(await data(), before);
+}
+
 export async function editorTest(browser, url, shot) {
   const context = await browser.newContext({
       viewport: { width: 1280, height: 800 },
@@ -60,6 +195,9 @@ export async function editorTest(browser, url, shot) {
   await page.locator("#ed-redo").click();
   assert.equal(await count(), start + 1);
   await page.keyboard.press("Control+z");
+  assert.equal(await count(), start);
+
+  await multiSelect(page, screen);
   assert.equal(await count(), start);
 
   // A new line, its point dragged, a point added and taken away, then it all.

@@ -45,6 +45,8 @@ type Intent =
       seg: number;
       t: number;
       dead?: boolean;
+      /** Shift: a click adds its ends to what is chosen, or takes them out. */
+      toggle?: boolean;
       /** The pen's: let go without a drag, it puts a point in instead. */
       insert?: Hit["segment"];
     }
@@ -297,7 +299,7 @@ export class Controller {
     }
     if (hit.segment) {
       const { path, seg, t } = hit.segment;
-      return begin({ k: "segment", path, seg, t });
+      return begin({ k: "segment", path, seg, t, toggle: mods.shift });
     }
     begin({ k: "marquee", union: mods.shift });
   }
@@ -305,7 +307,7 @@ export class Controller {
   private press_path(s: Vec, mods: Mods, hit: Hit, begin: (i: Intent) => void) {
     const found = hit.anchor ? M.locate(this.state.doc, hit.anchor) : undefined;
     const id = found?.path.id ?? hit.segment?.path;
-    if (!id) return begin({ k: "marquee", union: true });
+    if (!id) return begin({ k: "marquee", union: mods.shift });
     const chosen = this.state.paths,
       on = chosen.includes(id);
     if (!on) this.choose({ paths: mods.shift ? [...chosen, id] : [id] });
@@ -605,26 +607,49 @@ export class Controller {
       } else if (i.insert) this.insert(i.insert);
       else {
         const path = drag.base.paths.find((p) => p.id === i.path)!;
-        this.choose({ anchors: M.ends(path, i.seg).map((a) => a.id) });
+        const ends = M.ends(path, i.seg).map((a) => a.id);
+        if (!i.toggle) this.choose({ anchors: ends });
+        else
+          this.choose({
+            anchors: ends.every((id) => chosen.includes(id))
+              ? chosen.filter((id) => !ends.includes(id))
+              : [...new Set([...chosen, ...ends])],
+          });
       }
     } else if (i.k === "marquee") {
-      if (this.tool === "path") {
-        if (!moved) this.choose({ paths: [] });
-      } else if (!moved) {
-        if (!i.union) this.choose({ anchors: [] });
-      } else {
-        const x = [drag.start[0], s[0]].sort((a, b) => a - b),
-          y = [drag.start[1], s[1]].sort((a, b) => a - b);
-        const inside = M.anchorsOf(drag.base)
-          .filter((a) => {
-            const [u, v] = this.screen(a.p);
-            return u >= x[0] && u <= x[1] && v >= y[0] && v <= y[1];
-          })
-          .map((a) => a.id);
-        this.choose({
-          anchors: i.union ? [...new Set([...chosen, ...inside])] : inside,
-        });
+      if (!moved) {
+        // A click on nothing clears, unless Shift keeps what is chosen.
+        if (!i.union)
+          this.choose(this.tool === "path" ? { paths: [] } : { anchors: [] });
+        return;
       }
+      const x = [drag.start[0], s[0]].sort((a, b) => a - b),
+        y = [drag.start[1], s[1]].sort((a, b) => a - b);
+      const inside = (a: M.Anchor) => {
+        const [u, v] = this.screen(a.p);
+        return u >= x[0] && u <= x[1] && v >= y[0] && v <= y[1];
+      };
+      if (this.tool === "path") {
+        // With Shift the box adds the paths that lie wholly in it.
+        if (i.union)
+          this.choose({
+            paths: [
+              ...new Set([
+                ...this.state.paths,
+                ...drag.base.paths
+                  .filter((p) => p.anchors.every(inside))
+                  .map((p) => p.id),
+              ]),
+            ],
+          });
+        return;
+      }
+      const ids = M.anchorsOf(drag.base)
+        .filter(inside)
+        .map((a) => a.id);
+      this.choose({
+        anchors: i.union ? [...new Set([...chosen, ...ids])] : ids,
+      });
     } else if (i.k === "pen") {
       this.laid(i.laid ?? { p: i.at, drag: null });
     } else if (i.k === "close") {

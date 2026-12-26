@@ -25,7 +25,9 @@ type Drag =
       base: P.PaintData;
       on: boolean;
     }
-  | { kind: "turn"; centre: Point; from: number; base: P.PaintData };
+  | { kind: "turn"; centre: Point; from: number; base: P.PaintData }
+  /** Shift-dragged on nothing: a box that adds what lies in it. */
+  | { kind: "box"; from: Point; to: Point };
 
 const COLOR = { white: "#f1f0e8", orange: "#e89a2c", worn: "#a09f98" };
 const FAULT = {
@@ -130,7 +132,7 @@ export async function run() {
     <section>
       <p class="warn">AI 車道與停車位置是另一份資料，改標線不會讓車流跟著改。</p>
       <p>只能編輯大橋北端路口與國道 137 號東北段；灰色虛框外與半透明線段僅供參考。</p>
-      <p>滾輪縮放，拖曳空白處或按住空白鍵拖曳平移。點選物件（文字會整組選取，Alt 只選一筆，Shift 加選）；拖曳方點移動節點，在線上雙擊新增節點，點選節點後按 Delete 刪除。上方圓點或 R／Shift+R 旋轉，方向鍵微調 1 cm（Shift 10 cm）。畫線時按 Enter 或雙擊結束，Esc 取消，端點會吸附（按住 Alt 停用）。</p>
+      <p>滾輪縮放，拖曳空白處或按住空白鍵拖曳平移。點選物件（文字會整組選取，Alt 只選一筆）。Shift＋點選可加選或取消，Shift＋在空白處拖框加選框內物件；選多個時可一起拖曳、刪除、改共同屬性。拖曳方點移動節點，在線上雙擊新增節點，點選節點後按 Delete 刪除。上方圓點或 R／Shift+R 旋轉，方向鍵微調 1 cm（Shift 10 cm）。畫線時按 Enter 或雙擊結束，Esc 取消，端點會吸附（按住 Alt 停用）。</p>
     </section>
   </aside>
   <div id="ed-hint"></div>
@@ -378,6 +380,17 @@ export async function run() {
       trace([...drawing, cursor].map(toScreen));
       g.stroke();
     }
+    if (drag?.kind === "box") {
+      g.setLineDash([4, 3]);
+      g.lineWidth = 1;
+      g.strokeStyle = "#45d7ff";
+      g.strokeRect(
+        ...drag.from,
+        drag.to[0] - drag.from[0],
+        drag.to[1] - drag.from[1],
+      );
+      g.setLineDash([]);
+    }
     g.strokeStyle = "#ff2d2d";
     g.fillStyle = "#ff2d2d55";
     g.lineWidth = 3;
@@ -574,6 +587,27 @@ export async function run() {
     return best ?? data.hatches.find((h) => inPolygon(...at, h.outline));
   }
 
+  const groupOf = (item: P.Item) =>
+    item.group
+      ? P.itemsOf(history.now)
+          .filter((i) => i.group === item.group)
+          .map((i) => i.id)
+      : [item.id];
+  /** Adds what lies wholly in a box on the screen, with the rest of its group. */
+  function take(from: Point, to: Point) {
+    const x = [from[0], to[0]].sort((a, b) => a - b),
+      y = [from[1], to[1]].sort((a, b) => a - b);
+    const inside = P.itemsOf(history.now).filter((item) =>
+      outlineOf(item).every((o) =>
+        o.points.every((p) => {
+          const [u, v] = toScreen(p);
+          return u >= x[0] && u <= x[1] && v >= y[0] && v <= y[1];
+        }),
+      ),
+    );
+    chosen = [...new Set([...chosen, ...inside.flatMap(groupOf)])];
+  }
+
   // --- Pointer and keys -----------------------------------------------------
 
   const local = (e: MouseEvent): Point => {
@@ -638,7 +672,9 @@ export async function run() {
       };
       return;
     }
-    const only = chosen.length === 1 && P.find(history.now, chosen[0]);
+    // With Shift a press is about what is chosen, never about one of its points.
+    const only =
+      !e.shiftKey && chosen.length === 1 && P.find(history.now, chosen[0]);
     if (only)
       for (const [ring, points] of P.rings(only).entries()) {
         const index = points.findIndex((p) => dist(toScreen(p), screen) < 7);
@@ -658,21 +694,23 @@ export async function run() {
     grip = undefined;
     const item = hit(at);
     if (!item) {
-      if (!e.shiftKey) chosen = [];
+      if (e.shiftKey) {
+        drag = { kind: "box", from: screen, to: screen };
+        return refresh();
+      }
+      chosen = [];
       drag = { kind: "pan", from: screen, cx: view.cx, cz: view.cz };
       return refresh();
     }
-    const group =
-      item.group && !e.altKey
-        ? P.itemsOf(history.now)
-            .filter((i) => i.group === item.group)
-            .map((i) => i.id)
-        : [item.id];
-    if (e.shiftKey)
-      chosen = chosen.includes(item.id)
+    const group = e.altKey ? [item.id] : groupOf(item);
+    if (e.shiftKey) {
+      const off = chosen.includes(item.id);
+      chosen = off
         ? chosen.filter((id) => !group.includes(id))
-        : [...chosen, ...group];
-    else if (!chosen.includes(item.id)) chosen = group;
+        : [...new Set([...chosen, ...group])];
+      // What was taken out is not dragged, nor is the rest by its place.
+      if (off) return refresh();
+    } else if (!chosen.includes(item.id)) chosen = group;
     else if (e.altKey) chosen = group;
     drag = { kind: "move", from: at, screen, base: history.now, on: false };
     refresh();
@@ -686,7 +724,8 @@ export async function run() {
       if (drawing.length) redraw();
       return;
     }
-    if (drag.kind === "pan") {
+    if (drag.kind === "box") drag.to = screen;
+    else if (drag.kind === "pan") {
       view.cx = drag.cx - (screen[0] - drag.from[0]) / view.scale;
       view.cz = drag.cz - (screen[1] - drag.from[1]) / view.scale;
     } else if (drag.kind === "move") {
@@ -722,9 +761,14 @@ export async function run() {
     redraw();
   };
 
-  canvas.onpointerup = canvas.onpointercancel = () => {
+  canvas.onpointerup = canvas.onpointercancel = (event) => {
+    const was = drag;
     drag = undefined;
     if (preview) change(preview);
+    else if (was?.kind === "box") {
+      if (event.type === "pointerup") take(was.from, was.to);
+      refresh();
+    }
   };
 
   canvas.ondblclick = (e) => {
@@ -871,6 +915,9 @@ export async function run() {
       input.onchange = () => apply(input.value);
       box.append(wrap);
     };
+    /** The value all of them have, or undefined where they differ. */
+    const common = (key: string) =>
+      items.every((i: any) => i[key] === first[key]) ? first[key] : undefined;
     const number = (
       label: string,
       value: number | undefined,
@@ -891,14 +938,16 @@ export async function run() {
       const select = document.createElement("select");
       select.innerHTML =
         '<option value="white">白</option><option value="orange">橘</option><option value="worn">磨損（灰）</option>';
-      select.value = first.color;
+      // Nothing shows where they differ.
+      select.value = common("color") ?? "";
       field("顏色", select, (color) => set(ids, { color }));
     }
     if (items.every((i) => "points" in i)) {
-      number("線寬（公尺）", first.width, "width", 0.05);
+      number("線寬（公尺）", common("width"), "width", 0.05);
       const dashed = document.createElement("input");
       dashed.type = "checkbox";
-      dashed.checked = !!first.dash;
+      dashed.checked = items.every((i: any) => i.dash);
+      dashed.indeterminate = !dashed.checked && items.some((i: any) => i.dash);
       field("虛線", dashed, () =>
         set(
           ids,
@@ -907,9 +956,9 @@ export async function run() {
             : { dash: undefined, gap: undefined },
         ),
       );
-      if (first.dash) {
-        number("實段（公尺）", first.dash, "dash", 0.5);
-        number("間隔（公尺）", first.gap, "gap", 0.5);
+      if (items.every((i: any) => i.dash)) {
+        number("實段（公尺）", common("dash"), "dash", 0.5);
+        number("間隔（公尺）", common("gap"), "gap", 0.5);
       }
     }
     if (items.length === 1 && "char" in first) {
@@ -920,13 +969,15 @@ export async function run() {
         const char = [...v][0];
         if (char) set(ids, { char });
       });
-      number("字寬", first.width, "width", 0.1);
-      number("字長", first.length, "length", 0.1);
     }
-    if (items.length === 1 && "heading" in first) {
-      number("斜紋角度（度）", first.angle, "angle", 5, Math.PI / 180);
-      number("條寬（公尺）", first.width, "width", 0.05);
-      number("間距（公尺）", first.pitch, "pitch", 0.1);
+    if (items.every((i) => "char" in i)) {
+      number("字寬", common("width"), "width", 0.1);
+      number("字長", common("length"), "length", 0.1);
+    }
+    if (items.every((i) => "heading" in i)) {
+      number("斜紋角度（度）", common("angle"), "angle", 5, Math.PI / 180);
+      number("條寬（公尺）", common("width"), "width", 0.05);
+      number("間距（公尺）", common("pitch"), "pitch", 0.1);
     }
     const row = document.createElement("p");
     row.append("旋轉 ");
@@ -1089,5 +1140,6 @@ export async function run() {
         return [r.left + x, r.top + y];
       },
       chosen: () => chosen,
+      steps: () => history.past.length,
     };
 }
