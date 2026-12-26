@@ -285,8 +285,12 @@ export async function vehicle(scene, road, id: ModelId, field: LampField) {
       wedged.at.copy(car.position);
       wedged.D = wedged.R = 0;
     } else if (throttle > 0.5 && (gear === "D" || gear === "R")) wedged[gear]++;
-    // It will go neither way.
-    const stuck = wedged.D > 90 && wedged.R > 90;
+    // It will go neither way; or, off the lanes, not the way it is being
+    // driven for three seconds: a kerb behind or a bank ahead may be too much
+    // for that gear alone.
+    const stuck =
+      (wedged.D > 90 && wedged.R > 90) ||
+      (ground.aside && Math.max(wedged.D, wedged.R) > 180);
     if (
       ground.off ||
       lost > 60 ||
