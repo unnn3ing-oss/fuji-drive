@@ -1087,7 +1087,15 @@ const S = await import("../src/anchor/shape.ts");
   d = ok(S.smooth(rough(), ["q1", "q2", "q3"], 2));
   const [a0, a1, a2, a3, a4] = d.paths[0].anchors;
   assert.equal(a2.mode, "smooth");
-  assert.deepEqual([a0, a1, a3, a4], [0, 1, 3, 4].map((i) => rough().paths[0].anchors[i]));
+  // The ends of the selection stay where they are and lead the same way: a
+  // handle they gain lies along the line as it ran.
+  assert.deepEqual([a0, a4], [0, 4].map((i) => rough().paths[0].anchors[i]));
+  vec(a1.p, [10, 1]);
+  vec(a3.p, [30, 1]);
+  assert.equal(a1.in, null);
+  vec(G.unit(a1.out), G.unit([10, -2]));
+  assert.equal(a3.out, null);
+  vec(G.unit(a3.in), G.unit([-10, -2]));
   assert(apart(d.paths[0], rough().paths[0]) <= 2);
   const before = rough();
   r = S.smooth(before, ["q1", "q2", "q3"], 0.01);
@@ -1182,7 +1190,7 @@ const S = await import("../src/anchor/shape.ts");
       1,
     ),
   );
-  assert.equal(d.paths[1].anchors.length, 4);
+  assert(d.paths[1].anchors.length >= 4);
   // A curve keeps its distance all along.
   for (const way of [1, -1]) {
     d = ok(S.offset(M.sample(), ["bend"], way * 2));
@@ -1321,6 +1329,109 @@ const S = await import("../src/anchor/shape.ts");
       }
     }
     assert(done > 100, `only ${done} went through`);
+  }
+}
+
+// --- M4b, found by review ----------------------------------------------------
+{
+  const corners = (ps) =>
+    doc(ps.map((p, i) => A(`q${i}`, p)));
+  const toPath = (q, path) => {
+    let d = Infinity;
+    for (let i = 0; i < M.segments(path); i++)
+      d = Math.min(d, G.nearest(G.controls(...M.ends(path, i)), q, 1e-3).d);
+    return d;
+  };
+  // Error does not add up: every point first drawn stays within reach.
+  for (const ps of [
+    [
+      [0, -0.04],
+      [5, 0.02],
+      [10, -0.01],
+      [15, -0.07],
+    ],
+    Array.from({ length: 40 }, (_, i) => [i * 3, 0.00015 * (i - 20) ** 2]),
+  ]) {
+    const got = S.simplify(corners(ps), ["p1"], 0.05);
+    for (const q of ps)
+      assert(
+        got.error || toPath(q, got.doc.paths[0]) <= 0.0501,
+        `${q} is ${toPath(q, got.doc.paths[0])} off`,
+      );
+  }
+  // A very sharp outer corner is rounded, never brought nearer than asked.
+  for (const turn of [155, 170, 178]) {
+    const a = (turn * Math.PI) / 180,
+      sharp = corners([
+        [0, 0],
+        [50, 0],
+        [50 + 50 * Math.cos(a), 50 * Math.sin(a)],
+      ]);
+    const got = S.offset(sharp, ["p1"], 3);
+    assert.equal(got.error, undefined, `${turn}`);
+    const made = got.doc.paths[1];
+    for (let i = 0; i < M.segments(made); i++)
+      for (let k = 0; k <= 100; k++) {
+        const q = G.pointAt(G.controls(...M.ends(made, i)), k / 100),
+          d = toPath(q, sharp.paths[0]);
+        assert(d >= 2.98 && d <= 12.01, `${turn}: ${q} at ${d}`);
+      }
+  }
+  // Smoothing leaves the way out of the selection as it was.
+  const bent = () =>
+    corners([
+      [0, 0],
+      [10, 0],
+      [20, 0],
+      [27, 7],
+      [27, 17],
+    ]);
+  const leaves = (d) => {
+    const c = cubic(d, 1);
+    return G.unit(G.sub(c[1], c[0])) ?? G.unit(G.sub(c[2], c[0]));
+  };
+  let got = S.smooth(bent(), ["q1", "q2", "q3"], 5);
+  M.validate(got.doc);
+  vec(leaves(got.doc), [1, 0]);
+  // Beside a locked corner the line is not bent either.
+  const fixed = X.setLock(bent(), ["q1"], true);
+  got = S.smooth(fixed, ["q1", "q2", "q3"], 5);
+  if (!got.error) vec(leaves(got.doc), [1, 0]);
+  // A junction is not removed or rounded away.
+  const tee = corners([
+    [0, 0],
+    [10, 0],
+    [20, 0],
+  ]);
+  tee.paths.push({
+    id: "p2",
+    closed: false,
+    anchors: [A("t0", [10, 0]), A("t1", [10, -5])],
+  });
+  assert(S.removeFitted(tee, "q1", 0.05).error);
+  tee.paths[0].anchors[2].p = [10, 10];
+  assert(S.fillet(tee, "q1", 2).error);
+  // A preview that could not be shown is what Delete and arrows put away.
+  for (const act of [(c) => c.remove(), (c) => c.nudge([1, 0], false)]) {
+    const c = controller(bent(), "direct");
+    c.history.now = { ...c.state, anchors: ["q2"] };
+    c.ask("fillet", 400);
+    act(c);
+    assert.equal(c.op, null);
+    assert.deepEqual(c.state.doc, bent());
+  }
+  // A thousand points are worked through while the user waits, not minutes.
+  const road = corners(
+    Array.from({ length: 1000 }, (_, i) => [i * 10, 30 * Math.sin(i / 9)]),
+  );
+  for (const [name, run] of [
+    ["offset", () => S.offset(road, ["p1"], 3)],
+    ["simplify", () => S.simplify(road, ["p1"], 0.5)],
+  ]) {
+    const began = performance.now();
+    run();
+    const took = performance.now() - began;
+    assert(took < 5000, `${name} took ${Math.round(took)} ms`);
   }
 }
 

@@ -949,7 +949,7 @@ export class Controller {
   }
   remove() {
     // With a preview showing, the key only drops it.
-    const shown = !!this.pending;
+    const shown = !!(this.pending || this.op);
     this.cancel();
     if (shown) return;
     if (this.tool === "path") {
@@ -969,7 +969,7 @@ export class Controller {
   nudge(by: Vec, repeat: boolean) {
     if (this.drag) return;
     // With a preview showing, the key only drops it.
-    if (this.pending) {
+    if (this.pending || this.op) {
       this.drop();
       return;
     }

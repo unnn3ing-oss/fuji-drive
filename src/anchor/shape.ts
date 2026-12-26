@@ -34,36 +34,82 @@ const handle = (v: Vec): Vec | null => (len(v) > 1e-9 ? v : null);
 
 // --- Lines of points -------------------------------------------------------
 
-/** A curve as points close enough to stand for it, with none far apart. */
-function sample(c: Cubic, fine = 0.001): Vec[] {
-  const flat = flatten(c, fine),
-    out: Vec[] = [flat[0].p];
-  for (let i = 1; i < flat.length; i++) {
-    const a = flat[i - 1].p,
-      b = flat[i].p,
-      n = Math.max(1, Math.min(32, Math.ceil(dist(a, b) / 0.25)));
-    for (let k = 1; k <= n; k++)
-      out.push(add(a, mul(sub(b, a), k / n)));
+/** A curve as points close enough to stand for it. A straight run is its two
+ * ends only, so that what was drawn can be kept and measured against. */
+const sample = (c: Cubic, fine = 0.001): Vec[] =>
+  flatten(c, fine).map((x) => x.p);
+/** The same line with no two points far apart. */
+function dense(line: Vec[], step = 0.25): Vec[] {
+  const out: Vec[] = [line[0]];
+  for (let i = 1; i < line.length; i++) {
+    const a = line[i - 1],
+      b = line[i],
+      n = Math.max(1, Math.min(2000, Math.ceil(dist(a, b) / step)));
+    for (let k = 1; k <= n; k++) out.push(add(a, mul(sub(b, a), k / n)));
   }
   return out;
 }
-const toLine = (q: Vec, line: Vec[]) => {
-  let best = Infinity;
-  for (let i = 1; i < line.length; i++)
-    best = Math.min(best, segmentDistance(q, line[i - 1], line[i]));
-  return best;
-};
-/** The larger of the two one-way distances, given up once past `limit`. */
+/** How far a place is from a line, looked for no further than `reach`: the
+ * pieces are filed by where they lie, so a long line costs no more. */
+function finder(line: Vec[], reach: number) {
+  const size = Math.max(reach, 1),
+    cells = new Map<string, [Vec, Vec][]>();
+  const fine = dense(line, size);
+  for (let i = 1; i < fine.length; i++) {
+    const a = fine[i - 1],
+      b = fine[i];
+    for (
+      let x = Math.floor(Math.min(a[0], b[0]) / size);
+      x <= Math.floor(Math.max(a[0], b[0]) / size);
+      x++
+    )
+      for (
+        let z = Math.floor(Math.min(a[1], b[1]) / size);
+        z <= Math.floor(Math.max(a[1], b[1]) / size);
+        z++
+      ) {
+        const key = `${x},${z}`;
+        cells.get(key)?.push([a, b]) ?? cells.set(key, [[a, b]]);
+      }
+  }
+  return (q: Vec) => {
+    let best = Infinity;
+    for (
+      let x = Math.floor((q[0] - reach) / size);
+      x <= Math.floor((q[0] + reach) / size);
+      x++
+    )
+      for (
+        let z = Math.floor((q[1] - reach) / size);
+        z <= Math.floor((q[1] + reach) / size);
+        z++
+      )
+        for (const [a, b] of cells.get(`${x},${z}`) ?? [])
+          best = Math.min(best, segmentDistance(q, a, b));
+    return best;
+  };
+}
+/** The larger of the two one-way distances. Past `limit` it is only said to
+ * be past it. */
 function deviation(a: Vec[], b: Vec[], limit = Infinity) {
   let most = 0;
   for (const [from, to] of [
     [a, b],
     [b, a],
-  ])
-    for (const q of from) {
-      most = Math.max(most, toLine(q, to));
+  ]) {
+    const all = Number.isFinite(limit)
+      ? finder(to, limit)
+      : (q: Vec) => {
+          let best = Infinity;
+          for (let i = 1; i < to.length; i++)
+            best = Math.min(best, segmentDistance(q, to[i - 1], to[i]));
+          return best;
+        };
+    for (const q of dense(from)) {
+      most = Math.max(most, all(q));
       if (most > limit) return most;
     }
+  }
   return most;
 }
 
@@ -76,7 +122,11 @@ const arriving = (c: Cubic) =>
 /** The cubic through a line of points that keeps the given directions at both
  * ends: least squares for the two handle lengths, with the places of the
  * points along the curve bettered a few times. */
-function fit(points: Vec[], out: Vec, back: Vec): Cubic {
+function fit(line: Vec[], out: Vec, back: Vec): Cubic {
+  // Evenly spread, and no more than the two lengths need.
+  const all = dense(line),
+    every = Math.max(1, Math.ceil(all.length / 200)),
+    points = all.filter((_, i) => i % every === 0 || i === all.length - 1);
   const p0 = points[0],
     p3 = points[points.length - 1],
     third = dist(p0, p3) / 3;
@@ -148,12 +198,9 @@ const sourceOf = (path: Path, i: number): Source => {
 /** Anchors with data this editor does not know are places of their own. */
 const KNOWN = ["id", "p", "in", "out", "mode", "locked"];
 const foreign = (a: Anchor) => Object.keys(a).some((k) => !KNOWN.includes(k));
-/** Where another path has an anchor, the two meet. */
-const junction = (doc: Doc, path: Path, a: Anchor) =>
-  doc.paths.some(
-    (p) =>
-      p.id !== path.id && p.anchors.some((x) => dist(x.p, a.p) <= M.CLOSEST),
-  );
+/** Where another anchor lies, on this path or another, the line meets. */
+const junction = (doc: Doc, a: Anchor) =>
+  M.anchorsOf(doc).some((x) => x.id !== a.id && dist(x.p, a.p) <= M.CLOSEST);
 const same = (a: Vec | null, b: Vec | null) =>
   a === b || (!!a && !!b && dist(a, b) <= 1e-9);
 /** Too long a run of points to be worth trying as one curve. */
@@ -200,12 +247,8 @@ function without(
   anchors[after] = { ...b, in: back };
   anchors.splice(i, 1);
   const rest = sources.slice();
-  // Two straight runs in line are one, however many points they had.
-  rest[before] = {
-    line: straight ? [line[0], line[line.length - 1]] : line,
-    straight,
-  };
-  if (straight) rest[before].line = sample([a.p, a.p, b.p, b.p]);
+  // What the new segment stands for is still the line first drawn.
+  rest[before] = { line, straight };
   rest.splice(i, 1);
   return {
     path: settle({ ...path, anchors }, [a.id, b.id]),
@@ -218,6 +261,7 @@ function without(
 const removable = (doc: Doc, path: Path, i: number) => {
   const a = path.anchors[i];
   if (a.locked) return "鎖定點不能刪除，請先解除鎖定";
+  if (junction(doc, a)) return "這個點是路口（另有錨點疊在這裡），不能移除";
   if (M.isStart(path, i) || M.isEnd(path, i)) return "開放路徑的端點不能這樣刪除";
   if (path.closed && path.anchors.length <= 3) return "閉合路徑至少要 3 點";
   if (foreign(a)) return `錨點 ${a.id} 帶有編輯器不認得的資料，刪除會遺失`;
@@ -261,7 +305,8 @@ export function simplify(
   let next = doc,
     removed = 0,
     far = 0;
-  const touched = new Set<string>();
+  const touched = new Set<string>(),
+    stuck = new Set<string>();
   for (const original of chosen) {
     let path = original,
       sources = Array.from({ length: M.segments(path) }, (_, i) =>
@@ -271,13 +316,20 @@ export function simplify(
       again = false;
       // Every other one in a pass, so that the points kept spread evenly.
       for (let i = 0; i < path.anchors.length; i++) {
-        if (removable(doc, path, i) || junction(doc, path, path.anchors[i]))
-          continue;
+        const id = path.anchors[i].id;
+        // What could not go is not tried again until a neighbour has changed.
+        if (stuck.has(id) || removable(doc, path, i)) continue;
         const made = without(path, sources, i, tolerance);
-        if (!made) continue;
+        if (!made) {
+          stuck.add(id);
+          continue;
+        }
         ({ path, sources } = made);
         far = Math.max(far, made.far);
-        made.touched.forEach((id) => touched.add(id));
+        for (const end of made.touched) {
+          touched.add(end);
+          stuck.delete(end);
+        }
         removed++;
         again = true;
       }
@@ -320,8 +372,29 @@ export function smooth(
     const anchors = path.anchors.slice();
     for (const i of inside) {
       const made = M.autoHandles(path, i);
-      if (made.in && made.out)
-        anchors[i] = { ...anchors[i], ...made, mode: "smooth" };
+      if (!made.in || !made.out) continue;
+      // A neighbour with no handle on this side takes its way from ours: it
+      // is given one along the way it runs now, or else we are left alone.
+      const held: [number, Anchor][] = [];
+      let blocked = false;
+      for (const [k, side, seg] of [
+        [(i + n - 1) % n, "out", (i + n - 1) % n],
+        [(i + 1) % n, "in", i],
+      ] as const) {
+        const a = anchors[k];
+        if (inside.includes(k) || a[side] || M.isStart(path, k) || M.isEnd(path, k))
+          continue;
+        if (a.locked) blocked = true;
+        else {
+          const c = controls(...M.ends(path, seg)),
+            way = side === "out" ? leaving(c) : arriving(c),
+            far = dist(c[0], c[3]) / 3;
+          held.push([k, { ...a, [side]: mul(way, far), mode: "broken" }]);
+        }
+      }
+      if (blocked) continue;
+      for (const [k, a] of held) anchors[k] = M.reconcile(a, path, k);
+      anchors[i] = { ...anchors[i], ...made, mode: "smooth" };
     }
     const changed = { ...path, anchors };
     for (let i = 0; i < M.segments(path); i++) {
@@ -335,7 +408,11 @@ export function smooth(
     }
     if (JSON.stringify(anchors) !== JSON.stringify(path.anchors)) {
       next = replacePath(next, changed);
-      done.push(...inside.map((i) => path.anchors[i].id));
+      done.push(
+        ...inside
+          .filter((i) => anchors[i] !== path.anchors[i])
+          .map((i) => path.anchors[i].id),
+      );
     }
   }
   if (!done.length)
@@ -362,6 +439,7 @@ export function fillet(doc: Doc, id: string, radius: number): Result {
   if (anchor.locked) return no(doc, "鎖定點不能做圓角，請先解除鎖定");
   if (foreign(anchor))
     return no(doc, `錨點 ${id} 帶有編輯器不認得的資料，無法做圓角`);
+  if (junction(doc, anchor)) return no(doc, "路口的點不能做圓角");
   const prev = path.anchors[(index + n - 1) % n],
     next = path.anchors[(index + 1) % n];
   if (prev.out || anchor.in || anchor.out || next.in)
@@ -496,6 +574,26 @@ function crosses(line: Vec[], closed: boolean) {
   return false;
 }
 
+/** An arc about a corner, from `from`, turning by `turn` radians. */
+function around(centre: Vec, from: Vec, turn: number, way: Vec): Piece[] {
+  const arm = sub(from, centre),
+    count = Math.ceil(Math.abs(turn) / (Math.PI / 2) - 1e-9),
+    step = turn / count,
+    k = (4 / 3) * Math.tan(Math.abs(step) / 4) * len(arm);
+  return Array.from({ length: count }, (_, j) => {
+    const p = add(centre, rotate(arm, step * j)),
+      q = add(centre, rotate(arm, step * (j + 1))),
+      a = rotate(way, step * j),
+      b = rotate(way, step * (j + 1));
+    return {
+      c: [p, add(p, mul(a, k)), sub(q, mul(b, k)), q] as Cubic,
+      straight: false,
+      from: a,
+      to: b,
+    };
+  });
+}
+
 /** One path moved `d` to its left, or why it cannot be. */
 function offsetPath(path: Path, d: number): { pieces: Piece[] } | string {
   const groups: Piece[][] = [];
@@ -525,7 +623,7 @@ function offsetPath(path: Path, d: number): { pieces: Piece[] } | string {
     }
   }
   // Where two segments meet at an angle, their offsets part or overlap.
-  const bevels: Piece[] = [];
+  const rounds: Piece[][] = [];
   const count = path.closed ? groups.length : groups.length - 1;
   for (let i = 0; i < count; i++) {
     const before = groups[i][groups[i].length - 1],
@@ -546,12 +644,7 @@ function offsetPath(path: Path, d: number): { pieces: Piece[] } | string {
     // Turning away from the side offset to leaves a gap: the outer corner.
     const outer = dot(sub(after.c[0], before.c[3]), u) > 0;
     if (outer && dist(meet, corner) > MITRE * Math.abs(d)) {
-      bevels[i] = {
-        c: controls({ p: before.c[3], out: null }, { p: after.c[0], in: null }),
-        straight: true,
-        from: u,
-        to: v,
-      };
+      rounds[i] = around(corner, before.c[3], Math.atan2(s, dot(u, v)), u);
       continue;
     }
     before.c = controls({ p: before.c[0], out: null }, { p: meet, in: null });
@@ -560,9 +653,7 @@ function offsetPath(path: Path, d: number): { pieces: Piece[] } | string {
   for (const [piece] of groups.filter((g) => g[0].straight))
     if (dot(sub(piece.c[3], piece.c[0]), piece.from) <= M.CLOSEST)
       return "偏移量太大，轉角處的線段會反折";
-  const pieces = groups.flatMap((g, i) =>
-    bevels[i] ? [...g, bevels[i]] : g,
-  );
+  const pieces = groups.flatMap((g, i) => [...g, ...(rounds[i] ?? [])]);
   const line = pieces.flatMap((p, i) =>
     flatten(p.c, CLOSE)
       .slice(i ? 1 : 0)
@@ -573,12 +664,11 @@ function offsetPath(path: Path, d: number): { pieces: Piece[] } | string {
   const source = Array.from({ length: M.segments(path) }, (_, i) =>
     sample(controls(...M.ends(path, i))),
   ).flat();
-  for (const piece of pieces) {
-    if (bevels.includes(piece)) continue;
-    for (const q of sample(piece.c))
-      if (toLine(q, source) < Math.abs(d) - 3 * CLOSE)
+  const near = finder(source, Math.abs(d));
+  for (const piece of pieces)
+    for (const q of dense(sample(piece.c)))
+      if (near(q) < Math.abs(d) - 3 * CLOSE)
         return "偏移後的路線會和原線重疊或自交";
-  }
   return { pieces };
 }
 
