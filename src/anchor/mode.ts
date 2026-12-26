@@ -1012,8 +1012,7 @@ export async function run() {
   canvas.onpointercancel = canvas.onlostpointercapture = abandon;
   canvas.onpointerleave = () => {
     if (c.drag) return;
-    c.hover = {};
-    c.snap = null;
+    c.leave();
     redraw();
   };
   canvas.oncontextmenu = (e) => e.preventDefault();

@@ -89,8 +89,8 @@ export type SnapOptions = {
 };
 /** Straight runs near the pointer, or near the point drawn from, also serve
  * as references: how many, and how far off in CSS px. */
-/** Extensions and tangents are offered only from points this near the pointer,
- * in CSS px: further off, what they come from is not in sight. */
+/** Extensions and tangents from points not being drawn from are offered only
+ * this near them, in CSS px: further off they are more noise than help. */
 const SOURCE_REACH = 400;
 const NEARBY = 3,
   NEARBY_REACH = 200;
@@ -266,12 +266,13 @@ export function findSnap(doc: Doc, at: Vec, o: SnapOptions): Snap | null {
           ],
         ] as const) {
           const drawn = o.from?.some((f) => dist(f.p, p) < 1e-9);
-          // An automatic point being drawn from is about to turn.
+          // An automatic point being drawn from is about to turn, unless it
+          // is an end and the new point lies the way it is already heading.
           if (
             way &&
             (open || drawn) &&
-            !(drawn && mode === "auto") &&
-            dist(p, at) <= SOURCE_REACH / o.scale
+            !(drawn && mode === "auto" && !open) &&
+            (drawn || dist(p, at) <= SOURCE_REACH / o.scale)
           )
             line(straight ? "extension" : "tangent", p, way, keep);
         }

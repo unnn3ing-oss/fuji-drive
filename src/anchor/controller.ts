@@ -121,6 +121,8 @@ export class Controller {
   first: O.Laid | null = null;
   hover: Hit = {};
   cursor: Vec = [0, 0];
+  /** The pointer is not over the drawing: keys show nothing under it. */
+  private away = true;
   message = "";
   error = false;
   space = false;
@@ -540,8 +542,14 @@ export class Controller {
     return { p: at, drag, back: intent.mirror };
   }
 
+  leave() {
+    this.away = true;
+    this.hover = {};
+    this.snap = null;
+  }
   move(s: Vec, mods: Mods) {
     this.cursor = s;
+    this.away = false;
     const drag = this.drag;
     if (!drag) {
       this.hover = this.hit(s);
@@ -856,13 +864,14 @@ export class Controller {
   modifiers(mods: Mods) {
     if (this.drag?.moved) this.apply(this.drag.last, mods);
     // With nothing held down, the pen shows where a press would now land.
-    else if (!this.drag && this.tool === "pen") this.move(this.cursor, mods);
+    else if (!this.drag && !this.away && this.tool === "pen")
+      this.move(this.cursor, mods);
   }
   /** Snapping was paused or switched during a drag. */
   resnap(mods: Mods) {
     this.snap = null;
     if (this.drag?.moved) this.apply(this.drag.last, mods);
-    else this.move(this.cursor, mods);
+    else if (!this.away) this.move(this.cursor, mods);
   }
 
   // --- Commands -------------------------------------------------------------
@@ -870,6 +879,7 @@ export class Controller {
   private endPen() {
     const had = !!(this.first || this.state.pen);
     this.first = null;
+    if (had) this.snap = null;
     if (this.state.pen) this.choose({ pen: null });
     return had;
   }
@@ -976,7 +986,7 @@ export class Controller {
     if (this.cancel()) return;
     this.nudging = false;
     if (this.first) {
-      this.first = null;
+      this.first = this.snap = null;
       return;
     }
     this.history = move(this.history);
@@ -1013,7 +1023,7 @@ export class Controller {
     if (this.tool === "path") {
       const doc = O.removePaths(this.state.doc, this.state.paths);
       this.commit(doc, { paths: [], anchors: [], pen: this.penAfter(doc) });
-    } else if (this.first) this.first = null;
+    } else if (this.first) this.first = this.snap = null;
     else this.deleteAnchors(this.state.anchors);
   }
   private selected() {

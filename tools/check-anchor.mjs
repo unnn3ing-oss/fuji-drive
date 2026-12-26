@@ -1680,4 +1680,57 @@ const S = await import("../src/anchor/shape.ts");
   vec(e.snap.p, [23, 1]);
 }
 
+// --- M4c, second review ------------------------------------------------------
+{
+  const way = G.unit([10, 3]);
+  const beyond = (d) => [10 + way[0] * d, 3 + way[1] * d];
+  const pen = (d) => {
+    const c = controller(d, "pen");
+    c.snapOn = true;
+    c.grid = false;
+    c.history.now = {
+      ...c.state,
+      pen: { path: "p1", atStart: false, pending: null },
+    };
+    return c;
+  };
+  // The line being drawn goes on as far as the pointer is taken.
+  const c = pen(doc([A("a", [0, 0]), A("b", [10, 3])]));
+  c.move(c.screen(beyond(60)), none);
+  assert.equal(c.snap?.kind, "extension");
+  // An automatic open end keeps its direction for a point laid along it.
+  const e = pen(
+    auto([
+      [0, 0],
+      [10, 3],
+    ]),
+  );
+  e.move(e.screen(beyond(12)), none);
+  assert.match(String(e.snap?.kind), /tangent|extension/);
+  // Off the drawing, a key does not bring the marker back.
+  const f = pen(doc([A("a", [0, 0]), A("b", [10, 0])]));
+  f.grid = true;
+  f.move(f.screen([23.4, 1.2]), none);
+  f.leave();
+  f.modifiers(none);
+  assert.equal(f.snap, null);
+  f.resnap(none);
+  assert.equal(f.snap, null);
+  f.move(f.screen([23.4, 1.2]), none);
+  assert(f.snap);
+  // Dropping the first point, not yet in history, drops its guides.
+  for (const drop of [(c) => c.undo(), (c) => c.remove(), (c) => c.escape()]) {
+    const g = controller(doc([A("a", [0, 0]), A("b", [10, 3])]), "pen");
+    g.snapOn = true;
+    g.down(g.screen([20, 20]), none);
+    g.up(g.screen([20, 20]), none);
+    assert(g.first);
+    g.move(g.screen([30, 20.2]), none);
+    assert(g.snap);
+    drop(g);
+    assert.equal(g.first, null);
+    assert.equal(g.snap, null);
+  }
+}
+
 console.log("road anchors ok", { "largest split deviation (m)": worst });
