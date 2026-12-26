@@ -1435,4 +1435,121 @@ const S = await import("../src/anchor/shape.ts");
   }
 }
 
+// --- M4c: parallel, perpendicular, extension, equidistant, tangent ----------
+{
+  const path = (id, anchors) => ({ id, closed: false, anchors });
+  // A straight run at 30°, an L to draw from, and a curve leaving (40,40).
+  const u = [Math.cos(Math.PI / 6), Math.sin(Math.PI / 6)];
+  const d = {
+    ...M.empty(),
+    paths: [
+      path("s", [A("s0", [20, 12]), A("s1", [20 + 10 * u[0], 12 + 10 * u[1]])]),
+      path("l", [A("l0", [30, 0]), A("l1", [36, 0])]),
+      path("c", [
+        A("c0", [40, 40], "broken", null, [4, 4]),
+        A("c1", [60, 40], "broken", [-4, 4], null),
+      ]),
+    ],
+  };
+  const o = {
+    scale: 10,
+    grid: false,
+    moving: new Set(),
+    origin: null,
+    held: null,
+    guides: true,
+  };
+  const snap = (p, extra = {}) => findSnap(d, p, { ...o, ...extra });
+  const along = (from, dir, far, off = 0) => [
+    from[0] + dir[0] * far - (dir[1] * off) / 10,
+    from[1] + dir[1] * far + (dir[0] * off) / 10,
+  ];
+  /** In at 7 px, held and sliding at 10, let go at 13. */
+  const holds = (kind, on, extra = {}) => {
+    const first = snap(on(6, 7), extra);
+    assert.equal(first?.kind, kind, JSON.stringify(first));
+    vec(first.p, on(6, 0), 1e-6);
+    assert.equal(snap(on(6, 10), extra), null, `${kind} takes at 10 px`);
+    const slid = snap(on(7, 10), { ...extra, held: first });
+    assert.equal(slid?.kind, kind);
+    vec(slid.p, on(7, 0), 1e-6);
+    assert.equal(snap(on(6, 13), { ...extra, held: first }), null, kind);
+    assert(/\d+\.\d\d m/.test(first.label), first.label);
+    assert(first.guides.length, "no reference line");
+    return first;
+  };
+  const end = [20 + 10 * u[0], 12 + 10 * u[1]];
+  holds("extension", (far, off) => along(end, u, far, off));
+  const diagonal = [Math.SQRT1_2, -Math.SQRT1_2];
+  // The curve leaves its start toward (1,1): the line goes on the other way.
+  holds("tangent", (far, off) =>
+    along([40, 40], [-Math.SQRT1_2, -Math.SQRT1_2], far + 30, off),
+  );
+  // Nearer the end than the hold would last, neither appears.
+  assert.equal(snap(along(end, u, 1, 3)), null);
+
+  // From a point: parallel and perpendicular to a straight run, and as long
+  // as the run that leads to it.
+  const f = [36, 0],
+    from = { from: [{ p: f, straight: true }] };
+  const beside = holds("parallel", (far, off) => along(f, u, far + 6, off), from);
+  assert(
+    beside.guides.some(([a, b]) => G.dist(a, [20, 12]) < 1e-9 || G.dist(b, [20, 12]) < 1e-9),
+    "the run it is parallel to is shown",
+  );
+  const across = [-u[1], u[0]];
+  holds("square", (far, off) => along(f, across, far + 10, off), from);
+  // As long as the six metres that lead to f, at any heading.
+  const turned = [Math.cos(1.8), Math.sin(1.8)];
+  const even = snap(along(f, turned, 6.3), from);
+  assert.equal(even?.kind, "equal", JSON.stringify(even));
+  near(G.dist(even.p, f), 6, 1e-9);
+  const round = [Math.cos(1.85), Math.sin(1.85)];
+  const slid = snap(along(f, round, 6.9), { ...from, held: even });
+  near(G.dist(slid.p, f), 6, 1e-9);
+  assert.equal(snap(along(f, round, 7.4), { ...from, held: even }), null);
+  // Not for a segment that will be curved.
+  const curved = { from: [{ p: f, straight: false }] };
+  assert.equal(snap(along(f, u, 9, 2), curved), null);
+  // Ranked after alignment and before the grid; off with the guides.
+  const level = snap([50, 0.3], { grid: true });
+  assert.equal(level.kind, "align");
+  assert.equal(
+    snap(along(end, u, 6, 2), { grid: true }).kind,
+    "extension",
+  );
+  assert.equal(snap(along(end, u, 6, 2), { guides: false }), null);
+  // Nothing of what is being moved is a reference.
+  assert.equal(snap(along(end, u, 6, 2), { moving: new Set(["s1"]) }), null);
+  // Held to 45°, the place is where the ray meets the guide.
+  const origin = [end[0] + 6 * u[0], 0];
+  const rayed = snap([origin[0], along(end, u, 6)[1] + 0.3], { origin });
+  assert.equal(rayed?.kind, "extension", JSON.stringify(rayed));
+  vec(rayed.p, [origin[0], along(end, u, 6)[1]], 1e-6);
+
+  // The pen offers them from its last point, a dragged anchor from those
+  // beside it.
+  const c = controller(d, "pen");
+  c.snapOn = true;
+  c.grid = false;
+  c.history.now = {
+    ...c.state,
+    pen: { path: "l", atStart: false, pending: null },
+  };
+  c.move(c.screen(along(f, u, 8, 5)), none);
+  assert.equal(c.snap?.kind, "parallel");
+  c.history.now = {
+    ...c.state,
+    pen: { path: "l", atStart: false, pending: [2, 2] },
+  };
+  c.move(c.screen(along(f, u, 8, 5)), none);
+  assert.equal(c.snap, null, "a curve is coming");
+  c.setTool("direct");
+  c.down(c.screen([36, 0]), none);
+  c.move(c.screen(along([30, 0], u, 6, 5)), none);
+  assert.equal(c.snap?.kind, "parallel");
+  vec(at(c.doc, "l1").p, along([30, 0], u, 6), 1e-6);
+  c.cancel();
+}
+
 console.log("road anchors ok", { "largest split deviation (m)": worst });

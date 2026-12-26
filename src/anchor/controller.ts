@@ -127,6 +127,8 @@ export class Controller {
   snapOn = true;
   snapPaused = false;
   grid = true;
+  /** The parallel, perpendicular, extension, equal and tangent lines. */
+  guides = true;
   snap: Snap | null = null;
   /** The numbered operation open, whether or not it could be shown. */
   op: { kind: Kind; value: number } | null = null;
@@ -263,6 +265,7 @@ export class Controller {
     origin: Vec | null,
     moving: Set<string> = new Set(),
     base: M.Doc = this.state.doc,
+    from: { p: Vec; straight: boolean }[] = [],
   ): Vec {
     const ray =
       mods.shift && origin
@@ -279,12 +282,37 @@ export class Controller {
       moving,
       origin: ray ? ray.origin : null,
       held: this.snap,
+      guides: this.guides,
+      from,
     });
     return this.snap ? this.snap.p : free;
   }
 
   // --- The pointer ----------------------------------------------------------
 
+  /** Where the pen's next segment would run from. */
+  private penFrom() {
+    const end = this.penEnd();
+    return end ? [{ p: end.p, straight: !end.handle }] : [];
+  }
+  /** The anchors beside one being moved, which stay where they are. */
+  private beside(base: M.Doc, id: string, moving: Set<string>) {
+    const { path, index, anchor } = M.locate(base, id)!,
+      n = path.anchors.length;
+    return (["in", "out"] as const).flatMap((side) => {
+      if (!M.hasSide(path, index, side)) return [];
+      const a = path.anchors[(index + (side === "in" ? n - 1 : 1)) % n];
+      if (moving.has(a.id)) return [];
+      // An automatic neighbour's handle follows the move: not to go by.
+      const theirs = a[M.other(side)];
+      return [
+        {
+          p: a.p,
+          straight: !anchor[side] && (!theirs || a.mode === "auto"),
+        },
+      ];
+    });
+  }
   private penPath() {
     const pen = this.state.pen;
     const path = pen && this.state.doc.paths.find((p) => p.id === pen.path);
@@ -405,7 +433,14 @@ export class Controller {
     }
     if (this.first && dist(s, this.screen(this.first.p)) <= REACH.anchor)
       return;
-    const at = this.place(this.world(s), mods, end?.p ?? null);
+    const at = this.place(
+      this.world(s),
+      mods,
+      end?.p ?? null,
+      new Set(),
+      this.state.doc,
+      this.penFrom(),
+    );
     begin({ k: "pen", at, mirror: null });
   }
 
@@ -506,7 +541,14 @@ export class Controller {
       this.hover = this.hit(s);
       // The pen and its snapping show where a press would lay the point.
       if (this.tool === "pen" && !this.space)
-        this.place(this.world(s), mods, this.penEnd()?.p ?? null);
+        this.place(
+          this.world(s),
+          mods,
+          this.penEnd()?.p ?? null,
+          new Set(),
+          this.state.doc,
+          this.penFrom(),
+        );
       else this.snap = null;
       return;
     }
@@ -537,7 +579,14 @@ export class Controller {
     } else if (i.k === "anchor") {
       const moving = new Set(this.state.anchors),
         p0 = M.locate(base, i.id)!.anchor.p;
-      const to = this.place(add(p0, by), mods, p0, moving, base);
+      const to = this.place(
+        add(p0, by),
+        mods,
+        p0,
+        moving,
+        base,
+        this.beside(base, i.id, moving),
+      );
       this.preview = O.moveAnchors(base, moving, sub(to, p0));
     } else if (i.k === "paths") {
       let doc = base,

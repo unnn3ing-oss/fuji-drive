@@ -355,6 +355,57 @@ export async function shapeTests(browser, url) {
   await e.context.close();
 }
 
+/** M4c: the guiding lines, with the pen and while dragging a point. */
+export async function guideTests(browser, url) {
+  const e = await openEditor(browser, url),
+    { page } = e;
+  await e.import(
+    draft([
+      [30, 0],
+      [36, 3],
+    ]),
+  );
+  await e.page.locator("#rd-grid").uncheck();
+  await e.look(40, 8, 250);
+  await e.key("p");
+  // Draw on from the last point, square to a run that lies at a slant.
+  const k = 9.5 / Math.hypot(6, 3),
+    corner = [36 - 3 * k, 3 + 6 * k];
+  await e.click([36, 3]);
+  await e.move(corner, 3, 0);
+  await e.frame();
+  let got = await e.snap();
+  assert.equal(got?.kind, "square", JSON.stringify(got));
+  assert.match(got.label, /^垂直於線段 9\.[3-6]\d m$/);
+  assert(got.guides.length >= 2, "the reference is shown");
+  await page.keyboard.down("s");
+  await e.frame();
+  assert.equal(await e.snap(), null);
+  await page.keyboard.up("s");
+  await page.locator("#rd-guides").uncheck();
+  await e.move(corner, 4, 0);
+  await e.frame();
+  assert.equal(await e.snap(), null);
+  await page.locator("#rd-guides").check();
+  // Laid where it was shown.
+  await e.click(corner, 3, 0);
+  near((await e.doc()).paths[0].anchors[2].p, corner, 0.15);
+  // As long as the run before it.
+    const long = 9.5,
+    a = 0.6;
+  await e.move(
+    [corner[0] + long * Math.cos(a), corner[1] + long * Math.sin(a)],
+    3,
+    0,
+  );
+  await e.frame();
+  got = await e.snap();
+  assert.equal(got?.kind, "equal", JSON.stringify(got));
+  await e.key("Enter");
+  assert.deepEqual(e.errors, []);
+  await e.context.close();
+}
+
 /** M2: the tools and what the pointer and the keys do (I01-I04, I06). */
 export async function toolTests(browser, url) {
   const e = await openEditor(browser, url),
@@ -954,7 +1005,9 @@ export async function keepTests(browser, url) {
   await e.import(two);
   await e.key("a");
   await e.look(5, 3, 100);
+  // Only the points themselves are under test here: no grid, no guides.
   await page.locator("#rd-grid").uncheck();
+  await page.locator("#rd-guides").uncheck();
   const moving = async () => (await e.shown()).paths[1].anchors[0].p;
   const d = (px) => px / Math.SQRT2;
   const to = (px) => e.move([0, 0], d(px), d(px), { steps: 2 });
@@ -1378,6 +1431,7 @@ export async function anchorTest(browser, url) {
   await keepTests(browser, url);
   await cutTests(browser, url);
   await shapeTests(browser, url);
+  await guideTests(browser, url);
   await gameTest(browser, url);
   console.log("road anchor editor ok");
 }

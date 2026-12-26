@@ -108,6 +108,7 @@ export async function run() {
     <span class="group">
       <button id="rd-snap" title="吸附開關（${MOD}+U；按住 S 暫停）">吸附</button>
       <label title="格線吸附，間距 1 公尺"><input id="rd-grid" type="checkbox" checked />格線 1 m</label>
+      <label title="平行、垂直、延伸、等距、切線吸附"><input id="rd-guides" type="checkbox" checked />輔助線</label>
       <label title="唯讀的真實道路底圖"><input id="rd-under" type="checkbox" checked />道路底圖</label>
     </span>
     <span class="group">
@@ -142,6 +143,7 @@ export async function run() {
       <p>快捷鍵只在畫布取得焦點時有效。空白鍵拖曳平移，滾輪以游標為中心縮放。方向鍵移動 0.1 m（Shift 1 m）。${MOD}+Z 復原，Shift+${MOD}+Z 重做。Esc 取消拖曳、結束鋼筆、清除選取。Shift＋點選可複選錨點（直接選取）或整條路徑（路徑選取），Shift＋拖框加選。拖曳時按 Shift 限制 45°，Option／Alt 解除把手連動。</p>
       <p>剪刀、反轉路徑、接合（${MOD}+J，先用直接選取選兩個開放端點）都先顯示預覽，按 Enter 套用、Esc 取消。在屬性欄勾「鎖定」的錨點（橘色）不能移動、刪除或改形。</p>
       <p>簡化、平滑、擬合刪點、圓角、偏移也先預覽；下方欄位可改數值，改完按 Enter 更新預覽，再按一次才套用。虛線是原本的線。圓角只支援兩段直線的轉角；曲線之間的尖角偏移尚未實作。</p>
+      <p>吸附輔助線（可用「輔助線」開關）：延伸與切線是開放端直線、曲線繼續走的方向；鋼筆續畫或拖錨點時，另有與線段平行、垂直，以及和相鄰線段等長的位置。</p>
       <p>鋼筆：拖曲線可直接彎曲（正在畫的路徑不會中斷），點一下曲線插入錨點；太靠近端點時請改拖端點。</p>
       <p>${EXPLAIN}</p>
       ${
@@ -1218,6 +1220,12 @@ export async function run() {
     canvas.focus({ preventScroll: true });
     redraw();
   };
+  $<HTMLInputElement>("rd-guides").onchange = (e) => {
+    c.guides = (e.target as HTMLInputElement).checked;
+    c.snap = null;
+    canvas.focus({ preventScroll: true });
+    redraw();
+  };
   $("rd-under").onchange = () => {
     canvas.focus({ preventScroll: true });
     redraw();
@@ -1538,7 +1546,13 @@ export async function run() {
       state: () => c.state,
       tool: () => c.tool,
       steps: () => c.history.past.length,
-      snap: () => c.snap && { kind: c.snap.kind, p: c.snap.p },
+      snap: () =>
+        c.snap && {
+          kind: c.snap.kind,
+          p: c.snap.p,
+          label: c.snap.label,
+          guides: c.snap.guides,
+        },
       view: () => ({ ...c.view }),
       look: (cx: number, cz: number, percent: number) => {
         look(cx, cz, (percent / 100) * FULL);
