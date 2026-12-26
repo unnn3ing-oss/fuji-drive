@@ -126,12 +126,18 @@ export function drawOisaka(
   const add = (m: T.Material, ...list: T.BufferGeometry[]) => {
     for (const g of list) scene.add(new T.Mesh(g, m));
   };
-  add(glow(0x8a8170, true), parts.bore);
+  add(glow(0x7c7466, true), parts.bore);
   add(glow(0x35312a), ...parts.joints);
   add(glow(0x24221f), ...parts.trays);
   add(glow(0xffb766), ...parts.fittings);
-  add(lambert(0xa9a69d), parts.floor.concrete, ...parts.floor.walks);
-  add(lambert(0x8d8a82), ...parts.floor.faces);
+  // Inside, lit by the tunnel's lamps; the walk past the far end by the sky.
+  const [walkL, walkR, walkOut] = parts.floor.walks,
+    [faceL, faceR, faceOut] = parts.floor.faces;
+  add(glow(0x8c887d, true), parts.floor.concrete);
+  add(glow(0x9a968b, true), walkL, walkR);
+  add(glow(0x6f6c64, true), faceL, faceR);
+  add(lambert(0xa9a69d), walkOut);
+  add(lambert(0x8d8a82), faceOut);
   add(asphalt, parts.floor.asphalt);
   add(
     grass,
@@ -139,7 +145,13 @@ export function drawOisaka(
       shaded,
     ),
   );
-  add(new T.MeshBasicMaterial({ vertexColors: true }), parts.paint);
+  const [inside, outside] = parts.paint,
+    lines = new T.MeshBasicMaterial({ vertexColors: true });
+  const lit = lines.clone();
+  lit.color.set(0xd8d4c8);
+  lit.userData.glow = true;
+  add(lit, inside);
+  add(lines, outside);
   const map = stones(),
     writing = name(),
     plate = new T.MeshBasicMaterial({

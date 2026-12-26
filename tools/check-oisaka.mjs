@@ -3,6 +3,7 @@
 // its lamps where the scan has them, and the stop shutting the road.
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
+import RAPIER from "@dimforge/rapier3d-compat";
 import { registerHooks } from "node:module";
 import { Vector3 } from "three/webgpu";
 registerHooks({
@@ -15,6 +16,7 @@ const { groundGeometry, drawnHeight } = await import("../src/ground.ts");
 const { interchange } = await import("../src/interchange.ts");
 const { OISAKA, oisaka, place, local, road, boreLine } =
   await import("../src/oisaka.ts");
+const { driver } = await import("./drive.mjs");
 
 const read = (name) => JSON.parse(readFileSync("public/" + name));
 const map = read("world.json"),
@@ -123,5 +125,41 @@ assert(
   Math.abs(model.surface(new Vector3(mid.x, mid.y + 1.7, mid.z)) - road(90)) <
     0.05,
 );
+// The player's car drives it, each way in its own lane, without a knock.
+await RAPIER.init();
+const drive = driver(() => {
+  const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+  world.timestep = 1 / 60;
+  for (const { p, angle, length } of parts.barriers.list)
+    world.createCollider(
+      RAPIER.ColliderDesc.cuboid(0.065, 0.42, length / 2)
+        .setTranslation(p.x, p.y, p.z)
+        .setRotation({
+          x: 0,
+          y: Math.sin(angle / 2),
+          z: 0,
+          w: Math.cos(angle / 2),
+        }),
+    );
+  world.createCollider(
+    RAPIER.ColliderDesc.trimesh(surface.vertices, surface.triangles),
+  );
+  return world;
+});
+const lane = (w) =>
+  Array.from({ length: Math.floor((far + 14) / 2) }, (_, i) =>
+    place(-20 + i * 2, w),
+  );
+for (const [name, way] of [
+  ["away", lane(0.95)],
+  ["back", lane(-2.25).reverse()],
+]) {
+  const run = drive(way, 11);
+  assert(run.done, `${name}: stuck at ${run.stuck}`);
+  assert(
+    run.wander < 0.3 && run.impact < 1.5 && run.low < 0.6,
+    `${name}: ${JSON.stringify(run)}`,
+  );
+}
 console.log({ length: end - start, lamps: parts.fittings.length });
 console.log("oisaka ok");

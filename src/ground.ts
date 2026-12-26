@@ -250,6 +250,8 @@ export function groundGeometry(
         if (y - near.y < 4) continue;
         const tall = 4 + random() * 5,
           id = Math.floor(x / TILE) + "," + Math.floor(z / TILE);
+        // None on the road past the tunnel; drawn first, so no other moves.
+        if (model.tunnel.outside(x, z) < 6) continue;
         if (!trees.has(id)) trees.set(id, []);
         trees
           .get(id)!

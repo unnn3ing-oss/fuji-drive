@@ -206,22 +206,35 @@ function lining() {
   return { bore, joints, trays, fittings };
 }
 
+/** The floor of the bore in the same baked light as the lining. */
+function aglow(g: T.BufferGeometry) {
+  const p = g.getAttribute("position"),
+    color = g.getAttribute("color");
+  for (let i = 0; i < p.count; i++)
+    color.setXYZ(
+      i,
+      ...(lit(local(p.getX(i), p.getZ(i)).s, -10) as [number, number, number]),
+    );
+  return g;
+}
+
 function floor() {
   const c = CROSS.inside,
     o = CROSS.outside;
   const { walkY, kerbY } = CROSS;
   return {
     // Concrete in the bore, asphalt again outside it.
-    concrete: strip(START, END, [c.left, c.right], [0, 0]),
-    asphalt: strip(END, FAR, [o.left, o.right], [0, 0], 2),
+    concrete: aglow(strip(START, END, [c.left, c.right], [0, 0], 2)),
+    // Wound to face up: its material shows one side.
+    asphalt: strip(END, FAR, [o.right, o.left], [0, 0], 2),
     walks: [
-      strip(START, END, [c.walk, c.left], [walkY, walkY]),
-      strip(START, END, [c.right, c.kerb], [kerbY, kerbY]),
+      aglow(strip(START, END, [c.walk, c.left], [walkY, walkY], 2)),
+      aglow(strip(START, END, [c.right, c.kerb], [kerbY, kerbY], 2)),
       strip(END, FAR, [o.walk, o.left], [walkY, walkY], 2),
     ],
     faces: [
-      strip(START, END, [c.left, c.left], [walkY, -0.05]),
-      strip(START, END, [c.right, c.right], [-0.05, kerbY]),
+      aglow(strip(START, END, [c.left, c.left], [walkY, -0.05], 2)),
+      aglow(strip(START, END, [c.right, c.right], [-0.05, kerbY], 2)),
       strip(END, FAR, [o.left, o.left], [walkY, -0.05], 2),
     ],
     verges: [
@@ -231,10 +244,10 @@ function floor() {
   };
 }
 
-function paint() {
+function paint(from: number, to: number) {
   const flat = roadPaint((x, z) => road(local(x, z).s), 0.02);
   for (const { w, color } of PAINT) {
-    const points = steps(START, FAR, 3).map((s): [number, number] => {
+    const points = steps(from, to, 3).map((s): [number, number] => {
       const p = place(s, w);
       return [p.x, p.z];
     });
@@ -265,7 +278,7 @@ function face(s: number, out: number) {
   const half = R * Math.cos(Math.asin((-0.05 - CENTRE) / R));
   // Round the arch, from the right foot over the crown to the left.
   points.push([-half, -1]);
-  for (const deg of steps(186, -6, 8)) {
+  for (const deg of steps(-6, 186, 8).reverse()) {
     const a = (deg * Math.PI) / 180;
     points.push([R * Math.cos(a), CENTRE + R * Math.sin(a)]);
   }
@@ -291,7 +304,7 @@ function face(s: number, out: number) {
   // Where the name is, raised off the stones.
   const plate = sheet(
     [8.1, 7.55].map((y) =>
-      [1.5, -1.5].map((w): Vertex => [place(s + out * 0.1, w * out, y)]),
+      [1.5, -1.5].map((w): Vertex => [place(s + out * 0.1, -w * out, y)]),
     ),
   );
   const at = plate.getAttribute("uv");
@@ -436,7 +449,8 @@ export function oisaka(ground: (p: T.Vector3) => number) {
   return {
     ...lining(),
     floor: floor(),
-    paint: paint(),
+    // In the bore it is lit by the lamps, day and night.
+    paint: [paint(START, END), paint(END, FAR)],
     // White by the museum, grey at the far end, as in the owner's photos.
     portals: [face(START, -1), face(END, 1)],
     mound: mound(ground),
