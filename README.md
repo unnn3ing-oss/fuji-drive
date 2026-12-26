@@ -2,7 +2,7 @@
 
 **[立即遊玩 Fuji Drive ↗](https://unnn3ing-oss.github.io/fuji-drive/)**　建議使用電腦瀏覽器。
 
-[Claude 交接手冊](CLAUDE.md) · [未來開發計畫](docs/ROADMAP.md) · [素材來源](public/ATTRIBUTIONS.md)
+[Claude 交接手冊](CLAUDE.md) · [目前待辦](docs/HANDOFF.md) · [未來開發計畫](docs/ROADMAP.md) · [素材來源](public/ATTRIBUTIONS.md)
 
 ### 國道 137 號東北臂標線照實景（尚未發版）
 
