@@ -3,6 +3,7 @@
 // off the road scan. Shapes only, so Node can test them; world.ts gives them
 // their materials. The heights are those of riseAt in survey.ts, which also
 // carries the car, the walker and the ground below.
+import { INTERCHANGE } from "./interchange";
 import * as T from "three/webgpu";
 import type { Path } from "./network";
 import { LINES, WHITE, YELLOW, roadPaint } from "./roadpaint";
@@ -224,10 +225,20 @@ export function sidewalkGeometry(path: Path) {
       }
     }
 
+    // What the interchange paves is not paved again as a side road; grass lies
+    // under it, and shows where its paving stops short.
+    const drawn = stretch.mouths.flatMap((m): Mouth[] => {
+      for (const { side, from, to } of INTERCHANGE.takesOver) {
+        if (m.side !== side || m.near[0] < from || m.near[0] >= to) continue;
+        if (m.near[1] <= to) return [];
+        return [{ ...m, near: [to, m.near[1]], far: [to, m.far[1]] }];
+      }
+      return [m];
+    });
     // Between the mouths, grass as wide as they are: what grows or stands there
     // was not traced.
     const lawns = SIDES.flatMap((side) => {
-      const own = stretch.mouths
+      const own = drawn
           .filter((m) => m.side === side)
           .sort((a, b) => a.near[0] - b.near[0]),
         end = [lengthOf(stretch), lengthOf(stretch)];
@@ -242,7 +253,7 @@ export function sidewalkGeometry(path: Path) {
         };
       });
     });
-    for (const m of [...stretch.mouths, ...lawns]) {
+    for (const m of [...drawn, ...lawns]) {
       const list = "grass" in m ? parts.bed : parts.asphalt;
       const along = mouthSteps(m),
         steps = along.length - 1,

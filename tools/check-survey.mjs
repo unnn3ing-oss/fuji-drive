@@ -17,6 +17,8 @@ const { roadPavement } = await import("../src/roadside.ts");
 const { onSurvey, placeAt, sideNodes } = await import("../src/survey.ts");
 const { sidewalkGeometry, surveyPaint } = await import("../src/sidewalks.ts");
 const { route137Layout } = await import("../src/route137.ts");
+const { drape, interchange, pavingHeight } =
+  await import("../src/interchange.ts");
 const { groundGeometry } = await import("../src/ground.ts");
 
 const read = (name) => JSON.parse(readFileSync(name));
@@ -314,15 +316,25 @@ for (const [name, g] of Object.entries(walks))
     g.attributes.position.array.every(Number.isFinite),
     "not a number in " + name,
   );
+// The interchange paves some of what were the mouths of side roads; what the
+// survey draws under it lies just below, as in the game.
+const museum = interchange();
+for (const g of Object.values(walks)) drape(g, -0.015);
+drape(walks.asphalt, -0.02);
 // Route 137's second lane takes over where the survey ends.
 const wider = route137Layout(ring, centers[0]).slab();
 const drawn = overhead([
   ...near(soup(mesh)),
   ...near(soup(wider)),
+  ...near(soup(museum.paving)),
   ...Object.entries(walks).flatMap(([, g]) => soup(g)),
 ]);
 const paint = overhead(soup(surveyPaint(ring).paint));
-const surface = roadColliders([ring, ...links], centers, [walks.bed, wider]);
+const surface = roadColliders([ring, ...links], centers, [
+  walks.bed,
+  wider,
+  museum.paving,
+]);
 const solid = overhead(
   near(
     [...surface.triangles].flatMap((i) => [
@@ -375,7 +387,18 @@ for (const stretch of book.stretches) {
             : onSurvey(ring, place, w + d);
         return top - y < 0.45 && y - top < 0.06;
       });
-      assert(fits, `surface at ${s}, ${w}: ${top - y}`);
+      // Past the survey's measured cross-section, the interchange's paving
+      // stands where a side road's mouth was drawn at an extrapolated height:
+      // there the scan under the paving decides.
+      const measured = sideNodes(ring, place, w > 0 ? "left" : "right").outer;
+      const paved =
+        Math.abs(w + place.shift) > Math.abs(measured[0])
+          ? pavingHeight(x, z)
+          : undefined;
+      assert(
+        fits || (paved !== undefined && Math.abs(top - paved) < 0.02),
+        `surface at ${s}, ${w}: ${top - y}`,
+      );
     }
   }
   assert.equal(holes, 0, stretch.id + ": holes beside the road");

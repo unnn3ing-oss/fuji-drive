@@ -162,6 +162,7 @@ export function groundGeometry(
       x = grid.west + i * unit + s / 2,
       z = grid.north + j * unit + s / 2;
     if (units === 1) return false;
+    if (model.laid.distance(x, z) - s * 0.71 < 6) return true;
     const near = model.nearest(x, z, 80 + s);
     if (near) {
       // How close the square comes to the road.

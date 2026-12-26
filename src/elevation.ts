@@ -1,3 +1,4 @@
+import { laid as museum, followPaving } from "./interchange";
 import { crossfalls, rise } from "./crossfall";
 import {
   lengthOf,
@@ -522,7 +523,12 @@ export function groundModel(
     // Cut away the fill where that road goes under.
     const d = fromUnder(x, z);
     if (d < 14) y = Math.min(y, natural(x, z) + Math.max(0, d - 6) * 0.8);
+    // Round the interchange, then under the surveyed road, then again below
+    // its paving, which may lie lower than that road.
+    const range = museum.range(x, z);
+    if (range) y = T.MathUtils.clamp(y, ...range);
     y = besideWalks(x, z, y);
+    if (range) y = Math.min(y, range[1]);
     const over = deck(x, z);
     if (over.point) y = Math.min(y, over.point.path.pts[over.point.i].y - 0.6);
     if (near && bySouth(x, z)) y = Math.min(y, near.y - 0.1);
@@ -537,12 +543,14 @@ export function groundModel(
     if (laid !== undefined) return laid;
     const on = bridge && deckAt(p, bridge);
     if (on !== undefined) return on;
+    const paving = museum.top(p.x, p.z);
+    if (paving !== undefined) return paving;
     const walk = onRing(p.x, p.z, WALKS[0] + 1);
     if (walk && Math.abs(walk.w) <= WALKS[0]) return walk.y;
     const near = nearest(p.x, p.z, 40);
     return near && near.distance <= VERGE ? near.y : height(p.x, p.z);
   }
-  return { height, natural, survey, nearest, surface, inLake };
+  return { height, natural, survey, nearest, surface, inLake, laid: museum };
 }
 
 export type GroundModel = ReturnType<typeof groundModel>;
@@ -900,10 +908,9 @@ export function roadColliders(
       push(new T.Vector3(p.getX(i), p.getY(i) - 0.01, p.getZ(i)));
     for (const i of slab.index!.array) triangles.push(base + i);
   }
-  return {
-    vertices: new Float32Array(vertices),
-    triangles: new Uint32Array(triangles),
-  };
+  // On the interchange the car rides what is drawn, not the wide verges laid
+  // for the roads around it.
+  return followPaving(vertices, triangles);
 }
 
 /** Grade between successive points, as rise over run. */

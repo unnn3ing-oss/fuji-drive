@@ -1,3 +1,4 @@
+import { drape, interchange } from "./interchange";
 import { bridgeRoad } from "./bridge";
 import { junctions, junctionAreas } from "./junction";
 import { ringCovered, ringSpans } from "./northpaint";
@@ -133,7 +134,8 @@ export function build(
   // Route 137 beyond the north junction: its paving first, for what follows.
   const r137 = route137Layout(ring, centers[0]);
   const slabs = junctions(scene, asphalt, meadow, paths, centers);
-  const areas = [...junctionAreas(centers[1]), r137.outline];
+  const museum = interchange();
+  const areas = [...junctionAreas(centers[1]), r137.outline, ...museum.areas];
   const model = groundModel(
     profile.grid,
     heights,
@@ -209,6 +211,10 @@ export function build(
   );
   // Where the road was surveyed: its walks, kerbs, side roads and own paint.
   const walks = sidewalkGeometry(ring);
+  // Where the survey's sides reach onto the interchange they lie just under
+  // its paving, which was scanned there.
+  for (const g of Object.values(walks)) drape(g, -0.015);
+  drape(walks.asphalt, -0.02);
   // Tints matched by eye to the scan's own colours.
   const tinted = (r: number, g: number, b: number) =>
     new T.MeshLambertMaterial({
@@ -227,11 +233,28 @@ export function build(
     [walks.asphalt, asphalt],
     [walks.bed, new T.MeshBasicMaterial({ map: grass })],
     ...Object.values(surveyPaint(ring)).map(
-      (g) => [g, new T.MeshBasicMaterial({ vertexColors: true })] as const,
+      (g) =>
+        [drape(g), new T.MeshBasicMaterial({ vertexColors: true })] as const,
     ),
+    [museum.paving, asphalt],
+    [
+      museum.verge,
+      new T.MeshBasicMaterial({ color: 0x99978c, side: T.DoubleSide }),
+    ],
+    [museum.walk, tinted(0.55, 0.83, 1.1)],
+    [museum.faces, concrete],
+    [museum.paint, new T.MeshBasicMaterial({ vertexColors: true })],
   ] as const)
     scene.add(new T.Mesh(geometry, material));
   scene.add(roadLetters(surveyLetters(ring)));
+  for (const [list, color] of [
+    [museum.portal.concrete, 0xaeaba2],
+    [museum.portal.dark, 0x0b0c0e],
+    [museum.portal.red, 0xc03a30],
+    [museum.portal.white, 0xe8e6de],
+  ] as const)
+    for (const g of list)
+      scene.add(new T.Mesh(g, new T.MeshLambertMaterial({ color })));
   const besideWalk = roadway([], walkAreas(ring));
   const paint = markings(scene, ring, closest);
   // Centre line: white dashes, solid yellow where passing across is banned.
@@ -676,6 +699,7 @@ export function build(
       ...corner.barriers,
       ...north.barriers,
       ...lakeRoad.barriers,
+      ...museum.portal.barriers,
     ],
     bridge,
     lamps: corner.lamps, // the south junction's
@@ -692,7 +716,7 @@ export function build(
     surface: roadColliders(
       [ring, ...links],
       centers,
-      [...slabs, walks.bed],
+      [...slabs, walks.bed, museum.paving, museum.verge, museum.walk],
       [bridge.path],
     ),
     model,
