@@ -39,7 +39,15 @@ type Intent =
   | { k: "pan"; cx: number; cz: number }
   | { k: "anchor"; id: string; click: "only" | "off" | "keep" }
   | { k: "handle"; id: string; side: M.Side }
-  | { k: "segment"; path: string; seg: number; t: number; dead?: boolean }
+  | {
+      k: "segment";
+      path: string;
+      seg: number;
+      t: number;
+      dead?: boolean;
+      /** The pen's: let go without a drag, it puts a point in instead. */
+      insert?: Hit["segment"];
+    }
   | { k: "marquee"; union: boolean }
   | {
       k: "paths";
@@ -338,11 +346,45 @@ export class Controller {
       this.choose({ anchors: [hit.anchor], pen: null });
       return;
     }
-    if (hit.segment) return this.insert(hit.segment);
+    if (hit.segment) {
+      // A handle's tip lying on the curve is not the curve.
+      if (this.onHandle(s)) return this.insert(hit.segment);
+      this.snap = null;
+      const { path, seg, t } = hit.segment;
+      return begin({ k: "segment", path, seg, t, insert: hit.segment });
+    }
     if (this.first && dist(s, this.screen(this.first.p)) <= REACH.anchor)
       return;
     const at = this.place(this.world(s), mods, end?.p ?? null);
     begin({ k: "pen", at, mirror: null });
+  }
+
+  /** Whether a place is on the tip of a handle that is being shown. */
+  private onHandle(s: Vec) {
+    return this.handleOwners().some((id) => {
+      const a = M.locate(this.state.doc, id)?.anchor;
+      return (["in", "out"] as const).some(
+        (side) =>
+          a?.[side] && dist(s, this.screen(add(a.p, a[side]!))) <= REACH.handle,
+      );
+    });
+  }
+  /** The segment the pen is bending, or would bend if dragged from here. */
+  penBend(): { path: string; seg: number } | null {
+    if (this.tool !== "pen") return null;
+    if (this.drag)
+      return this.drag.intent.k === "segment" && !this.drag.intent.dead
+        ? this.drag.intent
+        : null;
+    const { anchor, segment } = this.hover;
+    return segment &&
+      !this.space &&
+      !anchor &&
+      segment.t >= O.EDGE &&
+      segment.t <= 1 - O.EDGE &&
+      !this.onHandle(this.cursor)
+      ? segment
+      : null;
   }
 
   private insert(segment: NonNullable<Hit["segment"]>) {
@@ -560,7 +602,8 @@ export class Controller {
     } else if (i.k === "segment") {
       if (moved) {
         if (!i.dead) this.commit(next!);
-      } else {
+      } else if (i.insert) this.insert(i.insert);
+      else {
         const path = drag.base.paths.find((p) => p.id === i.path)!;
         this.choose({ anchors: M.ends(path, i.seg).map((a) => a.id) });
       }

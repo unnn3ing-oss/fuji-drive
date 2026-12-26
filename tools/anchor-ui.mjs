@@ -544,6 +544,146 @@ export async function toolTests(browser, url) {
   }
 }
 
+/** The pen bends a segment that is dragged, as direct selection does. */
+export async function penBendTests(browser, url) {
+  const e = await openEditor(browser, url),
+    { page } = e;
+  await e.key(`${MOD}+u`);
+  const bend = {
+    schemaVersion: 1,
+    units: "m",
+    plane: "XZ",
+    paths: [
+      {
+        id: "bend",
+        closed: false,
+        anchors: [
+          { id: "a", p: [0, 0], in: null, out: [0, 10], mode: "broken" },
+          { id: "b", p: [10, 0], in: [0, 10], out: null, mode: "broken" },
+        ],
+      },
+    ],
+  };
+  const cursor = async () => {
+    await e.frame();
+    return page.locator("#rd-map").evaluate((c) => c.style.cursor);
+  };
+  const message = () => page.locator("#rd-message").textContent();
+  await e.look(6, 8, 300);
+  // What direct selection makes of the drag.
+  await e.import(bend);
+  await e.key("a");
+  await e.drag([5, 7.5], [7, 10.5]);
+  const direct = await e.doc();
+  await e.key(`${MOD}+z`);
+  await e.key("p");
+  assert.match(await page.locator("#rd-hint").textContent(), /拖曲線/);
+  assert.match(await page.locator("#ed aside").textContent(), /鋼筆.*拖曲線/);
+  // The curve says it can be taken hold of.
+  await e.move([-4, 4]);
+  assert.equal(await cursor(), "crosshair");
+  await e.move([5, 7.5]);
+  assert.equal(await cursor(), "move");
+  let steps = await e.steps();
+  await e.drag([5, 7.5], [7, 10.5]);
+  assert.deepEqual(await e.doc(), direct, "not as direct selection does");
+  assert.equal(await e.steps(), steps + 1);
+  assert.deepEqual((await e.state()).anchors, []);
+  await e.key(`${MOD}+z`);
+  assert.deepEqual(await e.doc(), bend);
+  await e.key(`Shift+${MOD}+Z`);
+  assert.deepEqual(await e.doc(), direct);
+  await e.key(`${MOD}+z`);
+  // Given up under way: nothing, and no point put in.
+  await e.move([5, 7.5]);
+  await page.mouse.down();
+  await e.move([7, 10.5], 0, 0, { steps: 4 });
+  assert.equal(await cursor(), "move");
+  await e.key("Escape");
+  await page.mouse.up();
+  assert.deepEqual(await e.doc(), bend);
+  // A click, or a tremor short of 3 px, still puts a point in.
+  steps = await e.steps();
+  await e.move([5, 7.5]);
+  await page.mouse.down();
+  await e.move([5, 7.5], 2, 1);
+  await page.mouse.up();
+  assert.equal((await e.doc()).paths[0].anchors.length, 3);
+  assert.equal(await e.steps(), steps + 1);
+  near((await e.doc()).paths[0].anchors[1].p, [5, 7.5], 0.1);
+
+  // Too near an end it is refused, as for direct selection.
+  const long = draft([
+    [0, 0],
+    [100, 0],
+  ]);
+  await e.import(long);
+  await e.look(20, 0, 100);
+  await e.move([3, 0]);
+  assert.equal(await cursor(), "crosshair", "cannot be bent there");
+  steps = await e.steps();
+  await e.drag([3, 0], [6, 8]);
+  await e.frame();
+  assert.match(await message(), /拖端點/);
+  assert.deepEqual(await e.doc(), long);
+  assert.equal(await e.steps(), steps);
+
+  // While a path is being drawn: it is not ended, nor its waiting handle lost.
+  await e.import(
+    draft([
+      [-30, -20],
+      [-20, -20],
+    ]),
+  );
+  await e.look(0, 0, 100);
+  await e.click([0, 0]);
+  await e.drag([20, 0], [24, 0]);
+  const pen = (await e.state()).pen;
+  steps = await e.steps();
+  await e.drag([10, 0], [10, 6]);
+  let doc = await e.doc();
+  assert.equal(doc.paths[1].anchors.length, 2);
+  assert(doc.paths[1].anchors[0].out[1] > 1, "not bent");
+  assert.deepEqual((await e.state()).pen, pen);
+  assert.equal(await e.steps(), steps + 1);
+  const bent = doc.paths[1].anchors;
+  await e.click([40, 0]);
+  doc = await e.doc();
+  assert.equal(doc.paths[1].anchors.length, 3);
+  assert.deepEqual(doc.paths[1].anchors[0], bent[0]);
+  assert.deepEqual(doc.paths[1].anchors[1].in, bent[1].in);
+  near(doc.paths[1].anchors[1].out, [4, 0], 0.2);
+  await e.key("Enter");
+  // With only the first point down, another line is bent and the point waits.
+  await e.click([-30, 20]);
+  await e.drag([-25, -20], [-25, -14]);
+  await e.click([-10, 20]);
+  doc = await e.doc();
+  assert.equal(doc.paths.length, 3);
+  near(doc.paths[2].anchors[0].p, [-30, 20], 0.1);
+  assert(doc.paths[0].anchors[0].out);
+  await e.key("Enter");
+
+  // From empty canvas a drag still lays a point and pulls its handles; from
+  // an end it still pulls the handle waiting there, and moves nothing.
+  await e.click([0, 30]);
+  await e.drag([10, 30], [13, 30]);
+  doc = await e.doc();
+  assert.equal(doc.paths[3].anchors[1].mode, "symmetric");
+  await e.key("Escape");
+  await e.drag([10, 30], [10, 36]);
+  assert.deepEqual(await e.doc(), doc);
+  near((await e.state()).pen.pending, [0, 6], 0.2);
+  // From a handle's tip, which lies on the curve here, the pen acts as before.
+  const handle = (await e.doc()).paths[3].anchors[1].in;
+  steps = await e.steps();
+  const tip = [10 + handle[0], 30 + handle[1]];
+  await e.drag(tip, [tip[0], tip[1] + 5]);
+  assert.equal((await e.doc()).paths[3].anchors.length, 3, "bent by a handle");
+  assert.deepEqual(e.errors, []);
+  await e.context.close();
+}
+
 /** M3: snapping, the file and the draft kept on the device (I05, D01, D02). */
 export async function keepTests(browser, url) {
   const e = await openEditor(browser, url),
@@ -982,6 +1122,7 @@ async function assertNoEditor(page) {
 
 export async function anchorTest(browser, url) {
   await toolTests(browser, url);
+  await penBendTests(browser, url);
   await keepTests(browser, url);
   await gameTest(browser, url);
   console.log("road anchor editor ok");

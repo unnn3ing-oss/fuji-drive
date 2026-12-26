@@ -34,7 +34,7 @@ const TOOLS: { id: Tool; name: string; key: string; hint: string }[] = [
     id: "pen",
     name: "鋼筆",
     key: "P",
-    hint: "點一下放尖角，按住拖出把手；點起點閉合；Enter 結束",
+    hint: "點一下放尖角，按住拖出把手；拖曲線可彎曲，點曲線插點；點起點閉合；Enter 結束",
   },
   { id: "insert", name: "新增錨點", key: "+", hint: "點在線上插入錨點" },
   { id: "remove", name: "刪除錨點", key: "−", hint: "點錨點刪除" },
@@ -101,6 +101,7 @@ export async function run() {
     <section>
       <h3>操作</h3>
       <p>快捷鍵只在畫布取得焦點時有效。空白鍵拖曳平移，滾輪以游標為中心縮放。方向鍵移動 0.1 m（Shift 1 m）。${MOD}+Z 復原，Shift+${MOD}+Z 重做。Esc 取消拖曳、結束鋼筆、清除選取。拖曳時按 Shift 限制 45°，Option／Alt 解除把手連動。</p>
+      <p>鋼筆：拖曲線可直接彎曲（正在畫的路徑不會中斷），點一下曲線插入錨點；太靠近端點時請改拖端點。</p>
       <p>${EXPLAIN}</p>
     </section>
   </aside>
@@ -288,6 +289,19 @@ export async function run() {
       g.stroke();
       g.lineWidth = on ? 3 : 2;
       g.strokeStyle = on ? "#45d7ff" : "#f4f1e4";
+      g.stroke();
+    }
+    // The curve the pen would take hold of.
+    const bend = c.penBend(),
+      held = bend && doc.paths.find((p) => p.id === bend.path);
+    if (held) {
+      const [a, b] = M.ends(held, bend.seg),
+        [p0, p1, p2, p3] = controls(a, b).map(screen);
+      g.beginPath();
+      g.moveTo(...p0);
+      g.bezierCurveTo(...p1, ...p2, ...p3);
+      g.lineWidth = 4;
+      g.strokeStyle = "#45d7ff";
       g.stroke();
     }
     // What deleting the point under the pointer would leave.
@@ -746,9 +760,11 @@ export async function run() {
         ? "grabbing"
         : c.space
           ? "grab"
-          : c.tool === "path" || c.tool === "direct"
-            ? "default"
-            : "crosshair";
+          : c.penBend()
+            ? "move"
+            : c.tool === "path" || c.tool === "direct"
+              ? "default"
+              : "crosshair";
     properties();
   }
 
