@@ -1581,54 +1581,103 @@ const S = await import("../src/anchor/shape.ts");
     const d = pen(line());
     click(d, [20, 10]);
     d.move(d.screen([25, 15.3]), none);
+    assert.equal(d.snap?.kind, "extension");
     act(d);
     assert.equal(d.snap, null);
   }
+  // An arrow held down moves on without a new history step.
+  const held = pen(line());
+  click(held, [20, 10]);
+  held.nudge([0, 0.1], false);
+  held.move(held.screen([25, 15.4]), none);
+  assert(held.snap, "nothing held to begin with");
+  held.nudge([0, 0.1], true);
+  assert.equal(held.snap, null, "a repeated arrow keeps the guide");
   // Beside an automatic anchor the line will not be straight: nothing that
-  // says so is offered.
-  const bent = () =>
-    auto([
-      [0, 0],
-      [10, 0],
-      [20, 5],
-    ]);
-  const d = pen(bent());
-  d.move(d.screen([28, 10.2]), none);
-  assert(!["parallel", "square"].includes(d.snap?.kind), d.snap?.kind);
-  assert.notEqual(d.snap?.kind, "tangent");
-  const drag = controller(bent(), "direct");
-  drag.snapOn = true;
-  drag.grid = false;
-  drag.down(drag.screen([20, 5]), none);
-  for (const p of [
-    [18, 9],
-    [10.2, 9],
-    [18, 0.2],
-  ]) {
-    drag.move(drag.screen(p), none);
-    assert(
-      !["parallel", "square", "tangent"].includes(drag.snap?.kind),
-      `${drag.snap?.kind} at ${p}`,
-    );
-  }
-  drag.cancel();
-  // A line from a point far off the screen is not offered.
-  const far = findSnap(line(), [200, 0.2], {
-    scale: 10,
-    grid: false,
-    moving: new Set(),
-    origin: null,
-    held: null,
-    guides: true,
+  // says so is offered. The same drawing with a smooth or plain point is.
+  const u = [Math.cos(0.5), Math.sin(0.5)];
+  const ref = () => ({
+    id: "s",
+    closed: false,
+    anchors: [A("s0", [5, 8]), A("s1", [5 + 10 * u[0], 8 + 10 * u[1]])],
   });
-  assert.notEqual(far?.kind, "extension");
-  // Shift pressed, or a pause let go, is seen before the click.
+  const drawing = (anchors) => ({
+    ...M.empty(),
+    paths: [ref(), { id: "p1", closed: false, anchors }],
+  });
+  const guidedDrag = (d, id, to) => {
+    const c = controller(d, "direct");
+    c.snapOn = true;
+    c.grid = false;
+    c.down(c.screen(at(d, id).p), none);
+    c.move(c.screen(to), none);
+    const kind = c.snap?.kind;
+    c.cancel();
+    return kind;
+  };
+  const along = [10 + 10 * u[0], 10 * u[1]];
+  const three = (b) =>
+    drawing([A("a", [0, 0]), b, A("c", [20, 5])]);
+  assert.equal(guidedDrag(three(A("b", [10, 0])), "c", along), "parallel");
+  const curved = three(A("b", [10, 0], "auto"));
+  curved.paths[1] = M.refit(curved.paths[1], new Set(["b"]));
+  assert.notEqual(guidedDrag(curved, "c", along), "parallel");
+  const hovered = (mode) => {
+    const d = drawing([A("a", [0, 0]), A("b", [10, 0], mode)]);
+    const c = pen(d);
+    c.move(c.screen(along), none);
+    return c.snap?.kind;
+  };
+  assert.equal(hovered("corner"), "parallel");
+  assert.notEqual(hovered("auto"), "parallel");
+  const tangent = (mode) => {
+    const d = {
+      ...M.empty(),
+      paths: [
+        {
+          id: "p1",
+          closed: false,
+          anchors: [
+            A("a", [0, 0]),
+            A("b", [10, 0], mode),
+            A("c", [20, 5]),
+            A("e", [30, 30]),
+          ],
+        },
+      ],
+    };
+    // The same handles whichever the mode says.
+    d.paths[0].anchors[1].in = [-3, -0.8];
+    d.paths[0].anchors[1].out = [3, 0.8];
+    const way = G.unit([3, 0.8]);
+    return guidedDrag(d, "c", [10 + 12 * way[0], 12 * way[1]]);
+  };
+  assert.equal(tangent("smooth"), "tangent");
+  assert.notEqual(tangent("auto"), "tangent");
+  // An extension is offered from a point in sight, not from one far off.
+  const slope = doc([A("a", [0, 0]), A("b", [10, 3])]);
+  const way = G.unit([10, 3]);
+  const out = (d) =>
+    findSnap(slope, [10 + way[0] * d, 3 + way[1] * d], {
+      scale: 10,
+      grid: false,
+      moving: new Set(),
+      origin: null,
+      held: null,
+      guides: true,
+    });
+  assert.equal(out(20)?.kind, "extension");
+  assert.equal(out(60), null);
+  // Shift pressed or let go with the pointer still is seen before the press.
   const e = pen(line());
   e.guides = false;
-  e.move(e.screen([20, 1]), none);
+  e.grid = true;
+  e.move(e.screen([23.4, 1.2]), none);
+  vec(e.snap.p, [23, 1]);
   e.modifiers({ shift: true, alt: false });
-  e.cursor = e.screen([20, 1]);
-  near(e.snap?.p[1] ?? 0, 0);
+  vec(e.snap.p, [23, 0]);
+  e.modifiers(none);
+  vec(e.snap.p, [23, 1]);
 }
 
 console.log("road anchors ok", { "largest split deviation (m)": worst });

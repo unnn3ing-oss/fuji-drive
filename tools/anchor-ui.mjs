@@ -401,6 +401,24 @@ export async function guideTests(browser, url) {
   await e.frame();
   got = await e.snap();
   assert.equal(got?.kind, "equal", JSON.stringify(got));
+  // With the pointer still, Shift and a pause let go show before the press.
+  await page.locator("#rd-grid").check();
+  await e.move([41.8, 12.15], 0, 0);
+  const still = await e.snap();
+  await page.keyboard.down("Shift");
+  await e.frame();
+  const held = await e.snap();
+  assert(still, "something to snap to");
+  assert.notDeepEqual(held?.p, still.p, "Shift is not seen");
+  await page.keyboard.up("Shift");
+  await e.frame();
+  assert.deepEqual((await e.snap())?.p, still?.p);
+  await page.keyboard.down("s");
+  await e.frame();
+  assert.equal(await e.snap(), null);
+  await page.keyboard.up("s");
+  await e.frame();
+  assert.deepEqual((await e.snap())?.p, still?.p, "the pause is not seen off");
   await e.key("Enter");
   assert.deepEqual(e.errors, []);
   await e.context.close();
