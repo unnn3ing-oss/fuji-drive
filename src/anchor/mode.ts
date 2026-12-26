@@ -4,7 +4,16 @@
 // Loaded only when asked for.
 import "../editor.css";
 import { loadRoad, toScreen, zoomAt, type XZ } from "../editorview";
-import { add, controls, dist, len, sub, type Vec } from "./geometry";
+import {
+  add,
+  controls,
+  dist,
+  len,
+  pointAt,
+  sub,
+  tangentAt,
+  type Vec,
+} from "./geometry";
 import * as M from "./model";
 import * as O from "./ops";
 import { Controller, REACH, type Mods, type Tool } from "./controller";
@@ -44,6 +53,12 @@ const TOOLS: { id: Tool; name: string; key: string; hint: string }[] = [
     key: "Shift+C",
     hint: "點一下轉尖角；拖出對稱把手；Option／Alt 拖單側",
   },
+  {
+    id: "scissors",
+    name: "剪刀",
+    key: "C",
+    hint: "點曲線或錨點看剪開的預覽，按 Enter 套用、Esc 取消",
+  },
 ];
 const EXPLAIN =
   "圖示說明：方框是錨點，圓點是把手；洋紅線是吸附。高度沿用遊戲原本的資料，這裡只編輯平面位置，不會改動遊戲道路。";
@@ -70,6 +85,10 @@ export async function run() {
     <span class="group">
       <span><button id="rd-undo">復原</button></span>
       <span><button id="rd-redo">重做</button></span>
+    </span>
+    <span class="group">
+      <span><button id="rd-reverse">反轉路徑</button></span>
+      <span><button id="rd-join">接合</button></span>
     </span>
     <span class="group">
       <button id="rd-snap" title="吸附開關（${MOD}+U；按住 S 暫停）">吸附</button>
@@ -106,6 +125,7 @@ export async function run() {
     <section>
       <h3>操作</h3>
       <p>快捷鍵只在畫布取得焦點時有效。空白鍵拖曳平移，滾輪以游標為中心縮放。方向鍵移動 0.1 m（Shift 1 m）。${MOD}+Z 復原，Shift+${MOD}+Z 重做。Esc 取消拖曳、結束鋼筆、清除選取。Shift＋點選可複選錨點（直接選取）或整條路徑（路徑選取），Shift＋拖框加選。拖曳時按 Shift 限制 45°，Option／Alt 解除把手連動。</p>
+      <p>剪刀、反轉路徑、接合（${MOD}+J，先用直接選取選兩個開放端點）都先顯示預覽，按 Enter 套用、Esc 取消。在屬性欄勾「鎖定」的錨點（橘色）不能移動、刪除或改形。</p>
       <p>鋼筆：拖曲線可直接彎曲（正在畫的路徑不會中斷），點一下曲線插入錨點；太靠近端點時請改拖端點。</p>
       <p>${EXPLAIN}</p>
       ${
@@ -119,6 +139,11 @@ export async function run() {
     <span id="rd-at"></span>
     <span id="rd-hint"></span>
     <span id="rd-message" role="alert"></span>
+    <span id="rd-pending" hidden>
+      <span id="rd-pending-words"></span>
+      <button id="rd-apply">套用（Enter）</button>
+      <button id="rd-discard">取消（Esc）</button>
+    </span>
     <button id="rd-download" hidden>下載 JSON</button>
   </footer>
 </div>`;
@@ -343,6 +368,13 @@ export async function run() {
         }
       }
     }
+    for (const a of M.anchorsOf(doc))
+      if (a.locked) {
+        const p = screen(a.p);
+        g.fillStyle = "#ff9b21";
+        g.fillRect(p[0] - 3, p[1] - 3, 6, 6);
+      }
+    if (c.pending) drawPending();
     if (c.hover.handle && !c.drag) {
       const a = M.locate(doc, c.hover.handle.id)?.anchor,
         v = a?.[c.hover.handle.side];
@@ -395,6 +427,35 @@ export async function run() {
       g.fillText(c.snap.label, p[0] + 10, p[1] + 18);
     }
     g.font = "13px system-ui";
+  }
+
+  /** Rings the points an operation is about, and shows which way each path
+   * it touches would run. */
+  function drawPending() {
+    const ids = new Set(c.pending!.ids);
+    for (const path of c.doc.paths) {
+      if (!path.anchors.some((a) => ids.has(a.id))) continue;
+      for (let i = 0; i < M.segments(path); i++) {
+        const k = controls(...M.ends(path, i)),
+          at = screen(pointAt(k, 0.5)),
+          t = tangentAt(k, 0.5),
+          l = len(t);
+        if (!l) continue;
+        const u: Vec = [t[0] / l, t[1] / l];
+        g.beginPath();
+        g.moveTo(at[0] + u[0] * 7, at[1] + u[1] * 7);
+        g.lineTo(at[0] - u[0] * 5 - u[1] * 5, at[1] - u[1] * 5 + u[0] * 5);
+        g.lineTo(at[0] - u[0] * 5 + u[1] * 5, at[1] - u[1] * 5 - u[0] * 5);
+        g.closePath();
+        g.fillStyle = "#ff2bd6";
+        g.fill();
+      }
+      for (const a of path.anchors)
+        if (ids.has(a.id) && ids.size <= 2) {
+          g.lineWidth = 1.5;
+          dot(screen(a.p), 10, "#00000000", "#ff2bd6");
+        }
+    }
   }
 
   /** The pen's waiting point, the line it would draw next and its handles. */
@@ -601,6 +662,24 @@ export async function run() {
     return [v[0] / len(v), v[1] / len(v)];
   }
 
+  function lockBox(box: HTMLElement, ids: string[]) {
+    const label = document.createElement("label"),
+      input = document.createElement("input");
+    input.type = "checkbox";
+    input.dataset.field = "鎖定";
+    label.append(input, " 鎖定（不能移動、刪除或改形）");
+    box.append(label);
+    input.onchange = () => {
+      c.setLock(ids, input.checked);
+      redraw();
+    };
+    fill.push(() => {
+      const n = ids.filter((id) => M.locate(c.doc, id)?.anchor.locked).length;
+      input.checked = n === ids.length;
+      input.indeterminate = n > 0 && n < ids.length;
+    });
+  }
+
   function properties() {
     const state = c.state,
       ids = c.tool === "path" ? [] : state.anchors.slice(),
@@ -630,6 +709,7 @@ export async function run() {
     if (ids.length > 1) {
       note(`已選 ${ids.length} 個錨點`);
       modeSelect(box, ids);
+      lockBox(box, ids);
       for (const [name, axis] of [
         ["ΔX (m)", 0],
         ["ΔZ (m)", 1],
@@ -667,6 +747,7 @@ export async function run() {
         },
       );
     modeSelect(box, ids);
+    lockBox(box, ids);
     for (const [side, word] of [
       ["in", "入"],
       ["out", "出"],
@@ -730,6 +811,24 @@ export async function run() {
       c.history.past.length || c.first ? "" : "沒有可復原的步驟",
       `復原（${MOD}+Z）`,
     );
+    const picked =
+      c.tool === "path" ? c.state.paths.length : c.state.anchors.length;
+    button(
+      "rd-reverse",
+      picked ? "" : "請先選取路徑或其上的錨點",
+      "反轉路徑",
+    );
+    button(
+      "rd-join",
+      c.tool !== "path" && c.state.anchors.length === 2
+        ? ""
+        : "請先用直接選取（A）選兩個開放端點",
+      `接合（${MOD}+J）`,
+    );
+    $<HTMLElement>("rd-pending").hidden = !c.pending;
+    $("rd-pending-words").textContent = c.pending
+      ? `預覽：${c.pending.label}（尚未套用）`
+      : "";
     button(
       "rd-redo",
       c.history.next.length ? "" : "沒有可重做的步驟",
@@ -744,12 +843,12 @@ export async function run() {
         ? "吸附：暫停"
         : "吸附：開";
     for (const el of document.querySelectorAll<HTMLInputElement>(
-      "#ed header button:not(#rd-undo, #rd-redo), #ed header input, #rd-kept [data-use]",
+      "#ed header button:not(#rd-undo, #rd-redo, #rd-reverse, #rd-join), #ed header input, #rd-kept [data-use]",
     ))
       el.disabled = deciding;
     if (deciding)
       for (const b of document.querySelectorAll<HTMLButtonElement>(
-        "#rd-tools button, #rd-undo, #rd-redo",
+        "#rd-tools button, #rd-undo, #rd-redo, #rd-reverse, #rd-join",
       )) {
         b.disabled = true;
         b.title = b.parentElement!.title = WAIT;
@@ -833,9 +932,11 @@ export async function run() {
       canvas.releasePointerCapture(e.pointerId);
     redraw();
   };
+  // Only a drag goes with the pointer: a preview outlives the click that
+  // asked for it, whose capture ends right after.
   const abandon = () => {
     pointer = undefined;
-    if (c.cancel()) redraw();
+    if (c.drag && c.cancel()) redraw();
   };
   canvas.onpointercancel = canvas.onlostpointercapture = abandon;
   canvas.onpointerleave = () => {
@@ -880,6 +981,7 @@ export async function run() {
     v: "path",
     a: "direct",
     p: "pen",
+    c: "scissors",
     "+": "insert",
     "=": "insert",
     "-": "remove",
@@ -906,6 +1008,10 @@ export async function run() {
         e.preventDefault();
         c.snapOn = !c.snapOn;
         c.resnap(mods(e));
+      } else if (key === "j") {
+        // The browser would open its downloads.
+        e.preventDefault();
+        if (!e.repeat) c.join();
       }
       return redraw();
     }
@@ -953,6 +1059,7 @@ export async function run() {
     c.snapPaused = false;
     c.nudgeEnd();
     abandon();
+    c.cancel();
     redraw();
   };
   const onPageHide = () => {
@@ -997,6 +1104,10 @@ export async function run() {
       setTool(b.dataset.tool as Tool);
       redraw();
     };
+  act("rd-reverse", () => c.reverse());
+  act("rd-join", () => c.join());
+  act("rd-apply", () => c.finish());
+  act("rd-discard", () => c.cancel());
   act("rd-undo", () => c.undo());
   act("rd-redo", () => c.redo());
   act("rd-snap", () => {

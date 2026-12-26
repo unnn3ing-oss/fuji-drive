@@ -182,7 +182,9 @@ export function duplicate(doc: Doc, ids: string[]) {
         { ...next, paths: [...next.paths, { ...copy, anchors }] },
         "n",
       );
-      anchors.push({ ...a, id });
+      // A copy is free to be moved, whatever its original is.
+      const { locked: _, ...free } = a;
+      anchors.push({ ...free, id });
     }
     next = { ...next, paths: [...next.paths, { ...copy, anchors }] };
     made.push(copy.id);

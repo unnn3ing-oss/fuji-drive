@@ -192,6 +192,79 @@ export async function multiSelectTests(browser, url) {
   await e.context.close();
 }
 
+/** M4a: scissors, reverse, join and locked anchors, by pointer and keys. */
+export async function cutTests(browser, url) {
+  const e = await openEditor(browser, url),
+    { page } = e;
+  await e.key(`${MOD}+u`);
+  await e.import(
+    draft([
+      [0, 0],
+      [10, 0],
+      [20, 0],
+    ]),
+  );
+  await e.look(10, 0, 250);
+  const paths = async () => (await e.doc()).paths,
+    bar = page.locator("#rd-pending");
+  let steps = await e.steps();
+
+  // The preview outlives the click; Esc drops it, Enter makes one step.
+  await e.key("c");
+  await e.click([10, 0]);
+  assert(await bar.isVisible());
+  assert.equal((await e.shown()).paths.length, 2);
+  assert.equal((await paths()).length, 1);
+  assert.equal(await e.steps(), steps);
+  await e.key("Escape");
+  assert(!(await bar.isVisible()));
+  assert.equal((await e.shown()).paths.length, 1);
+  await e.click([5, 0]);
+  await e.key("Enter");
+  assert.equal((await paths()).length, 2);
+  assert.equal(await e.steps(), ++steps);
+
+  // Join the two cut ends again: the touching points become one.
+  await e.key("a");
+  await e.click([5, 0]);
+  assert.equal((await e.state()).anchors.length, 1, "the twins lie together");
+  await e.drag([4, -1], [6, 1]);
+  assert.equal((await e.state()).anchors.length, 2);
+  await e.key(`${MOD}+j`);
+  assert(await bar.isVisible());
+  await page.locator("#rd-apply").click();
+  await e.frame();
+  assert.equal((await paths()).length, 1);
+  assert.equal((await paths())[0].anchors.length, 4);
+  assert.equal(await e.steps(), ++steps);
+
+  // Reverse, shown first, from the button.
+  const first = (await paths())[0].anchors[0].id;
+  await e.click([0, 0]);
+  await page.locator("#rd-reverse").click();
+  await e.frame();
+  assert.equal((await paths())[0].anchors[0].id, first);
+  await e.key("Enter");
+  assert.equal((await paths())[0].anchors.at(-1).id, first);
+  assert.equal(await e.steps(), ++steps);
+
+  // A locked point is neither dragged nor deleted.
+  await e.click([20, 0]);
+  await page.locator('#rd-props [data-field="鎖定"]').check();
+  await e.frame();
+  assert.equal(await e.steps(), ++steps);
+  const held = await e.doc();
+  await e.drag([20, 0], [20, 5]);
+  await e.key("Delete");
+  await e.key("ArrowUp");
+  assert.deepEqual(await e.doc(), held);
+  assert.equal(await e.steps(), steps);
+  assert.match(await page.locator("#rd-message").textContent(), /鎖定/);
+
+  assert.deepEqual(e.errors, []);
+  await e.context.close();
+}
+
 /** M2: the tools and what the pointer and the keys do (I01-I04, I06). */
 export async function toolTests(browser, url) {
   const e = await openEditor(browser, url),
@@ -1213,6 +1286,7 @@ export async function anchorTest(browser, url) {
   await penBendTests(browser, url);
   await multiSelectTests(browser, url);
   await keepTests(browser, url);
+  await cutTests(browser, url);
   await gameTest(browser, url);
   console.log("road anchor editor ok");
 }

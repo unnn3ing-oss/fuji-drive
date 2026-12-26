@@ -606,4 +606,279 @@ for (const [where, spoil] of [
   );
 }
 
+// --- M4a: scissors, reverse, join, locked anchors ---------------------------
+const X = await import("../src/anchor/cut.ts");
+{
+  /** Points along every segment of a path. */
+  const trace = (path, per = 100) => {
+    const out = [];
+    for (let i = 0; i < M.segments(path); i++) {
+      const c = G.controls(...M.ends(path, i));
+      for (let k = 0; k <= per; k++) out.push(G.pointAt(c, k / per));
+    }
+    return out;
+  };
+  /** Every point of the first lies on the second. */
+  const lies = (on, path) => {
+    for (const q of on) {
+      let d = Infinity;
+      for (let i = 0; i < M.segments(path); i++)
+        d = Math.min(d, G.nearest(G.controls(...M.ends(path, i)), q, 1e-4).d);
+      assert(d < 1e-6, `${q} is ${d} off`);
+    }
+  };
+  const same = (d, pieces, old) => {
+    M.validate(d);
+    for (const piece of pieces) lies(trace(piece, 20), old);
+  };
+  const open = () =>
+    doc([
+      A("a", [0, 0], "broken", null, [0, 8]),
+      A("b", [20, 0], "smooth", [-6, 0], [6, 0]),
+      A("c", [40, 0], "broken", [0, 8], null),
+    ]);
+
+  // Cutting on the curve: two open paths, the same shape, ids of their own.
+  let r = X.cut(open(), { path: "p1", seg: 0, t: 0.4 });
+  assert.equal(r.error, undefined);
+  assert.equal(r.doc.paths.length, 2);
+  assert.equal(r.doc.paths[0].id, "p1");
+  const [left, right] = r.doc.paths;
+  same(r.doc, [left, right], open().paths[0]);
+  vec(left.anchors.at(-1).p, right.anchors[0].p);
+  assert.notEqual(left.anchors.at(-1).id, right.anchors[0].id);
+  assert.equal(left.anchors.at(-1).out, null);
+  assert.equal(right.anchors[0].in, null);
+  // Cutting at a point in the middle.
+  r = X.cut(open(), { anchor: "b" });
+  assert.deepEqual(
+    r.doc.paths.map((p) => p.anchors.length),
+    [2, 2],
+  );
+  same(r.doc, r.doc.paths, open().paths[0]);
+  // The ends of an open path are not cut.
+  const was = open();
+  for (const id of ["a", "c"]) {
+    r = X.cut(was, { anchor: id });
+    assert(r.error && r.doc === was);
+  }
+  // A closed path is opened where it is cut.
+  const loop = () =>
+    doc([A("a", [0, 0]), A("b", [10, 0]), A("c", [5, 8])], true);
+  r = X.cut(loop(), { anchor: "b" });
+  assert.equal(r.doc.paths.length, 1);
+  assert.equal(r.doc.paths[0].closed, false);
+  assert.deepEqual(
+    r.doc.paths[0].anchors.map((a) => a.p),
+    [
+      [10, 0],
+      [5, 8],
+      [0, 0],
+      [10, 0],
+    ],
+  );
+  M.validate(r.doc);
+  // Automatic anchors are held as they stand, so the shape does not move.
+  const round = auto(
+    [
+      [0, 0],
+      [10, 4],
+      [20, 0],
+      [30, 7],
+    ],
+    false,
+  );
+  for (const at of [{ anchor: "n1" }, { path: "p1", seg: 1, t: 0.3 }]) {
+    r = X.cut(round, at);
+    assert.equal(r.error, undefined);
+    same(r.doc, r.doc.paths, round.paths[0]);
+  }
+  r = X.cut(auto([[0, 0], [10, 0], [10, 10], [0, 10]], true), { anchor: "n0" });
+  M.validate(r.doc);
+
+  // Reversing: order and sides swap, the vectors are not negated.
+  const back = X.reverse(open(), ["p1"]).doc;
+  assert.deepEqual(
+    back.paths[0].anchors.map((a) => a.id),
+    ["c", "b", "a"],
+  );
+  assert.deepEqual(back.paths[0].anchors[1].in, [6, 0]);
+  assert.deepEqual(back.paths[0].anchors[1].out, [-6, 0]);
+  M.validate(back);
+  assert.deepEqual(X.reverse(back, ["p1"]).doc, open());
+  M.validate(X.reverse(round, ["p1"]).doc);
+  // Data whose direction cannot be carried over stops it.
+  const oneWay = open();
+  oneWay.paths[0].oneway = true;
+  r = X.reverse(oneWay, ["p1"]);
+  assert(r.error && r.doc === oneWay);
+
+  // Joining two open ends.
+  const path = (id, anchors) => ({ id, closed: false, anchors });
+  const pair = (from, to) => ({
+    ...M.empty(),
+    paths: [
+      path("p1", [
+        A("a", [0, 0], "broken", null, [3, 3]),
+        A("b", [10, 0], "broken", [-3, 3], null),
+      ]),
+      path("p2", [
+        A("c", from, "broken", null, [3, -3]),
+        A("d", to, "broken", [-3, -3], null),
+      ]),
+    ],
+  });
+  // Within a millimetre the two points become one, keeping both handles.
+  r = X.join(pair([10.0005, 0], [20, 0]), "b", "c");
+  assert.equal(r.doc.paths.length, 1);
+  assert.equal(r.doc.paths[0].anchors.length, 3);
+  assert.deepEqual(r.doc.paths[0].anchors[1].in, [-3, 3]);
+  assert.deepEqual(r.doc.paths[0].anchors[1].out, [3, -3]);
+  M.validate(r.doc);
+  // Apart, a straight line is laid between them.
+  r = X.join(pair([14, 0], [20, 0]), "c", "b");
+  assert.deepEqual(
+    r.doc.paths[0].anchors.map((a) => a.id),
+    ["a", "b", "c", "d"],
+  );
+  assert.equal(r.doc.paths[0].anchors[1].out, null);
+  assert.equal(r.doc.paths[0].anchors[2].in, null);
+  M.validate(r.doc);
+  // Two ends, or two starts, are joined by turning the later path round.
+  r = X.join(pair([20, 0], [14, 0]), "b", "d");
+  assert.deepEqual(
+    r.doc.paths[0].anchors.map((a) => a.id),
+    ["a", "b", "d", "c"],
+  );
+  M.validate(r.doc);
+  r = X.join(pair([-14, 0], [-20, 0]), "a", "c");
+  assert.deepEqual(
+    r.doc.paths[0].anchors.map((a) => a.id),
+    ["d", "c", "a", "b"],
+  );
+  M.validate(r.doc);
+  // The two ends of one path close it.
+  r = X.join(open(), "c", "a");
+  assert.equal(r.doc.paths[0].closed, true);
+  assert.equal(r.doc.paths[0].anchors.length, 3);
+  M.validate(r.doc);
+  for (const [d, x, y] of [
+    [open(), "a", "b"],
+    [open(), "a", "a"],
+    [doc([A("a", [0, 0]), A("b", [10, 0])]), "a", "b"],
+  ]) {
+    r = X.join(d, x, y);
+    assert(r.error && r.doc === d, `${x} ${y}`);
+  }
+
+  // Locked anchors: not moved, deleted, reshaped or re-handled.
+  assert.throws(
+    () => M.validate(doc([{ ...A("a", [0, 0]), locked: 1 }, A("b", [1, 0])])),
+    /locked/,
+  );
+  const held = () => X.setLock(open(), ["b"], true);
+  M.validate(held());
+  assert.equal(at(held(), "b").locked, true);
+  assert.equal("locked" in at(X.setLock(held(), ["b"], false), "b"), false);
+  // Locking holds an automatic anchor as it stands, clear of its neighbours.
+  const fixed = X.setLock(round, ["n1"], true);
+  assert.equal(at(fixed, "n1").mode, "smooth");
+  assert.deepEqual(at(fixed, "n1").in, at(round, "n1").in);
+  M.validate(O.moveAnchors(fixed, ["n0"], [0, 3]));
+  for (const [why, act] of [
+    ["moved", (c) => c.shift(["b"], [1, 0])],
+    ["moved with others", (c) => c.shift(["a", "b"], [1, 0])],
+    ["deleted", (c) => c.deleteAnchors(["b"])],
+    ["handle", (c) => c.setHandle("b", "out", [1, 1])],
+    ["mode", (c) => c.setMode(["b"], "corner")],
+    ["path removed", (c) => c.commit(O.removePaths(c.state.doc, ["p1"]))],
+  ]) {
+    const c = controller(held(), "direct"),
+      d = c.state.doc;
+    act(c);
+    assert.equal(c.state.doc, d, why);
+    assert(c.error && /鎖定/.test(c.message), why);
+  }
+  // Dragging it shows nothing moving either.
+  {
+    const c = controller(held(), "direct");
+    c.down(c.screen([20, 0]), none);
+    c.move(c.screen([22, 3]), none);
+    assert.deepEqual(c.doc, held());
+    c.up(c.screen([22, 3]), none);
+    assert.deepEqual(c.state.doc, held());
+    assert.equal(c.history.past.length, 0);
+  }
+  // A held arrow key does not walk it either.
+  {
+    const c = controller(held(), "direct");
+    c.history.now = { ...c.state, anchors: ["b"] };
+    c.nudge([0.1, 0], false);
+    c.nudge([0.1, 0], true);
+    assert.deepEqual(c.state.doc, held());
+  }
+  // Splitting beside it keeps the shape, so it is allowed; a copy is free.
+  {
+    const c = controller(held(), "insert");
+    c.down(c.screen(G.pointAt(cubic(held(), 0), 0.5)), none);
+    c.up(c.cursor, none);
+    assert.equal(c.state.doc.paths[0].anchors.length, 4, c.message);
+    assert.equal(at(c.state.doc, "b").locked, true);
+    const copy = O.duplicate(held(), ["p1"]).doc.paths[1];
+    assert(copy.anchors.every((a) => !a.locked));
+  }
+  assert.match(X.cut(held(), { anchor: "b" }).error, /鎖定/);
+
+  // A preview changes nothing until it is taken up, and then is one step.
+  {
+    const c = controller(open(), "direct"),
+      d = c.state.doc;
+    const ask = () => c.propose(X.reverse(c.state.doc, ["p1"]), "反轉");
+    ask();
+    assert.equal(c.state.doc, d);
+    assert.equal(c.doc.paths[0].anchors[0].id, "c");
+    assert.equal(c.history.past.length, 0);
+    for (const drop of [
+      () => c.escape(),
+      () => c.undo(),
+      () => c.setTool("pen"),
+      () => c.cancel(),
+    ]) {
+      c.setTool("direct");
+      ask();
+      drop();
+      assert.equal(c.pending, null);
+      assert.equal(c.doc, d);
+    }
+    ask();
+    c.finish();
+    assert.equal(c.pending, null);
+    assert.equal(c.doc.paths[0].anchors[0].id, "c");
+    assert.equal(c.history.past.length, 1);
+    c.undo();
+    assert.deepEqual(c.state.doc, d);
+  }
+  // The scissors: a press shows the cut, Enter makes it.
+  {
+    const c = controller(open(), "scissors");
+    c.down(c.screen([20, 0]), none);
+    c.up(c.cursor, none);
+    assert.equal(c.state.doc.paths.length, 1);
+    assert.equal(c.doc.paths.length, 2);
+    c.finish();
+    assert.equal(c.state.doc.paths.length, 2);
+    assert.equal(c.history.past.length, 1);
+  }
+  // Join asks for exactly two chosen points.
+  {
+    const c = controller(open(), "direct");
+    c.join();
+    assert(c.error && !c.pending);
+    c.history.now = { ...c.state, anchors: ["a", "c"] };
+    c.join();
+    assert.equal(c.doc.paths[0].closed, true);
+    assert.equal(c.state.doc.paths[0].closed, false);
+  }
+}
+
 console.log("road anchors ok", { "largest split deviation (m)": worst });
