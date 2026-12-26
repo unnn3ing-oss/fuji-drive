@@ -1117,7 +1117,7 @@ export async function run() {
     if (e.key === " ") c.space = false;
     else if (e.key.toLowerCase() === "s" && c.snapPaused) {
       c.snapPaused = false;
-      if (c.drag) c.resnap(mods(e));
+      c.resnap(mods(e));
     } else if (e.key in ARROWS) c.nudgeEnd();
     else if (e.key === "Shift" || e.key === "Alt") {
       if (c.drag) e.preventDefault();

@@ -1552,4 +1552,83 @@ const S = await import("../src/anchor/shape.ts");
   c.cancel();
 }
 
+// --- M4c, found by review ----------------------------------------------------
+{
+  const line = () => doc([A("a", [0, 0]), A("b", [10, 0])]);
+  const pen = (d) => {
+    const c = controller(d, "pen");
+    c.snapOn = true;
+    c.grid = false;
+    c.history.now = {
+      ...c.state,
+      pen: { path: "p1", atStart: false, pending: null },
+    };
+    return c;
+  };
+  // A held guide goes with the point it came from.
+  const click = (c, p) => {
+    c.move(c.screen(p), none);
+    c.down(c.screen(p), none);
+    c.up(c.screen(p), none);
+  };
+  const c = pen(line());
+  click(c, [20, 10]);
+  c.move(c.screen([25, 15.3]), none);
+  assert.equal(c.snap?.kind, "extension");
+  c.undo();
+  assert.equal(c.snap, null, "undo keeps the guide");
+  for (const act of [(c) => c.remove(), (c) => c.nudge([0, 1], false)]) {
+    const d = pen(line());
+    click(d, [20, 10]);
+    d.move(d.screen([25, 15.3]), none);
+    act(d);
+    assert.equal(d.snap, null);
+  }
+  // Beside an automatic anchor the line will not be straight: nothing that
+  // says so is offered.
+  const bent = () =>
+    auto([
+      [0, 0],
+      [10, 0],
+      [20, 5],
+    ]);
+  const d = pen(bent());
+  d.move(d.screen([28, 10.2]), none);
+  assert(!["parallel", "square"].includes(d.snap?.kind), d.snap?.kind);
+  assert.notEqual(d.snap?.kind, "tangent");
+  const drag = controller(bent(), "direct");
+  drag.snapOn = true;
+  drag.grid = false;
+  drag.down(drag.screen([20, 5]), none);
+  for (const p of [
+    [18, 9],
+    [10.2, 9],
+    [18, 0.2],
+  ]) {
+    drag.move(drag.screen(p), none);
+    assert(
+      !["parallel", "square", "tangent"].includes(drag.snap?.kind),
+      `${drag.snap?.kind} at ${p}`,
+    );
+  }
+  drag.cancel();
+  // A line from a point far off the screen is not offered.
+  const far = findSnap(line(), [200, 0.2], {
+    scale: 10,
+    grid: false,
+    moving: new Set(),
+    origin: null,
+    held: null,
+    guides: true,
+  });
+  assert.notEqual(far?.kind, "extension");
+  // Shift pressed, or a pause let go, is seen before the click.
+  const e = pen(line());
+  e.guides = false;
+  e.move(e.screen([20, 1]), none);
+  e.modifiers({ shift: true, alt: false });
+  e.cursor = e.screen([20, 1]);
+  near(e.snap?.p[1] ?? 0, 0);
+}
+
 console.log("road anchors ok", { "largest split deviation (m)": worst });

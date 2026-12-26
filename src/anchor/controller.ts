@@ -179,6 +179,7 @@ export class Controller {
     this.preview = null;
     this.drop();
     this.nudging = false;
+    if (doc !== this.state.doc) this.snap = null;
     if (doc === this.state.doc) {
       this.choose(values);
       return true;
@@ -292,8 +293,12 @@ export class Controller {
 
   /** Where the pen's next segment would run from. */
   private penFrom() {
-    const end = this.penEnd();
-    return end ? [{ p: end.p, straight: !end.handle }] : [];
+    const end = this.penEnd(),
+      on = this.penPath();
+    // An automatic end is bent anew by the point added after it.
+    const auto =
+      on && on.path.anchors.at(on.pen.atStart ? 0 : -1)!.mode === "auto";
+    return end ? [{ p: end.p, straight: !end.handle && !auto }] : [];
   }
   /** The anchors beside one being moved, which stay where they are. */
   private beside(base: M.Doc, id: string, moving: Set<string>) {
@@ -308,7 +313,8 @@ export class Controller {
       return [
         {
           p: a.p,
-          straight: !anchor[side] && (!theirs || a.mode === "auto"),
+          // An automatic neighbour will take handles whatever it has now.
+          straight: !anchor[side] && !theirs && a.mode !== "auto",
         },
       ];
     });
@@ -849,6 +855,8 @@ export class Controller {
   /** Shift or Alt went down or up during a drag. */
   modifiers(mods: Mods) {
     if (this.drag?.moved) this.apply(this.drag.last, mods);
+    // With nothing held down, the pen shows where a press would now land.
+    else if (!this.drag && this.tool === "pen") this.move(this.cursor, mods);
   }
   /** Snapping was paused or switched during a drag. */
   resnap(mods: Mods) {
@@ -973,6 +981,7 @@ export class Controller {
     }
     this.history = move(this.history);
     this.hover = {};
+    this.snap = null;
     if (this.tool !== "pen" && this.state.pen) this.choose({ pen: null });
     this.say("");
   }
@@ -1028,6 +1037,7 @@ export class Controller {
       const why = O.fault(doc) ?? X.lockFault(this.state.doc, doc);
       if (why) return this.say(`無法套用。${why}`, true);
       this.choose({ doc });
+      this.snap = null;
       this.history = { ...this.history, next: [] };
     } else if (this.commit(doc)) this.nudging = true;
   }

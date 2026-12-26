@@ -680,6 +680,14 @@ export function offset(doc: Doc, pathIds: string[], d: number): Result {
   if (!chosen.length) return no(doc, "請先選取要偏移的路徑");
   let next = doc;
   const ids: string[] = [];
+  // One look at what is taken, so that naming thousands stays quick.
+  const taken = new Set(M.anchorsOf(doc).map((a) => a.id));
+  let number = 0;
+  const free = () => {
+    do number++;
+    while (taken.has(`n${number}`));
+    return `n${number}`;
+  };
   for (const path of chosen) {
     const made = offsetPath(path, d);
     if (typeof made === "string") return no(doc, made);
@@ -705,10 +713,7 @@ export function offset(doc: Doc, pathIds: string[], d: number): Result {
           : out && back && len(add(unit(out)!, unit(back)!)) <= 1e-6
             ? "smooth"
             : "broken";
-      const id = M.freeId(
-        { ...next, paths: [...next.paths, copy] },
-        "n",
-      );
+      const id = free();
       copy.anchors.push({ id, p, in: back, out, mode });
       ids.push(id);
     }
