@@ -61,6 +61,11 @@ export async function run() {
       <button id="rd-sample" title="載入測試彎道">重設範例</button>
       <label class="file" title="匯入 JSON 草稿">匯入 JSON<input id="rd-import" type="file" accept=".json,application/json" /></label>
       <button id="rd-export" title="下載 JSON 草稿">匯出 JSON</button>
+      ${
+        import.meta.env.DEV
+          ? '<button id="rd-commit" title="寫入專案檔 src/road-data/road-anchors.json（遊戲不會讀取），並只 commit 這個檔案；不推送">存檔＋本機 commit</button>'
+          : ""
+      }
     </span>
     <span class="group">
       <span><button id="rd-undo">復原</button></span>
@@ -103,6 +108,11 @@ export async function run() {
       <p>快捷鍵只在畫布取得焦點時有效。空白鍵拖曳平移，滾輪以游標為中心縮放。方向鍵移動 0.1 m（Shift 1 m）。${MOD}+Z 復原，Shift+${MOD}+Z 重做。Esc 取消拖曳、結束鋼筆、清除選取。拖曳時按 Shift 限制 45°，Option／Alt 解除把手連動。</p>
       <p>鋼筆：拖曲線可直接彎曲（正在畫的路徑不會中斷），點一下曲線插入錨點；太靠近端點時請改拖端點。</p>
       <p>${EXPLAIN}</p>
+      ${
+        import.meta.env.DEV
+          ? "<p>「存檔＋本機 commit」寫入 src/road-data/road-anchors.json（遊戲不會讀取），只 commit 這個檔案，不推送。開啟時：沒有本機暫存或內容相同就載入專案檔；專案檔較新也載入專案檔，舊暫存收在「保留的暫存」；暫存較新則先問你。</p>"
+          : ""
+      }
     </section>
   </aside>
   <footer>
@@ -445,6 +455,8 @@ export async function run() {
     /** A stored draft that could neither be read nor set aside: until it has
      * been downloaded, nothing is written over it. */
     held: string | null = null,
+    /** What the project's file is known to hold, under the dev server. */
+    onDisk: string | undefined,
     text: { doc: M.Doc; value: string } | undefined;
   const textOf = (doc: M.Doc) =>
     text?.doc === doc
@@ -465,7 +477,11 @@ export async function run() {
       return;
     }
     try {
-      M.saveDraft(localStorage, { doc: c.state.doc, exported });
+      M.saveDraft(localStorage, {
+        doc: c.state.doc,
+        exported,
+        at: Date.now(),
+      });
       saving = `本機已暫存 ${new Date().toLocaleTimeString("zh-TW", { hour12: false })}`;
       $("rd-download").hidden = true;
     } catch (e: any) {
@@ -740,11 +756,13 @@ export async function run() {
     $("rd-full").textContent = `${Math.round((c.view.scale / FULL) * 100)}%`;
     const status = $<HTMLElement>("rd-status"),
       words = [
-        !c.state.doc.paths.length && !unexported()
-          ? "空白草稿"
-          : unexported()
-            ? "● 未匯出"
-            : "已匯出",
+        textOf(c.state.doc) === onDisk
+          ? "與專案檔相同"
+          : !c.state.doc.paths.length && !unexported()
+            ? "空白草稿"
+            : unexported()
+              ? "● 未匯出"
+              : "已匯出",
         saving,
       ].filter(Boolean);
     status.textContent = words.join("　");
@@ -1189,20 +1207,56 @@ export async function run() {
     listKept();
   }
 
-  const last = M.readDraft(storage);
-  if (last.error) {
-    c.say(`上次的暫存無法使用（${last.error}），沒有載入；可在右側下載`, true);
-    const text = raw(M.DRAFT_KEY)!;
-    if (!setAside("unreadable", text)) held = text;
+  type Project = { doc: M.Doc; text: string; modified: number };
+  /** Takes up a stored or project draft as the starting point. */
+  function begin(value: M.Saved, words: string) {
+    use(value);
+    // What was just read need not be written back, nor undone.
+    c.history = { ...c.history, past: [] };
+    savedDoc = c.state.doc;
+    savedExported = exported;
+    saving = words;
   }
-  if (last.saved?.doc.paths.length) {
+  /** Which to start from: the draft kept in this browser, or the project's
+   * saved file where there is one. Whatever is passed over is kept. */
+  function start(project: Project | null) {
+    const fromFile = () =>
+      project &&
+      begin({ doc: project.doc, exported: project.text }, "已載入專案檔");
+    const last = M.readDraft(storage);
+    if (last.error) {
+      c.say(
+        `上次的暫存無法使用（${last.error}），沒有載入；可在右側下載`,
+        true,
+      );
+      const text = raw(M.DRAFT_KEY)!;
+      if (!setAside("unreadable", text)) held = text;
+    }
+    const draft = last.saved?.doc.paths.length ? last.saved : null;
+    if (
+      !draft ||
+      (project && M.serialise(draft.doc) === M.serialise(project.doc))
+    )
+      fromFile();
+    else if (
+      project &&
+      draft.at !== undefined &&
+      draft.at < project.modified &&
+      setAside("skipped", raw(M.DRAFT_KEY)!)
+    ) {
+      fromFile();
+      c.say("專案檔比本機暫存新，已載入專案檔；舊暫存收在右側「保留的暫存」");
+    } else ask(draft, project ? fromFile : null);
+    listKept();
+  }
+  function ask(draft: M.Saved, fromFile: (() => void) | null) {
     deciding = true;
     c.say(WAIT);
     const box = $<HTMLElement>("rd-restore");
     box.hidden = false;
-    box.innerHTML = `<h3>上次的暫存</h3><p></p><button id="rd-resume">恢復</button><button id="rd-skip">略過</button><button id="rd-restore-download">下載</button>`;
+    box.innerHTML = `<h3>上次的暫存</h3><p></p><button id="rd-resume">恢復</button><button id="rd-skip">${fromFile ? "用專案檔" : "略過"}</button><button id="rd-restore-download">下載</button>`;
     box.querySelector("p")!.textContent =
-      `找到 ${last.saved.doc.paths.length} 條路徑、${M.anchorsOf(last.saved.doc).length} 個錨點。要接著編輯嗎？`;
+      `${fromFile ? "本機暫存比專案檔新，內容不同。" : ""}找到 ${draft.doc.paths.length} 條路徑、${M.anchorsOf(draft.doc).length} 個錨點。要接著編輯嗎？`;
     const done = () => {
       deciding = false;
       box.hidden = true;
@@ -1212,12 +1266,7 @@ export async function run() {
     };
     $("rd-resume").onclick = () => {
       done();
-      use(last.saved!);
-      // What was just read need not be written back.
-      c.history = { ...c.history, past: [] };
-      savedDoc = c.state.doc;
-      savedExported = exported;
-      saving = "已恢復上次暫存";
+      begin(draft, "已恢復上次暫存");
     };
     $("rd-skip").onclick = () => {
       // Passed over only once it is kept somewhere the next save cannot reach.
@@ -1226,13 +1275,46 @@ export async function run() {
         return redraw();
       }
       done();
+      fromFile?.();
       listKept();
     };
     $("rd-restore-download").onclick = () => {
       save(raw(M.DRAFT_KEY)!, "road-anchors-kept.json");
     };
   }
-  listKept();
+  if (import.meta.env.DEV) {
+    // Nothing is drawn before it is known what there is to start from.
+    deciding = true;
+    c.say("載入專案檔…");
+    import("../savecommit").then(async ({ loadProject, saveAndCommit }) => {
+      let project: Project | null = null,
+        problem = "";
+      try {
+        const got = await loadProject();
+        if (got.text !== null) {
+          const doc = M.parse(got.text);
+          onDisk = M.serialise(doc);
+          project = { doc, text: onDisk, modified: got.modified! };
+        }
+      } catch (e: any) {
+        problem = `專案檔無法讀取：${e.message}`;
+      }
+      deciding = false;
+      c.say("");
+      start(project);
+      if (problem) c.say(problem, true);
+      redraw();
+      act("rd-commit", async () => {
+        const doc = c.state.doc,
+          result = await saveAndCommit("anchors", doc);
+        canvas.focus({ preventScroll: true });
+        if (!result?.saved) return;
+        exported = onDisk = textOf(doc);
+        c.say(result.message, !result.committed);
+        redraw();
+      });
+    });
+  } else start(null);
 
   c.size = size();
   redraw();

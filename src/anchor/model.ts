@@ -285,7 +285,8 @@ export function parse(text: string): Doc {
 export const DRAFT_KEY = "fuji-drive:road-anchors:v1:world-ring";
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 /** `exported` is the text last written out as a file, to tell the two apart. */
-export type Saved = { doc: Doc; exported: string };
+/** `at` is when it was stored, to tell it from a newer project file. */
+export type Saved = { doc: Doc; exported: string; at?: number };
 export const saveDraft = (storage: Store, value: Saved, key = DRAFT_KEY) =>
   storage.setItem(key, JSON.stringify(value));
 /** The stored draft: nothing, the draft, or why it cannot be used. */
@@ -298,7 +299,11 @@ export function readDraft(
     if (!text) return {};
     const value = JSON.parse(text);
     return {
-      saved: { doc: validate(value.doc), exported: String(value.exported) },
+      saved: {
+        doc: validate(value.doc),
+        exported: String(value.exported),
+        ...(Number.isFinite(value.at) ? { at: value.at } : {}),
+      },
     };
   } catch (e: any) {
     return { error: e.message };

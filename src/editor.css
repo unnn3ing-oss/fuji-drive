@@ -220,3 +220,49 @@
   color: white;
   border-color: #ffffff30;
 }
+#sc-dialog {
+  width: min(520px, 90vw);
+  color: white;
+  background: #132b3f;
+  border: 1px solid #ffffff40;
+  border-radius: 10px;
+  font: 14px system-ui;
+  line-height: 1.5;
+}
+#sc-dialog h3,
+#sc-dialog label {
+  font-size: 14px;
+  letter-spacing: normal;
+}
+#sc-dialog::backdrop {
+  background: #0009;
+}
+#sc-dialog dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+}
+#sc-dialog dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+#sc-dialog input {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+}
+#sc-dialog button,
+#sc-dialog input {
+  font: inherit;
+  color: white;
+  background: #1d3b55;
+  border: 1px solid #ffffff30;
+  border-radius: 6px;
+  padding: 4px 10px;
+}
+#sc-dialog button:disabled {
+  opacity: 0.4;
+}
+#sc-warn {
+  color: #ffd24a;
+}

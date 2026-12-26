@@ -110,7 +110,7 @@ export async function run() {
       <h3>儲存</h3>
       <button id="ed-save">瀏覽器暫存</button>
       <button id="ed-discard">丟棄暫存</button>
-      ${import.meta.env.DEV ? '<button id="ed-write">寫回專案檔</button>' : ""}
+      ${import.meta.env.DEV ? '<button id="ed-write">寫回專案檔</button><button id="ed-commit" title="寫回 src/road-data/north-paint.json 並只 commit 這個檔案；不推送">存檔＋本機 commit</button>' : ""}
       <button id="ed-export">匯出 JSON</button>
       <label class="file">匯入 JSON<input id="ed-import" type="file" accept=".json,application/json" /></label>
       <p>暫存只存在這台裝置的這個瀏覽器，遊戲重新整理後套用。${
@@ -769,7 +769,8 @@ export async function run() {
 
   window.onkeydown = (e) => {
     const field = (e.target as HTMLElement).matches("input,select,textarea");
-    if (field) return;
+    // Nor while a question is open over the drawing.
+    if (field || document.querySelector("dialog[open]")) return;
     const key = e.key.toLowerCase();
     if ((e.ctrlKey || e.metaKey) && (key === "z" || key === "y")) {
       e.preventDefault();
@@ -989,7 +990,20 @@ export async function run() {
     }
     status();
   };
-  if (import.meta.env.DEV) button("ed-write", writeBack);
+  if (import.meta.env.DEV) {
+    button("ed-write", writeBack);
+    button("ed-commit", async () => {
+      const data = history.now;
+      const { saveAndCommit } = await import("./savecommit");
+      const result = await saveAndCommit("paint", data);
+      if (!result?.saved) return;
+      P.clearDraft(localStorage);
+      hasDraft = false;
+      fileData = saved = data;
+      say(result.message);
+      status();
+    });
+  }
   button("ed-export", () => {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(
