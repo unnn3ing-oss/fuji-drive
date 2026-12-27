@@ -423,12 +423,72 @@ export async function curveTests(browser, url, shot) {
   assert.equal((await mine()).length, 2);
   if (shot) await page.screenshot({ path: `${shot}/editor-curves.png` });
 
+  // Found by review. A chosen curve is dragged and deleted whole.
+  await page.keyboard.press("Escape");
+  await page.locator('[data-tool="select"]').click();
+  let lines = await mine();
+  const on = lines[0].points[0];
+  await click(on);
+  assert.deepEqual(await chosen(), [lines[0].id]);
+  await drag(on, [on[0] - 6, on[1]]);
+  assert(Math.abs((await mine())[0].points[0][0] - (on[0] - 6)) < 0.3);
+  await page.keyboard.press("Delete");
+  assert.equal((await mine()).length, 1);
+  await page.keyboard.press("Control+z");
+  await page.keyboard.press("Control+z");
+  assert.equal((await mine()).length, 2);
+  // Points chosen with the anchors are let go with the other tools.
+  await page.keyboard.press("a");
+  await click((await mine())[0].curve.anchors[0].p);
+  await page.locator('[data-tool="select"]').click();
+  await click((await mine())[1].points[0]);
+  await page.keyboard.press("a");
+  assert.equal((await anchors()).length, 0);
+  await page.keyboard.press("Delete");
+  assert.equal((await mine())[0].curve.anchors.length, 3);
+  // Undone while drawing, the pen goes on with the end's own handle.
+  const [U, V] = [X - 20, Z - 28];
+  await page.keyboard.press("p");
+  await drag([U, V], [U, V + 6]);
+  await drag([U + 12, V], [U + 12, V - 6]);
+  await drag([U + 24, V], [U + 32, V]);
+  await page.keyboard.press("Control+z");
+  await click([U + 24, V + 10]);
+  await page.keyboard.press("Enter");
+  const bent = (await mine()).at(-1).curve.anchors;
+  assert.equal(bent.length, 3);
+  assert(Math.abs(bent[1].out[1] + 6) < 0.3 && Math.abs(bent[1].out[0]) < 0.3,
+    JSON.stringify(bent[1]));
+  // The scissors cut where they are put.
+  const before = (await mine()).length;
+  await page.keyboard.press("c");
+  await click(bent[1].p);
+  assert.equal((await mine()).length, before + 1, "cut at once");
+  await page.keyboard.press("Control+z");
+  assert.equal((await mine()).length, before);
+  // A held arrow is one step; Escape leaves the anchor tools.
+  await page.keyboard.press("a");
+  await click([U, V]);
+  const steps = () => page.evaluate(() => window.__editor.steps());
+  const n = await steps();
+  for (let i = 0; i < 4; i++) await page.keyboard.down("ArrowRight");
+  await page.keyboard.up("ArrowRight");
+  assert.equal(await steps(), n + 1);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  assert.equal(
+    await page.locator('[data-tool="select"]').getAttribute("class"),
+    "on",
+  );
+  await page.keyboard.press("Control+z");
+  await page.keyboard.press("Control+z");
+
   // Saved in the browser, the game opens with them.
   await page.locator("#ed-save").click();
   const stored = await page.evaluate(() =>
     JSON.parse(localStorage.getItem("fuji-paint-draft")),
   );
-  assert.equal(stored.lines.filter((l) => l.curve).length, 2);
+  assert(stored.lines.filter((l) => l.curve).length >= 2);
   const game = await context.newPage();
   game.on("pageerror", (e) => errors.push(e.message));
   await game.goto(url + "?autostart");

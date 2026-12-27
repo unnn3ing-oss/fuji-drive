@@ -70,6 +70,17 @@ export type PaintData = {
 export type Item = Line | Shape | Text | Hatch;
 const COLLECTIONS = ["lines", "shapes", "texts", "hatches"] as const;
 
+/** Where the file's own markings lie: the north junction and Route 137. */
+const AREA = { x0: 1400, z0: 250, x1: 1960, z1: 760 };
+/** Whether an item goes in the layer of its own (addedpaint.ts): drawn anew,
+ * or taken out of the area the built-in paint can be laid in. */
+export function drawnApart(item: any): boolean {
+  if (item.added) return true;
+  const places: P[] = item.points ?? item.outline ?? [item.at];
+  return places.some(
+    ([x, z]) => x < AREA.x0 || x > AREA.x1 || z < AREA.z0 || z > AREA.z1,
+  );
+}
 /** The map box everything must lie in: all of the game's map. */
 export const BOUNDS = { x0: -7000, z0: -3100, x1: 4200, z1: 4000 };
 
@@ -77,6 +88,7 @@ export const BOUNDS = { x0: -7000, z0: -3100, x1: 4200, z1: 4000 };
 
 const mm = (v: number) => Math.round(v * 1000) / 1000;
 const point = ([x, z]: P): P => [mm(x), mm(z)];
+const fine = (v: number) => Math.round(v * 1e9) / 1e9;
 
 function fail(what: string): never {
   throw new Error(`標線資料有誤：${what}`);
@@ -280,11 +292,14 @@ export function setCurves(
       : [];
   });
   let next = { ...data, lines };
-  /** The look of the line a new path was cut from: one sharing a place. */
+  /** The look of the line a new path was cut from: one still there that
+   * shares a place with it. */
   const parent = (path: A.Path): Look | undefined => {
     const places = new Set(path.anchors.map((a) => `${point(a.p)}`));
-    const from = data.lines.find((l) =>
-      l.curve?.anchors.some((a) => places.has(`${point(a.p)}`)),
+    const from = data.lines.find(
+      (l) =>
+        paths.some((other) => other.id === l.id) &&
+        l.curve?.anchors.some((a) => places.has(`${point(a.p)}`)),
     );
     return (
       from && {
@@ -464,7 +479,8 @@ function moved(item: any, move: (p: P) => P) {
             if (!h) return null;
             const to = move([a.p[0] + h[0], a.p[1] + h[1]]),
               at = move(a.p);
-            return point([to[0] - at[0], to[1] - at[1]]);
+            // Finer than places: the two sides must stay in one line.
+            return [fine(to[0] - at[0]), fine(to[1] - at[1])] as P;
           };
         return { ...a, p, in: handle(a.in), out: handle(a.out) };
       }),

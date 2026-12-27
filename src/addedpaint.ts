@@ -6,7 +6,7 @@ import * as T from "three/webgpu";
 import { junctionAreas, nearRoad, southHeight } from "./junction";
 import { inPolygon, type Path } from "./network";
 import { buildPaint, orangeCover } from "./paintdraw";
-import type { PaintData, Text } from "./paintdata";
+import { drawnApart, type PaintData, type Text } from "./paintdata";
 import { pavingHeight } from "./interchange";
 import { top } from "./oisaka";
 
@@ -49,10 +49,10 @@ export function paintHeight(
 /** The added items alone, as the file has them. */
 export const added = (data: PaintData): PaintData => ({
   ...data,
-  lines: data.lines.filter((l) => l.added),
-  shapes: data.shapes.filter((s) => s.added),
-  texts: data.texts.filter((t) => t.added),
-  hatches: data.hatches.filter((h) => h.added),
+  lines: data.lines.filter(drawnApart),
+  shapes: data.shapes.filter(drawnApart),
+  texts: data.texts.filter(drawnApart),
+  hatches: data.hatches.filter(drawnApart),
 });
 
 /** The lines, shapes and hatching as one geometry, and each character as a
@@ -73,5 +73,9 @@ export function addedGeometry(data: PaintData, height: Height) {
       p.setY(i, raised(p.getX(i), p.getZ(i)) + 0.04);
     return { char, geometry: covered(g) as BufferGeometry };
   });
-  return { paint: [built.faded, built.traced, built.edge], texts };
+  // The file's orange lines lie over these too, as the editor shows.
+  return {
+    paint: [built.faded, built.traced, built.edge].map(covered),
+    texts,
+  };
 }

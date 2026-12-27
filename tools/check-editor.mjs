@@ -364,6 +364,49 @@ rmSync(dir, { recursive: true });
   assert.equal(P.itemsOf(copy.data).length, ids.length + copy.ids.length);
 }
 
+// --- Found by review -------------------------------------------------------
+{
+  // A smooth anchor's handles stay in line however the line is moved.
+  let seed = 7;
+  const random = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let k = 0; k < 200; k++) {
+    const a = random() * 6.3,
+      size = 0.3 + random() * 8,
+      h = [Math.cos(a) * size, Math.sin(a) * size];
+    const made = P.validate(
+      only({
+        id: "c",
+        color: "white",
+        width: 0.15,
+        added: true,
+        points: [],
+        curve: {
+          closed: false,
+          anchors: [
+            { id: "n1", p: [0, 0], in: null, out: [3, 1], mode: "broken" },
+            {
+              id: "n2",
+              p: [20, 5],
+              in: [-h[0], -h[1]],
+              out: h,
+              mode: "symmetric",
+            },
+            { id: "n3", p: [40, 0], in: [-2, 2], out: null, mode: "broken" },
+          ],
+        },
+      }),
+    );
+    P.validate(P.translate(made, ["c"], random() * 50, random() * 50));
+    P.validate(P.rotate(made, ["c"], random() * 6, [3, 3]));
+    P.validate(P.duplicate(made, ["c"], 1.2345, 6.789).data);
+  }
+  // An item of the file's that is taken out of the old area is drawn with the
+  // new ones: the junction's height means nothing out there.
+  const out = P.translate(file, [file.lines[0].id], -2000, -700);
+  assert(P.drawnApart(P.find(out, file.lines[0].id)));
+  assert(!P.itemsOf(file).some(P.drawnApart), "the file's own stay where they were");
+}
+
 console.log("editor ok", {
   lines: file.lines.length,
   shapes: file.shapes.length,

@@ -32,9 +32,18 @@ export class PaintPen {
     this.c.load({ ...M.empty(), paths });
     const doc = this.c.doc;
     // Drawing goes on from the same end if it is still there.
+    const path = pen && doc.paths.find((p) => p.id === pen.path),
+      end = path && path.anchors.at(pen!.atStart ? 0 : -1)!;
+    // The handle that was waiting went with the point it belonged to: the
+    // end's own is the mirror of the side it has.
+    const side = end && (pen!.atStart ? end.out : end.in),
+      waiting: Vec | null =
+        side && (end!.mode === "smooth" || end!.mode === "symmetric")
+          ? [-side[0], -side[1]]
+          : null;
     this.c.history.now = {
       ...this.c.state,
-      pen: pen && doc.paths.some((p) => p.id === pen.path) ? pen : null,
+      pen: path ? { ...pen!, pending: waiting } : null,
       anchors: anchors.filter((id) => M.locate(doc, id)),
     };
   }
@@ -73,6 +82,11 @@ export class PaintPen {
         })),
       }))
       .filter((path) => path.anchors.length > 1);
+  }
+
+  /** Chooses no anchor. */
+  release() {
+    this.c.history.now = { ...this.c.state, anchors: [] };
   }
 
   use(tool: Tool) {

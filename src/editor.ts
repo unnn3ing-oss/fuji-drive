@@ -170,7 +170,7 @@ export async function run() {
     <section>
       <p class="warn">AI 車道與停車位置是另一份資料，改標線不會讓車流跟著改。</p>
       <p>全地圖都能新增標線。原有的標線只有大橋北端路口與國道 137 號東北段能修改；其他地方的原有標線尚不能選取，半透明線段僅供參考。</p>
-      <p>曲線：用鋼筆（P）點一下放尖角，按住拖出把手，點起點閉合，Enter 結束。直接選取（A）拖錨點與把手，Shift＋點選或框選可多選。⌘／Ctrl＋C 複製、V 貼到游標處、D 原地再製。</p>
+      <p>曲線：用鋼筆（P）點一下放尖角，按住拖出把手，點起點閉合，Enter 結束。直接選取（A）拖錨點與把手，Shift＋點選或框選可多選；方向鍵移動錨點 0.1 m（Shift 1 m）。剪刀（C）點一下就剪開。⌘／Ctrl＋C 複製、V 貼到游標處、D 原地再製。</p>
       <p>滾輪縮放，拖曳空白處或按住空白鍵拖曳平移。點選物件（文字會整組選取，Alt 只選一筆）。Shift＋點選可加選或取消，Shift＋在空白處拖框加選框內物件；選多個時可一起拖曳、刪除、改共同屬性。拖曳方點移動節點，在線上雙擊新增節點，點選節點後按 Delete 刪除。上方圓點或 R／Shift+R 旋轉，方向鍵微調 1 cm（Shift 10 cm）。畫線時按 Enter 或雙擊結束，Esc 取消，端點會吸附（按住 Alt 停用）。</p>
     </section>
   </aside>
@@ -560,7 +560,10 @@ export async function run() {
     refresh();
   };
   const pick = (t: Tool) => {
-    if (tool === "curve" && t !== "curve") pen.c.setTool("direct");
+    if (tool === "curve" && t !== "curve") {
+      pen.c.setTool("direct");
+      pen.release();
+    }
     tool = t;
     drawing = [];
     aligning = [];
@@ -583,7 +586,9 @@ export async function run() {
     alt: e.altKey,
   });
   /** Whatever the tools have done goes into the drawing and its history. */
-  function settle() {
+  function settle(repeat = false) {
+    // A cut or a join is shown first in the road editor; here it is taken up.
+    if (pen.c.pending) pen.c.finish();
     if (pen.c.drag) {
       preview = pen.c.preview ? pen.preview(history.now, look()) : undefined;
       return redraw();
@@ -593,7 +598,9 @@ export async function run() {
     if (next !== history.now) {
       try {
         P.validate(next);
-        history = P.commit(history, next);
+        history = repeat
+          ? { ...history, now: next }
+          : P.commit(history, next);
         pen.taken(next);
         check();
       } catch (e: any) {
@@ -836,7 +843,7 @@ export async function run() {
     // With Shift a press is about what is chosen, never about one of its points.
     const only =
       !e.shiftKey && chosen.length === 1 && P.find(history.now, chosen[0]);
-    if (only)
+    if (only && !(only as P.Line).curve)
       for (const [ring, points] of P.rings(only).entries()) {
         const index = points.findIndex((p) => dist(toScreen(p), screen) < 7);
         if (index >= 0) {
@@ -978,6 +985,8 @@ export async function run() {
     e.preventDefault();
     const [w, h] = size();
     zoomAt(view, w, h, local(e), Math.exp(-e.deltaY * 0.0015), 0.1, 200);
+    // What is under the pointer has changed.
+    cursor = toMap(local(e));
     redraw();
   };
   canvas.oncontextmenu = (e) => e.preventDefault();
@@ -1065,7 +1074,12 @@ export async function run() {
         pen.c.snapPaused = true;
         pen.c.resnap(mods(e));
       } else if (key === "enter") pen.c.finish();
-      else if (key === "escape") pen.c.escape();
+      else if (key === "escape") {
+        // With nothing left to give up, Escape leaves the anchor tools.
+        if (!pen.c.drag && !pen.c.penEnd() && !pen.c.state.anchors.length)
+          return pick("select");
+        pen.c.escape();
+      } else if (key === "r") return turnBy(e.shiftKey ? -5 : 5);
       else if (key === "delete" || key === "backspace") {
         e.preventDefault();
         pen.c.remove();
@@ -1079,6 +1093,7 @@ export async function run() {
           arrowdown: [0, 1],
         }[key]!;
         pen.c.nudge([x * by, z * by], e.repeat);
+        return settle(e.repeat);
       } else return;
       return settle();
     }
