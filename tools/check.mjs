@@ -4,7 +4,7 @@ import { registerHooks } from "node:module";
 // The sources import each other without extensions, as the bundler allows.
 registerHooks({
   resolve: (name, context, next) =>
-    next(/^\.{1,2}\/[a-z]+$/.test(name) ? name + ".ts" : name, context),
+    next(/^\.{1,2}\/[a-z0-9/]+$/.test(name) ? name + ".ts" : name, context),
 });
 const { road, lake } = JSON.parse(readFileSync("public/world.json", "utf8"));
 const heights = readFileSync("public/dem.bin");
