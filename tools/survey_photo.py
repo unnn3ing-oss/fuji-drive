@@ -482,6 +482,20 @@ for name, side in sides.items():
     data["sides"][name] = {"columns": was["columns"], "rows": was["rows"][:early] + side["rows"],
                            "open": opened + side["open"][1:],
                            **{k: cut(was.get(k, [])) + side[k] for k in ("walks", "decks", "grey", "grass")}}
+# Where the railing and downhill bank contaminate the lake walk beside
+# Aozora market, preserve the kerb and infer the outer edge from the inner paving.
+# Retain the unfiltered columns so the estimate can be audited.
+if data["id"] == "old-r21-500-577":
+    right = data["sides"]["right"]
+    saved = []
+    for s, row in enumerate(right["rows"]):
+        if s < 976 or not any(a <= s <= b for a, b in right["walks"]):
+            continue
+        saved.append([s, row[7]])
+        blend = min(1, (s - 975) / 4)
+        target = row[5] - .015 * (row[4]-row[6])
+        row[7] = round(row[7] + blend * (target - row[7]), 3)
+    right["estimatedWalk"] = {"fall": .015, "originalStationOuter": saved}
 data["verges"] = [v for v in base["verges"] if v[0][0] < START]
 for name, beds in trace["verges"].items():
     sign = 1 if name == "left" else -1

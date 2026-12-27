@@ -60,6 +60,7 @@ function useDraft() {
   });
 }
 async function start() {
+  if (param.has("underpass")) return (await import("./underpassview")).previewBox();
   // The road anchor editor: its own page, with none of the game's controls.
   if (param.get("editor") === "roads")
     return (await import("./anchor/mode")).run();

@@ -1,3 +1,4 @@
+import { northSurface } from "./northsurface";
 import { corridor, oisaka } from "./oisaka";
 import { drawOisaka } from "./oisakadraw";
 import { drape, interchange } from "./interchange";
@@ -257,8 +258,11 @@ export function build(
     [museum.walk, tinted(0.55, 0.83, 1.1)],
     [museum.faces, concrete],
     [museum.paint, new T.MeshBasicMaterial({ vertexColors: true })],
-  ] as const)
+  ] as const) {
+    if (geometry === walks.pavers || geometry === walks.grey)
+      material.userData.footway = true;
     scene.add(new T.Mesh(geometry, material));
+  }
   scene.add(roadLetters(surveyLetters(ring)));
   const besideWalk = roadway([], walkAreas(ring));
   const paint = markings(scene, ring, closest);
@@ -768,7 +772,7 @@ export function build(
     paint,
     paths,
     junctions: centers,
-    ground: model.surface,
+    ground: northSurface(scene, asphalt, model.surface),
     walkable: (p) =>
       deckAt(p, bridge.path) !== undefined ||
       model.tunnel.top(p.x, p.z) !== undefined ||

@@ -200,8 +200,8 @@ export function route137Layout(ring: Path, junction: T.Vector3) {
       const row = ring.survey!.rows[a]!;
       const end = measured - (lengthOf(row.stretch) - row.s),
         from = run[first - 1].d;
-      return [-1, 0, 1, 2, 3, 4].map((k) => {
-        const d = k < 0 ? end + 1 : lerp(end, from, k / 4);
+      return [0, 1, 2, 3, 4].map((k) => {
+        const d = lerp(end, from, k / 4);
         const t = Math.max(0, (end - d) / (end - from));
         return point(
           d,
@@ -218,10 +218,16 @@ export function route137Layout(ring: Path, junction: T.Vector3) {
       const n = pts.length;
       const row = ring.survey!.rows[(node - first + n) % n]!;
       const total = lengthOf(row.stretch);
-      const nodes = sideNodes(ring, placeAt(ring, row.stretch, total), "right");
+      const seam = placeAt(ring, row.stretch, total);
+      const nodes = sideNodes(ring, seam, "right");
       return {
         d: measured - (total - row.s),
         kerb: nodes.kerb[0],
+        lip: onSurvey(ring, seam, nodes.foot[0] + 0.5),
+        // Same vertices as sidewalkGeometry, including its transverse slope.
+        edge: [nodes.kerb, nodes.inner, nodes.back, nodes.outer].map(([w, y]) =>
+          onSurvey(ring, seam, w, y),
+        ),
         outer: nodes.outer[0],
       };
     },
@@ -330,12 +336,23 @@ export function route137(
   };
 
   // Lake side: kerbed footway and a dark railing, on from the junction's walk.
+  walk.userData.footway = true;
   const footway = (
     [a, b]: T.Vector3[], // the kerb's top edge
     [e, f]: T.Vector3[], // the walk's far edge
   ) => {
-    beam(a, b, -0.21, 0.22, 0.2, concrete);
-    quad([a, b, f, e], walk);
+    beam(a, b, -0.11, 0.22, 0.2, concrete);
+    // Carry the surveyed cross section through the final panel. Off
+    // the survey, use the road datum only (ground can include the kerb).
+    if (meet && b === meet.edge[0]) {
+      const fractions = meet.edge.map(
+        (p) =>
+          Math.hypot(p.x - b.x, p.z - b.z) / Math.hypot(f.x - b.x, f.z - b.z),
+      );
+      const row = fractions.map((t) => a.clone().lerp(e, t));
+      for (let i = 1; i < 4; i++)
+        quad([row[i - 1], meet.edge[i - 1], meet.edge[i], row[i]], walk);
+    } else quad([a, b, f, e], walk);
   };
   const rail = (p: T.Vector3, q: T.Vector3, yaw: number) => {
     beam(p, q, -0.1, 0.35, 0.3, concrete);
@@ -359,11 +376,12 @@ export function route137(
     post: T.Vector3 | undefined = end(NORTH.walk.outer, 0.15, 0);
   const paving = (d: number, e: number, to: (d: number) => number) => {
     const [a, b, c, f] = [
-      at(d, -3.6, 0.004),
-      at(e, -3.6, 0.004),
-      at(e, to(e), 0.004),
-      at(d, to(d), 0.004),
+      place(d, -3.6),
+      place(e, -3.6),
+      place(e, to(e)),
+      place(d, to(d)),
     ];
+    for (const p of [a, b, c, f]) p.y += 0.004;
     const g = new T.BufferGeometry().setFromPoints([a, b, c, a, c, f]);
     const uv = [a, b, c, a, c, f].flatMap((v) => [v.x / 3, v.z / 3]);
     g.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
@@ -383,18 +401,52 @@ export function route137(
   const farAt = (d: number) => out(d, RAIL + 0.1, meet?.outer ?? 0);
   const railAt = (d: number) => out(d, RAIL, meet?.outer ?? 0);
   const stop = Math.min(TO, meet?.d ?? TO);
+  function transition(d: number, outer: boolean) {
+    const p = place(d, outer ? farAt(d) : kerbAt(d));
+    const end = meet?.edge[outer ? 3 : 0];
+    if (meet && end && d === meet.d) return end;
+    p.y += 0.16;
+    if (meet && end)
+      p.y +=
+        ease((d - meet.d + 12) / 12) *
+        (end.y - place(meet.d, meet.kerb).y - 0.16);
+    return p;
+  }
+  function railBase(d: number) {
+    const p = place(d, railAt(d));
+    if (meet)
+      p.y +=
+        ease((d - stop + 12) / 12) *
+        (lakeEdge(measured)!.p.y - place(stop, railAt(stop)).y);
+    return p;
+  }
+  // Continue the concrete drain, narrowing it as the shoulder tapers.
+  function drain(d: number) {
+    const width = 0.7 * ease((d - stop + 12) / 12);
+    const p = place(d, kerbAt(d));
+    const lip =
+      meet && d === stop ? meet.lip.clone() : place(d, kerbAt(d) + width);
+    p.y += 0.012;
+    lip.y += 0.012;
+    return [p, lip];
+  }
   for (let d = JOIN; d < stop; d += 2) {
     const e = Math.min(stop, d + 2);
-    const [a, b] = [at(d, kerbAt(d), 0.16), at(e, kerbAt(e), 0.16)],
-      [g, h] = [at(d, farAt(d), 0.16), at(e, farAt(e), 0.16)];
+    const [a, b] = [transition(d, false), transition(e, false)],
+      [g, h] = [transition(d, true), transition(e, true)];
     if (free(a, 0.1) && free(b, 0.1)) {
       if (kerb) footway([kerb, a], [far, g]);
       kerb = undefined;
       footway([a, b], [g, h]);
       // The paving follows the kerb out.
       if (kerbAt(e) < -3.95) paving(d, e, kerbAt);
+      if (meet && e > stop - 12) {
+        const [u, v] = drain(d),
+          [r, s] = drain(e);
+        quad([u, r, s, v], concrete);
+      }
     }
-    const [p, q] = [at(d, railAt(d)), at(e, railAt(e))];
+    const [p, q] = [railBase(d), railBase(e)];
     if (!free(p) || !free(q)) continue;
     if (post) rail(post, p, yawAt(d));
     post = undefined;
@@ -402,7 +454,7 @@ export function route137(
   }
   // Beyond, the railing runs along the surveyed walk, on from this one's end.
   if (meet) {
-    const [p, q] = [at(stop, railAt(stop)), lakeEdge(measured)!.p];
+    const [p, q] = [railBase(stop), lakeEdge(measured)!.p];
     if (free(p) && free(q)) rail(p, q, yawAt(stop));
   }
   for (let d = stop; d < TO; d += 2) {

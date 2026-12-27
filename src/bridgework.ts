@@ -157,6 +157,7 @@ export function furnish(
   const paving = lambert(0xffffff, { map: pavers() }),
     stone = lambert(0xb9b7ae),
     steel = lambert(0xdde5ee);
+  paving.userData.footway = true;
   // Beside the south junction the kerbs and walks move out around its
   // widened surface. The bridge's +side is the south-east.
   const surface = junctionAreas(junctions[1])[1];
