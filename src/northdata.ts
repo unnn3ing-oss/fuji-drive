@@ -118,8 +118,43 @@ const DECK = {
     ],
   } as Record<string, Point[]>;
 const near = (line: Point[]) => [...line].reverse();
-const lakeKerb = [...DECK.kerb, ...kerb, ...near(ROUTE137.kerb)],
-  lakeWalk = [...DECK.walk, ...upstand, ...near(ROUTE137.walk)];
+// Filter the short kinks in the two independently traced edges at the
+// bridge approach. On metre samples two symmetric passes preserve a
+// constant grade and tangent. Pin the bridge end and fade into the survey.
+export function fairApproach(values: number[]) {
+  let line = values;
+  for (let pass = 0; pass < 2; pass++) {
+    line = line.map((v, i) => {
+      const radius = Math.min(4, i, line.length - 1 - i);
+      if (!radius || i >= 100) return v;
+      let sum = v;
+      for (let j = 1; j <= radius; j++) sum += line[i - j] + line[i + j];
+      return v + (sum / (2 * radius + 1) - v) * Math.min(1, (100 - i) / 20);
+    });
+  }
+  return line;
+}
+function approach(line: Point[]): Point[] {
+  const samples: Point[] = [];
+  let d = 0;
+  for (let i = 1; i < line.length; i++) {
+    const [x, z] = line[i - 1],
+      dx = line[i][0] - x,
+      dz = line[i][1] - z;
+    const length = Math.hypot(dx, dz);
+    for (; d < length; d++)
+      samples.push([x + (dx * d) / length, z + (dz * d) / length]);
+    d -= length;
+    if (samples.length > 104) {
+      const xs = fairApproach(samples.map((p) => p[0])),
+        zs = fairApproach(samples.map((p) => p[1]));
+      return [...xs.map((x, j): Point => [x, zs[j]]), ...line.slice(i)];
+    }
+  }
+  return line;
+}
+const lakeKerb = approach([...DECK.kerb, ...kerb, ...near(ROUTE137.kerb)]),
+  lakeWalk = approach([...DECK.walk, ...upstand, ...near(ROUTE137.walk)]);
 
 /** Metres from the node back to the road point at each approach's stop line. The scan shows no
  * line on the bridge approach; its cars wait short of the wedge (estimate). */
