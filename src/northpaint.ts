@@ -5,9 +5,14 @@
 // road scan (northdata.ts) and, up Route 137, the owner's street photos.
 import type * as T from "three/webgpu";
 import { flat, type Path } from "./network";
-import { validate, type PaintData, type P as Point, drawnApart } from "./paintdata";
+import {
+  validate,
+  type PaintData,
+  type P as Point,
+  drawnApart,
+} from "./paintdata";
 import { TRACED, type PaintShape } from "./northdata";
-import { lengthOf, onSurvey, placeAt } from "./survey";
+import { lengthOf, onSurvey, onSurveyCurve, placeAt } from "./survey";
 import FILE from "./road-data/north-paint.json" with { type: "json" };
 
 let data = validate(FILE);
@@ -83,7 +88,13 @@ export function roadPaintData(ring: Path, all: PaintData = data): PaintData {
     });
     return runs
       .filter((points) => points.length > 1)
-      .map((points) => (line.color === "orange" ? onCentre(ring, points) : points))
+      .map((points) =>
+        line.color === "orange"
+          ? onCentre(ring, points)
+          : line.id === "ring-edge-1"
+            ? onLakeEdge(ring, points)
+            : points,
+      )
       .map((points, k) => ({
         ...line,
         id: k ? `${line.id}-${k}` : line.id,
@@ -101,6 +112,30 @@ export function roadPaintData(ring: Path, all: PaintData = data): PaintData {
     return { ...text, at, angle: text.angle + now.turn - was.turn };
   });
   return { ...from, lines, texts };
+}
+
+// The built-in edge stroke already crosses the last ring segment. End
+// it at the last measured white dash instead of painting a second strip.
+function onLakeEdge(ring: Path, points: Point[]): Point[] {
+  for (const { stretch } of ring.survey?.runs ?? []) {
+    for (const line of stretch.paint.lines) {
+      const [s, w] = line.points.at(-1)!;
+      if (Math.abs(s - lengthOf(stretch)) > 2 || Math.abs(w + 3.4) > 0.3)
+        continue;
+      const p = onSurveyCurve(ring, placeAt(ring, stretch, s), w);
+      const gap = ([x, z]: Point) => Math.hypot(p.x - x, p.z - z);
+      const i = [0, points.length - 1].find((k) => gap(points[k]) < 0.6);
+      if (i === undefined) continue;
+      const dx = p.x - points[i][0],
+        dz = p.z - points[i][1];
+      return points.map(([x, z], j) => {
+        if (j === i) return [p.x, p.z];
+        const t = Math.max(0, 1 - gap([x, z]) / 6);
+        return [x + dx * t, z + dz * t];
+      });
+    }
+  }
+  return points;
 }
 
 /**

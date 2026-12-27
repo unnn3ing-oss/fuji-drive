@@ -1,3 +1,5 @@
+import { deck, start as rampStart, finish } from "./rampway";
+import { portals } from "./underpass";
 // The small map: a 2D canvas over the game, drawn about ten times a second.
 // Only what the game itself has: the lake, the roads it builds (with the
 // interchange, the 追坂 tunnel and the road under the bridge, which are not in
@@ -76,6 +78,10 @@ export function mapShapes(road: any) {
       .getSpacedPoints(120)
       .map(xz),
   );
+  const rampLine = (a: number, b: number) =>
+    Array.from({ length: b - a + 1 }, (_, i) => xz(deck(a + i)));
+  open.push(rampLine(rampStart, portals[0]), rampLine(portals[1], finish));
+  covered.push(rampLine(...portals));
   // 追坂: the bore from the museum end, then the open road past its far end.
   const middle = PAINT[1]!.w,
     [start, end] = OISAKA.bore as Point;

@@ -2,9 +2,9 @@
 // The bore's shape, lining, clearances, lane offsets and wing walls are estimates.
 import * as T from "three/webgpu";
 import rows from "./road-data/ramp.json" with { type: "json" };
-import { toY } from "./elevation";
+import { LAKE, WATER_Y } from "./network";
 const line = new T.CatmullRomCurve3(
-  rows.map(([, x, z, h]) => new T.Vector3(x, toY(h), z)),
+  rows.map(([, x, z, h]) => new T.Vector3(x, h - LAKE + WATER_Y, z)),
 );
 export const portals = [112, 148] as const;
 export const halfWidth = 3.1,
@@ -26,7 +26,7 @@ export function ramp(s: number, w = 0, h = 0) {
   return p.add(new T.Vector3(v.z * offset, h + fall * offset, -v.x * offset));
 }
 type Corner = [number, number];
-export function boxModel() {
+export function boxModel(at = ramp) {
   const group = new T.Group();
   const materials = new Map<number, T.MeshStandardMaterial>();
   function strip(
@@ -43,13 +43,24 @@ export function boxModel() {
     for (let s = start; s <= end; s++) {
       const n = v.length / 3;
       for (const [w, h] of [a, b]) {
-        const p = ramp(s, w, h);
+        const p = at(s, w, h);
+        if (name === "bank" || name === "retaining") {
+          const rise =
+            T.MathUtils.smoothstep(s, 72, 110) *
+            (1 - T.MathUtils.smoothstep(s, 155, 242));
+          if (h > 0) {
+            const wing =
+              T.MathUtils.smoothstep(s, 96, 112) *
+              (1 - T.MathUtils.smoothstep(s, 148, 166));
+            p.y = at(s, w).y + T.MathUtils.lerp(h * rise, 5.46, wing);
+          }
+        }
         v.push(p.x, p.y, p.z);
         const shade =
           name === "roof"
             ? 1
             : 1 -
-              0.56 *
+              (0.57 - 0.2 * Math.cos(((s - 115) * Math.PI) / 3)) *
                 Math.min(
                   T.MathUtils.smoothstep(s, 109, 122),
                   1 - T.MathUtils.smoothstep(s, 138, 151),
@@ -62,6 +73,11 @@ export function boxModel() {
     g.setAttribute("position", new T.Float32BufferAttribute(v, 3));
     g.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
     g.setIndex(ids);
+    if (name === "ramp") {
+      const uv = [];
+      for (let i = 0; i < v.length; i += 3) uv.push(v[i] / 3, v[i + 2] / 3);
+      g.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
+    }
     g.computeVertexNormals();
     if (!materials.has(color))
       materials.set(
@@ -80,26 +96,46 @@ export function boxModel() {
     W = halfWidth,
     H = clearance,
     concrete = 0xbab9af;
-  strip(64, 208, [-W, 0], [W, 0], 0x454644, "ramp");
+  strip(50, 272, [-W, 0], [W, 0], 0x454644, "ramp");
+  // Red destination lane from the surveyed fork, extended into the descent.
+  strip(54, 78, [-1.82, 0.014], [1.82, 0.014], 0x8d6058, "red");
   for (const side of [-1, 1]) {
     const w = W * side,
       out = w + 0.45 * side;
     strip(
-      64,
-      208,
+      56,
+      264,
       [side * 1.84, 0.013],
       [side * 1.96, 0.013],
       0xfbf9e9,
       "edge",
     );
-    strip(64, 208, [w, 0], [w - 0.34 * side, 0.006], 0x81827c, "gutter");
+    strip(68, 260, [w, 0], [w - 0.34 * side, 0.006], 0x81827c, "gutter");
     strip(a, b, [w, 0], [w, H], concrete, "wall");
     strip(a, b, [out, 0], [out, H + 0.46], 0x908f85, "outside");
     strip(a, b, [w, 0], [out, 0], 0x888985, "base");
     strip(a, b, [out, H + 0.46], [w, H + 0.46], concrete, "roof");
-    strip(64, a, [out, 3.8], [w, 0], 0x758755, "bank");
-    strip(b, 208, [w, 0], [w + side * 6, side < 0 ? 3 : 1.6], 0x758755, "bank");
-    if (side < 0) strip(b, 175, [w, 0], [w, 3], 0x999991, "retaining");
+    // Short wing walls taper into the grassy approaches.
+    for (const [lo, hi] of [
+      [70, a],
+      [b, 252],
+    ]) {
+      const wall = side < 0 ? 3 : 1.5;
+      strip(lo, hi, [w, 0], [w, wall], concrete, "retaining");
+      strip(lo, hi, [w, wall], [w + side * 7, -0.65], 0x718550, "bank");
+      strip(lo, hi, [w, 0], [w, -0.65], 0x898574, "base");
+    }
+  }
+  // Close the sides between the top slab and the excavated earth.
+  for (const side of [-1, 1]) {
+    strip(
+      a,
+      b,
+      [side * W, H + 0.46],
+      [side * (W + 7), -0.65],
+      0x718550,
+      "bank-cover",
+    );
   }
   strip(a, b, [-W, H], [W, H], 0xa3a49d, "ceiling");
   strip(a, b, [-W, H + 0.46], [W, H + 0.46], concrete, "roof");
@@ -107,10 +143,10 @@ export function boxModel() {
   for (const s of portals) {
     function face(l: number, r: number, low: number, high: number) {
       const g = new T.BufferGeometry().setFromPoints([
-        ramp(s, l, low),
-        ramp(s, r, low),
-        ramp(s, r, high),
-        ramp(s, l, high),
+        at(s, l, low),
+        at(s, r, low),
+        at(s, r, high),
+        at(s, l, high),
       ]);
       g.setIndex([0, 1, 2, 0, 2, 3]);
       g.computeVertexNormals();
@@ -125,5 +161,17 @@ export function boxModel() {
     face(W, W + 0.45, 0, H);
     face(-W - 0.45, W + 0.45, H, H + 0.46);
   }
+  // Estimated spacing. Baked pools of light keep the lamp budget free.
+  const light = new T.MeshBasicMaterial({ color: 0xffefcb });
+  light.userData.glow = true;
+  const fixture = new T.BoxGeometry(0.24, 0.09, 1.65);
+  for (let s = a + 3; s < b; s += 6)
+    for (const w of [-2.35, 2.35]) {
+      const lamp = new T.Mesh(fixture, light);
+      lamp.name = "box-light";
+      lamp.position.copy(at(s, w, H - 0.1));
+      lamp.lookAt(at(s + 1, w, H - 0.1));
+      group.add(lamp);
+    }
   return group;
 }

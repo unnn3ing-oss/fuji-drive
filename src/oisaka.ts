@@ -1,3 +1,4 @@
+import { cutLand, locateRamp } from "./rampway";
 // The 追坂 tunnel on Route 137, from the Kawaguchiko end by the museum of art
 // to a short stretch past its far end, after road-data/oisaka.json (measured
 // by tools/oisaka.py). Distances s run along the bore, offsets w to the left of
@@ -377,6 +378,25 @@ function mound(ground: (p: T.Vector3) => number) {
       ),
     );
   });
+  // The western skirt of the Oisaka mountain crosses the approach.
+  for (const g of [hill, ...ends.flat()]) {
+    const v = g.getAttribute("position");
+    for (let i = 0; i < v.count; i++) {
+      const x = v.getX(i),
+        z = v.getZ(i),
+        q = locateRamp(x, z);
+      // Long triangles at the skirt need more room than the terrain grid.
+      // Keep the Oisaka portal itself above its carriageway.
+      if (!q || (q.s > 104 && q.w > 6)) continue;
+      v.setY(
+        i,
+        q.s < 104 && Math.abs(q.w) < 11.5
+          ? Math.min(v.getY(i), q.y - 0.6)
+          : cutLand(x, z, v.getY(i)),
+      );
+    }
+    g.computeVertexNormals();
+  }
   return { hill, ends: ends.flat() };
 }
 

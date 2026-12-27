@@ -4,6 +4,23 @@ import assert from "node:assert/strict";
 import * as T from "three/webgpu";
 import { gameScene, stack, trianglesIn } from "./scene.mjs";
 const { route137Layout } = await import("../src/route137.ts");
+// The first 80 m at the deck are a gentle curve. Check both metre-
+// sampled traces for the short angular kinks seen from the footway.
+const { NORTH } = await import("../src/northdata.ts");
+for (const line of [NORTH.walk.inner, NORTH.walk.outer]) {
+  for (let i = 1; i < 80; i++) {
+    const [a, b] = line[i - 1],
+      [x, z] = line[i],
+      [c, d] = line[i + 1];
+    const u = new T.Vector2(x - a, z - b),
+      v = new T.Vector2(c - x, d - z);
+    assert(
+      Math.abs(u.length() - 1) < 0.02 &&
+        u.angleTo(v) < T.MathUtils.degToRad(0.6),
+      "kink near " + [x, z],
+    );
+  }
+}
 const { scene, road } = gameScene();
 const layout = route137Layout(road.paths[0], road.junctions[0]);
 const top = stack(
@@ -47,3 +64,7 @@ for (let d = 260; d < 305; d += 0.25) {
   assert(Math.abs(q.y - p.y) < 0.025, "rail step " + d);
 }
 console.log("North bridge and market walk ok");
+
+const { checkRamp, driveRamp } = await import("./check-ramp.mjs");
+checkRamp(scene, road);
+await driveRamp(scene, road);

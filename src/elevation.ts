@@ -1,3 +1,4 @@
+import { cutLand } from "./rampway";
 import * as tunnel from "./oisaka";
 import { laid as museum, followPaving } from "./interchange";
 import { crossfalls, rise } from "./crossfall";
@@ -572,7 +573,7 @@ export function groundModel(
     if (near && bySouth(x, z)) y = Math.min(y, near.y - 0.1);
     const laid = north?.under(x, z);
     if (laid !== undefined) y = Math.min(y, laid - 0.3);
-    return y;
+    return bare ? y : cutLand(x, z, y);
   }
 
   /** What a walker stands on: the deck, the road or the ground. */

@@ -9,7 +9,7 @@ import { builder, canvas } from "./furniture";
 import { pavers } from "./bridgework";
 import { southHeight } from "./junction";
 import { inPolygon, type Path } from "./network";
-import { UPSTAND_TOP, WALK_TOP } from "./northdata";
+import { fairApproach, UPSTAND_TOP, WALK_TOP } from "./northdata";
 import { NORTH, type Point } from "./rules";
 
 /** Points every `step` metres along a line, with its last. */
@@ -172,9 +172,12 @@ export function northJunction(
   });
   paving.userData.footway = true;
   const walk = (inner: Point[], outer: Point[], railed: boolean) => {
-    const row = along(inner, 1).map((p) => {
+    const stations = along(inner, 1);
+    const heights = stations.map((p) => road(...p));
+    const level = railed ? fairApproach(heights) : heights;
+    const row = stations.map((p, i) => {
       const q = beside(outer, p),
-        y = road(...p),
+        y = level[i],
         width = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
       const u = (q[0] - p[0]) / width,
         v = (q[1] - p[1]) / width;

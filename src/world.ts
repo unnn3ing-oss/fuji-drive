@@ -1,3 +1,10 @@
+import {
+  atRampWall,
+  buildRamp,
+  withRamp,
+  rampFloor,
+  locateRamp,
+} from "./rampway";
 import { northSurface } from "./northsurface";
 import { corridor, oisaka } from "./oisaka";
 import { drawOisaka } from "./oisakadraw";
@@ -397,7 +404,11 @@ export function build(
     if (r137.keepClear(x, z, s * 0.4)) return;
     if (model.height(x, z) < -0.3) return; // under water
     if (paved(x, z, s * 0.36 + 0.3)) return; // the crown clears the road
-    if (besideWalk(x, z, 0.8) || inPolygon(x, z, NORTH.apron)) {
+    if (
+      Math.abs(locateRamp(x, z)?.w ?? Infinity) < 8 ||
+      besideWalk(x, z, 0.8) ||
+      inPolygon(x, z, NORTH.apron)
+    ) {
       random(); // the trees after this one stay as they are
       return;
     }
@@ -695,6 +706,8 @@ export function build(
     return inside;
   }
   const hill = oisaka((p) => model.height(p.x, p.z));
+  const rampway = buildRamp(asphalt);
+  scene.add(rampway.group);
   drawOisaka(
     scene,
     hill,
@@ -757,6 +770,7 @@ export function build(
       scene.add(mark(new T.Mesh(geometry, material)));
     }
   }
+  const surfaceAt = northSurface(scene, asphalt, model.surface);
   return {
     barriers: [
       ...coast.barriers,
@@ -766,35 +780,40 @@ export function build(
       ...north.barriers,
       ...lakeRoad.barriers,
       ...hill.barriers.list,
+      ...rampway.walls,
     ],
     bridge,
     lamps: corner.lamps, // the south junction's
     paint,
     paths,
     junctions: centers,
-    ground: northSurface(scene, asphalt, model.surface),
+    ground: (p) => rampFloor(p) ?? surfaceAt(p),
     walkable: (p) =>
-      deckAt(p, bridge.path) !== undefined ||
-      model.tunnel.top(p.x, p.z) !== undefined ||
-      (!inLake(p.x, p.z) && flat(p, pts[closest(p)]) < 250),
+      !atRampWall(p) &&
+      (deckAt(p, bridge.path) !== undefined ||
+        model.tunnel.top(p.x, p.z) !== undefined ||
+        (!inLake(p.x, p.z) && flat(p, pts[closest(p)]) < 250)),
     // The bridge has its own collider, as narrow as its deck.
     slabs: slabs.filter((s) => !s.userData.unseen),
     islands: [...NORTH.islands, NORTH.gravel], // raised: signs stand on them
-    surface: roadColliders(
-      [ring, ...links],
-      centers,
-      [
-        ...slabs,
-        walks.bed,
-        museum.paving,
-        museum.verge,
-        museum.walk,
-        hill.floor.concrete,
-        hill.floor.asphalt,
-        ...hill.floor.walks,
-        ...hill.floor.verges,
-      ],
-      [bridge.path],
+    surface: withRamp(
+      roadColliders(
+        [ring, ...links],
+        centers,
+        [
+          ...slabs,
+          walks.bed,
+          museum.paving,
+          museum.verge,
+          museum.walk,
+          hill.floor.concrete,
+          hill.floor.asphalt,
+          ...hill.floor.walks,
+          ...hill.floor.verges,
+        ],
+        [bridge.path],
+      ),
+      rampway.floor,
     ),
     model,
     bridgeIndex(p) {
