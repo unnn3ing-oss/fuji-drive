@@ -3,6 +3,10 @@
 // for. It draws with the game's own paint geometry (paintdraw.ts).
 import "./editor.css";
 import * as P from "./paintdata";
+import { PaintPen } from "./paintpen";
+import type { Tool as PenTool } from "./anchor/controller";
+import DATA_MUSEUM from "./road-data/interchange.json" with { type: "json" };
+import { junctionAreas } from "./junction";
 import { buildPaint } from "./paintdraw";
 import { paintFaults, type Fault } from "./paintfaults";
 import { paintData } from "./northpaint";
@@ -13,7 +17,22 @@ import { NORTH } from "./rules";
 
 type Point = P.P;
 type Grip = { ring: number; index: number };
-type Tool = "select" | "line" | "place" | "align";
+type Tool = "select" | "line" | "place" | "align" | "curve";
+/** The anchor tools, by the key that picks each. */
+const CURVE: [PenTool, string, string][] = [
+  ["pen", "P", "鋼筆"],
+  ["direct", "A", "直接選取"],
+  ["insert", "+", "新增錨點"],
+  ["remove", "−", "刪除錨點"],
+  ["convert", "Shift+C", "轉換錨點"],
+  ["scissors", "C", "剪刀"],
+];
+const PLACES = [
+  { name: "大橋北端路口", cx: 1625, cz: 535, scale: 7 },
+  { name: "大橋南端路口", cx: 1052, cz: 1290, scale: 7 },
+  { name: "美術館一帶", cx: 1926, cz: 303, scale: 4 },
+  { name: "全地圖", cx: -1400, cz: 450, scale: 0.12 },
+];
 type Drag =
   | { kind: "pan"; from: Point; cx: number; cz: number }
   | { kind: "move"; from: Point; screen: Point; base: P.PaintData; on: boolean }
@@ -67,7 +86,12 @@ export async function run() {
     cursor: Point = [1615, 540],
     space = false;
   const view = { cx: 1625, cz: 535, scale: 7 };
+  const pen = new PaintPen();
+  pen.c.view = view;
+  /** What was copied: the drawing as it was, and which of it. */
+  let clip: { data: P.PaintData; ids: string[] } | undefined;
   // The picture underneath: its own pixels to map metres. Never stored.
+  let pointerOver = false;
   let under: { image: HTMLImageElement; at: P.Transform } | undefined;
   let aligning: Point[] = [];
 
@@ -76,6 +100,14 @@ export async function run() {
 <div id="ed">
   <header>
     <b>道路標線編輯器</b><span id="ed-source"></span>
+    <span class="group">${CURVE.map(
+      ([tool, key, name]) =>
+        `<button data-curve="${tool}" title="${key}">${name}</button>`,
+    ).join("")}
+      <label><input id="ed-snap" type="checkbox" checked />吸附</label>
+      <label><input id="ed-grid" type="checkbox" />格線</label>
+      <label><input id="ed-guides" type="checkbox" checked />輔助線</label>
+    </span>
     <span class="group">
       <button data-tool="select">選取／移動</button>
       <button data-tool="line">畫線</button>
@@ -84,6 +116,7 @@ export async function run() {
         <option value="orange">橘實線</option>
         <option value="dashed">白虛線</option>
       </select>
+      <label>線寬 <input id="ed-width" type="number" value="0.15" min="0.05" max="1" step="0.05" /></label>
     </span>
     <span class="group">
       <button data-tool="place">放置範本</button>
@@ -97,6 +130,11 @@ export async function run() {
       <button id="ed-undo">復原</button><button id="ed-redo">重做</button>
       <button id="ed-delete">刪除</button>
     </span>
+    <select id="ed-go" aria-label="跳到地點">
+      <option value="">跳到…</option>${PLACES.map(
+        (p, i) => `<option value="${i}">${p.name}</option>`,
+      ).join("")}
+    </select>
     <a href="?editor=roads">道路錨點</a>
     <a href="./">回到遊戲</a>
   </header>
@@ -131,7 +169,8 @@ export async function run() {
     </section>
     <section>
       <p class="warn">AI 車道與停車位置是另一份資料，改標線不會讓車流跟著改。</p>
-      <p>只能編輯大橋北端路口與國道 137 號東北段；灰色虛框外與半透明線段僅供參考。</p>
+      <p>全地圖都能新增標線。原有的標線只有大橋北端路口與國道 137 號東北段能修改；其他地方的原有標線尚不能選取，半透明線段僅供參考。</p>
+      <p>曲線：用鋼筆（P）點一下放尖角，按住拖出把手，點起點閉合，Enter 結束。直接選取（A）拖錨點與把手，Shift＋點選或框選可多選；方向鍵移動錨點 0.1 m（Shift 1 m）。剪刀（C）點一下就剪開。⌘／Ctrl＋C 複製、V 貼到游標處、D 原地再製。</p>
       <p>滾輪縮放，拖曳空白處或按住空白鍵拖曳平移。點選物件（文字會整組選取，Alt 只選一筆）。Shift＋點選可加選或取消，Shift＋在空白處拖框加選框內物件；選多個時可一起拖曳、刪除、改共同屬性。拖曳方點移動節點，在線上雙擊新增節點，點選節點後按 Delete 刪除。上方圓點或 R／Shift+R 旋轉，方向鍵微調 1 cm（Shift 10 cm）。畫線時按 Enter 或雙擊結束，Esc 取消，端點會吸附（按住 Alt 停用）。</p>
     </section>
   </aside>
@@ -146,14 +185,25 @@ export async function run() {
   // --- The road underneath, from the game's own geometry -------------------
 
   const background: { fill: string; outlines: Point[][] }[] = [];
+  let ground: [string, Path2D][] | undefined;
+  const middles = new Path2D();
   try {
-    const { map, ring, centers, quads } = await loadRoad();
-    const roads: Point[][] = quads.filter(
-      ([[x, z]]) => x > 1350 && x < 2000 && z < 800,
-    );
+    const { map, ring, links, centers, quads } = await loadRoad();
+    const roads: Point[][] = quads;
+    const museum: Point[][] = [DATA_MUSEUM.outline as Point[]];
+    const south = junctionAreas({ x: centers[1].x, z: centers[1].z }).slice(
+      1,
+    ) as Point[][];
     const widening = route137Layout(ring, centers[0]).outline;
+    for (const path of [ring, ...links])
+      path.pts.forEach((p, i) =>
+        i ? middles.lineTo(p.x, p.z) : middles.moveTo(p.x, p.z),
+      );
     background.push(
-      { fill: "#3b3c3e", outlines: [...roads, NORTH.paving, widening] },
+      {
+        fill: "#3b3c3e",
+        outlines: [...roads, NORTH.paving, widening, ...south, ...museum],
+      },
       {
         fill: "#7d6c60",
         outlines: [[...NORTH.walk.inner, ...[...NORTH.walk.outer].reverse()]],
@@ -282,14 +332,25 @@ export async function run() {
       g.scale(view.scale, view.scale);
     };
     world();
-    for (const { fill, outlines } of background) {
-      g.fillStyle = fill;
+    // Built once: the whole map's roads are many pieces.
+    ground ??= background.map(({ fill, outlines }) => {
+      const path = new Path2D();
       for (const o of outlines) {
-        g.beginPath();
-        trace(o, true);
-        g.fill();
+        o.forEach(([x, z], i) =>
+          i ? path.lineTo(x, z) : path.moveTo(x, z),
+        );
+        path.closePath();
       }
+      return [fill, path] as [string, Path2D];
+    });
+    for (const [fill, path] of ground) {
+      g.fillStyle = fill;
+      g.fill(path, "nonzero");
     }
+    // The roads' middles, to draw by.
+    g.strokeStyle = "#ffffff30";
+    g.lineWidth = Math.max(0.1, 1 / view.scale);
+    g.stroke(middles);
     if (under) {
       const { a, b, tx, ty } = under.at;
       g.save();
@@ -331,16 +392,6 @@ export async function run() {
       g.stroke();
     }
     g.globalAlpha = 1;
-    g.setLineDash([4 / view.scale, 4 / view.scale]);
-    g.strokeStyle = "#ffffff40";
-    g.lineWidth = 1 / view.scale;
-    g.strokeRect(
-      P.BOUNDS.x0,
-      P.BOUNDS.z0,
-      P.BOUNDS.x1 - P.BOUNDS.x0,
-      P.BOUNDS.z1 - P.BOUNDS.z0,
-    );
-    g.setLineDash([]);
 
     // What is chosen, what is being drawn, and the warnings, in screen sizes.
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -353,7 +404,7 @@ export async function run() {
         trace(points.map(toScreen), close);
         g.stroke();
       }
-    if (items.length === 1)
+    if (items.length === 1 && !(items[0] as P.Line).curve)
       P.rings(items[0]).forEach((points, ring) =>
         points.forEach((p, index) => {
           const [x, y] = toScreen(p),
@@ -390,6 +441,10 @@ export async function run() {
         drag.to[1] - drag.from[1],
       );
       g.setLineDash([]);
+    }
+    if (tool === "curve") {
+      pen.c.size = size() as Point;
+      pen.draw(g);
     }
     g.strokeStyle = "#ff2d2d";
     g.fillStyle = "#ff2d2d55";
@@ -451,12 +506,22 @@ export async function run() {
     $<HTMLButtonElement>("ed-delete").disabled = !chosen.length;
     for (const b of document.querySelectorAll<HTMLElement>("[data-tool]"))
       b.classList.toggle("on", b.dataset.tool === tool);
+    for (const b of document.querySelectorAll<HTMLElement>("[data-curve]"))
+      b.classList.toggle(
+        "on",
+        tool === "curve" && b.dataset.curve === pen.c.tool,
+      );
     $("ed-hint").textContent =
       tool === "line"
         ? "點擊加入節點，Enter 或雙擊結束，Esc 取消"
         : tool === "place"
           ? "點擊地圖放置範本"
-          : tool === "align"
+          : tool === "curve"
+            ? pen.c.message ||
+              (pen.c.tool === "pen"
+                ? "點一下放尖角，按住拖出把手；點起點閉合；Enter 結束"
+                : "拖錨點或把手；Shift 加選；Esc 清除")
+            : tool === "align"
             ? [
                 "點底圖上的特徵點 A",
                 "點地圖上 A 應在的位置",
@@ -467,6 +532,7 @@ export async function run() {
   }
   /** After any change of what is shown. */
   function refresh() {
+    pen.sync(history.now);
     chosen = chosen.filter((id) => P.find(history.now, id));
     if (chosen.length !== 1) grip = undefined;
     status();
@@ -494,11 +560,92 @@ export async function run() {
     refresh();
   };
   const pick = (t: Tool) => {
+    if (tool === "curve" && t !== "curve") {
+      pen.c.setTool("direct");
+      pen.release();
+    }
     tool = t;
     drawing = [];
     aligning = [];
     refresh();
   };
+
+  // --- Curves, drawn with the anchor tools ----------------------------------
+
+  const look = (): P.Look => {
+    const kind = $<HTMLSelectElement>("ed-line").value,
+      width = Math.min(1, Math.max(0.05, Number($("ed-width").value) || 0.15));
+    return {
+      color: kind === "orange" ? "orange" : "white",
+      width,
+      ...(kind === "dashed" ? { dash: 5, gap: 5 } : {}),
+    };
+  };
+  const mods = (e: MouseEvent | KeyboardEvent) => ({
+    shift: e.shiftKey,
+    alt: e.altKey,
+  });
+  /** Whatever the tools have done goes into the drawing and its history. */
+  function settle(repeat = false) {
+    // A cut or a join is shown first in the road editor; here it is taken up.
+    if (pen.c.pending) pen.c.finish();
+    if (pen.c.drag) {
+      preview = pen.c.preview ? pen.preview(history.now, look()) : undefined;
+      return redraw();
+    }
+    preview = undefined;
+    const next = pen.result(history.now, look());
+    if (next !== history.now) {
+      try {
+        P.validate(next);
+        history = repeat
+          ? { ...history, now: next }
+          : P.commit(history, next);
+        pen.taken(next);
+        check();
+      } catch (e: any) {
+        say(e.message);
+        pen.refused(history.now);
+      }
+    }
+    // What is chosen with the anchors is chosen for the panel and for copying.
+    chosen = pen.c.state.doc.paths
+      .filter((p) => p.anchors.some((a) => pen.c.state.anchors.includes(a.id)))
+      .map((p) => p.id);
+    refresh();
+  }
+  const curveTool = (t: PenTool) => {
+    pen.sync(history.now);
+    pen.c.size = size() as Point;
+    pen.use(t);
+    tool = "curve";
+    drawing = [];
+    aligning = [];
+    grip = undefined;
+    refresh();
+  };
+
+  // --- Copies ---------------------------------------------------------------
+
+  const copy = () => {
+    if (!chosen.length) return false;
+    clip = { data: history.now, ids: [...chosen] };
+    say(`已複製 ${chosen.length} 個物件`);
+    return true;
+  };
+  /** The copied things again, their middle at `to`, or a metre aside. */
+  function paste(to?: Point) {
+    if (!clip) return;
+    const box = bounds(clip.ids.flatMap((id) => P.find(clip!.data, id) ?? []));
+    if (!box) return;
+    const [dx, dz] = to
+      ? [to[0] - (box.x0 + box.x1) / 2, to[1] - (box.z0 + box.z1) / 2]
+      : [1, 1];
+    const made = P.duplicate(history.now, clip.ids, dx, dz, clip.data);
+    if (tool === "curve") pick("select");
+    chosen = made.ids;
+    change(made.data);
+  }
 
   function finishLine() {
     const points = drawing.filter(
@@ -506,13 +653,11 @@ export async function run() {
     );
     drawing = [];
     if (points.length < 2) return redraw();
-    const kind = $<HTMLSelectElement>("ed-line").value,
-      id = P.freeId(history.now, "line");
+    const id = P.freeId(history.now, "line");
     const line: P.Line = {
       id,
-      color: kind === "orange" ? "orange" : "white",
-      width: 0.15,
-      ...(kind === "dashed" ? { dash: 5, gap: 5 } : {}),
+      ...look(),
+      added: true,
       points: points.map(([x, z]) => [
         Math.round(x * 1000) / 1000,
         Math.round(z * 1000) / 1000,
@@ -626,6 +771,20 @@ export async function run() {
       drag = { kind: "pan", from: screen, cx: view.cx, cz: view.cz };
       return;
     }
+    if (tool === "curve") {
+      pen.c.size = size() as Point;
+      pen.surroundings(history.now);
+      // With Shift on a point already there, the pen is choosing, not drawing.
+      if (
+        e.shiftKey &&
+        pen.c.tool === "pen" &&
+        !pen.c.first &&
+        pen.c.hit(screen).anchor
+      )
+        pen.use("direct");
+      pen.c.down(screen, mods(e));
+      return settle();
+    }
     if (tool === "line") {
       drawing.push(e.altKey ? at : snap(at, history.now));
       return redraw();
@@ -641,7 +800,16 @@ export async function run() {
       tool = "select";
       chosen = made.ids;
       grip = undefined;
-      return change(made.data);
+      const ids = new Set(made.ids),
+        mark = <T extends P.Item>(items: T[]) =>
+          items.map((i) => (ids.has(i.id) ? { ...i, added: true } : i));
+      return change({
+        ...made.data,
+        lines: mark(made.data.lines),
+        shapes: mark(made.data.shapes),
+        texts: mark(made.data.texts),
+        hatches: mark(made.data.hatches),
+      });
     }
     if (tool === "align" && under) {
       // Picture points are kept in its own pixels, so it may be moved later.
@@ -675,7 +843,7 @@ export async function run() {
     // With Shift a press is about what is chosen, never about one of its points.
     const only =
       !e.shiftKey && chosen.length === 1 && P.find(history.now, chosen[0]);
-    if (only)
+    if (only && !(only as P.Line).curve)
       for (const [ring, points] of P.rings(only).entries()) {
         const index = points.findIndex((p) => dist(toScreen(p), screen) < 7);
         if (index >= 0) {
@@ -720,6 +888,14 @@ export async function run() {
     const screen = local(e),
       at = toMap(screen);
     cursor = at;
+    if (tool === "curve" && !drag) {
+      pen.c.size = size() as Point;
+      if (!pen.c.drag) pen.surroundings(history.now);
+      pen.c.move(screen, mods(e));
+      if (pen.c.drag) settle();
+      else redraw();
+      return;
+    }
     if (!drag) {
       if (drawing.length) redraw();
       return;
@@ -761,7 +937,19 @@ export async function run() {
     redraw();
   };
 
+  canvas.onpointerleave = () => {
+    pointerOver = false;
+    if (tool !== "curve" || pen.c.drag) return;
+    pen.c.leave();
+    redraw();
+  };
+  canvas.onpointerenter = () => (pointerOver = true);
   canvas.onpointerup = canvas.onpointercancel = (event) => {
+    if (tool === "curve" && !drag) {
+      if (event.type === "pointerup") pen.c.up(local(event), mods(event));
+      else pen.c.cancel();
+      return settle();
+    }
     const was = drag;
     drag = undefined;
     if (preview) change(preview);
@@ -774,6 +962,10 @@ export async function run() {
   canvas.ondblclick = (e) => {
     const at = toMap(local(e));
     if (tool === "line") return finishLine();
+    // A curve is reshaped with the anchor tools.
+    const only = chosen.length === 1 && P.find(history.now, chosen[0]);
+    if (tool === "select" && only && (only as P.Line).curve)
+      return curveTool("direct");
     if (tool !== "select" || chosen.length !== 1) return;
     const item = P.find(history.now, chosen[0])!;
     for (const [ring, points] of P.rings(item).entries()) {
@@ -792,7 +984,9 @@ export async function run() {
   canvas.onwheel = (e) => {
     e.preventDefault();
     const [w, h] = size();
-    zoomAt(view, w, h, local(e), Math.exp(-e.deltaY * 0.0015), 1.5, 200);
+    zoomAt(view, w, h, local(e), Math.exp(-e.deltaY * 0.0015), 0.1, 200);
+    // What is under the pointer has changed.
+    cursor = toMap(local(e));
     redraw();
   };
   canvas.oncontextmenu = (e) => e.preventDefault();
@@ -822,13 +1016,87 @@ export async function run() {
     // Nor while a question is open over the drawing.
     if (field || document.querySelector("dialog[open]")) return;
     const key = e.key.toLowerCase();
-    if ((e.ctrlKey || e.metaKey) && (key === "z" || key === "y")) {
+    const command = e.ctrlKey || e.metaKey;
+    if (command && (key === "z" || key === "y")) {
       e.preventDefault();
+      // A drag or a first point under way is given up, and that is all.
+      if (tool === "curve" && (pen.c.drag || pen.c.first)) {
+        pen.c.undo();
+        return settle();
+      }
       return travel(
         key === "y" || e.shiftKey ? P.redo(history) : P.undo(history),
       );
     }
-    if (e.ctrlKey || e.metaKey) return;
+    if (command && key === "c") {
+      if (copy()) e.preventDefault();
+      return;
+    }
+    if (command && key === "v" && clip) {
+      e.preventDefault();
+      const middle = toMap(size().map((v) => v / 2) as Point);
+      return paste(pointerOver ? cursor : middle);
+    }
+    if (command && key === "d" && chosen.length) {
+      e.preventDefault();
+      copy();
+      return paste();
+    }
+    if (command && tool === "curve" && (key === "j" || key === "u")) {
+      e.preventDefault();
+      if (key === "j") pen.c.join();
+      else {
+        pen.c.snapOn = !pen.c.snapOn;
+        $("ed-snap").checked = pen.c.snapOn;
+        pen.c.resnap(mods(e));
+      }
+      return settle();
+    }
+    if (command) return;
+    const picked =
+      key === "p"
+        ? "pen"
+        : key === "a"
+          ? "direct"
+          : key === "+" || key === "="
+            ? "insert"
+            : key === "-"
+              ? "remove"
+              : key === "c"
+                ? e.shiftKey
+                  ? "convert"
+                  : "scissors"
+                : undefined;
+    if (picked && !pen.c.drag) return curveTool(picked);
+    if (tool === "curve" && key !== " ") {
+      if (key === "shift" || key === "alt") pen.c.modifiers(mods(e));
+      else if (key === "s") {
+        pen.c.snapPaused = true;
+        pen.c.resnap(mods(e));
+      } else if (key === "enter") pen.c.finish();
+      else if (key === "escape") {
+        // With nothing left to give up, Escape leaves the anchor tools.
+        if (!pen.c.drag && !pen.c.penEnd() && !pen.c.state.anchors.length)
+          return pick("select");
+        pen.c.escape();
+      } else if (key === "r") return turnBy(e.shiftKey ? -5 : 5);
+      else if (key === "delete" || key === "backspace") {
+        e.preventDefault();
+        pen.c.remove();
+      } else if (key.startsWith("arrow")) {
+        e.preventDefault();
+        const by = e.shiftKey ? 1 : 0.1;
+        const [x, z] = {
+          arrowleft: [-1, 0],
+          arrowright: [1, 0],
+          arrowup: [0, -1],
+          arrowdown: [0, 1],
+        }[key]!;
+        pen.c.nudge([x * by, z * by], e.repeat);
+        return settle(e.repeat);
+      } else return;
+      return settle();
+    }
     if (key === " ") {
       space = true;
       e.preventDefault();
@@ -857,6 +1125,13 @@ export async function run() {
   };
   window.onkeyup = (e) => {
     if (e.key === " ") space = false;
+    if (tool !== "curve") return;
+    if (e.key.toLowerCase() === "s") pen.c.snapPaused = false;
+    else if (e.key.startsWith("Arrow")) return pen.c.nudgeEnd();
+    else if (e.key !== "Shift" && e.key !== "Alt") return;
+    pen.c.resnap(mods(e));
+    if (pen.c.drag) settle();
+    else redraw();
   };
 
   // --- Panels ---------------------------------------------------------------
@@ -979,6 +1254,15 @@ export async function run() {
       number("條寬（公尺）", common("width"), "width", 0.05);
       number("間距（公尺）", common("pitch"), "pitch", 0.1);
     }
+    if (items.some((i) => "points" in i && !i.curve)) {
+      const b = document.createElement("button");
+      b.textContent = "轉成曲線（可拉錨點）";
+      b.onclick = () => {
+        change(P.toCurve(history.now, ids));
+        curveTool("direct");
+      };
+      box.append(b);
+    }
     const row = document.createElement("p");
     row.append("旋轉 ");
     for (const by of [-15, -1, 1, 15]) {
@@ -996,6 +1280,33 @@ export async function run() {
       pick(b.dataset.tool as Tool);
     };
   $("ed-template").onchange = () => pick("place");
+  for (const b of document.querySelectorAll<HTMLElement>("[data-curve]"))
+    b.onclick = () => {
+      b.blur();
+      curveTool(b.dataset.curve as PenTool);
+    };
+  for (const [id, key] of [
+    ["ed-snap", "snapOn"],
+    ["ed-grid", "grid"],
+    ["ed-guides", "guides"],
+  ] as const)
+    $(id).onchange = () => {
+      pen.c[key] = $(id).checked;
+      pen.c.snap = null;
+      $(id).blur();
+      redraw();
+    };
+  $("ed-go").onchange = () => {
+    const place = PLACES[Number($<HTMLSelectElement>("ed-go").value)];
+    Object.assign(view, {
+      cx: place.cx,
+      cz: place.cz,
+      scale: place.scale,
+    });
+    $<HTMLSelectElement>("ed-go").value = "";
+    $("ed-go").blur();
+    redraw();
+  };
   const button = (id: string, act: () => void) => {
     const b = $(id);
     if (b)
@@ -1141,5 +1452,10 @@ export async function run() {
       },
       chosen: () => chosen,
       steps: () => history.past.length,
+      view: (cx: number, cz: number, scale: number) => {
+        Object.assign(view, { cx, cz, scale });
+        redraw();
+      },
+      pen: () => ({ tool: pen.c.tool, anchors: pen.c.state.anchors }),
     };
 }

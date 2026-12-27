@@ -147,7 +147,7 @@ AI 車依車道行駛：可從環湖轉上大橋、從大橋轉回，紅燈停�
 
 ## 測試與選型
 
-先啟動開發伺服器。在另一個終端執行 `CHROMIUM=/path/to/chromium npm test`。可用 URL 環境變數指定其他基底網址，保留結尾斜線。Playwright 會檢查載入、拍照下載、重新上車及加速。GitHub Actions 使用 Node 24 及 Chromium，通過後發布 dist 到 Pages。此專案已啟用 GitHub Actions 部署。
+先啟動開發伺服器。在另一個終端執行 `CHROMIUM=/path/to/chromium npm test`。可用 URL 環境變數指定其他基底網址，保留結尾斜線。Playwright 會檢查載入、拍照下載、重新上車及加速。GitHub Actions 使用 Node 24，建置並通過 `npm run test:quick` 後發布 dist 到 Pages；完整 `npm test` 須在合併前自行執行。此專案已啟用 GitHub Actions 部署。
 
 在同一台電腦依序開啟 `?bench=three` 和 `?bench=babylon`。兩者共用相同地形、路線、10,000 棵樹、500 棟建築和固定 1600×900 解析度。每輪暖機 5 秒並取樣 90 秒，共三輪，保持前景，下載 JSON。加上 `&gl` 可強制 WebGL 2，`&quick` 僅驗證執行流程。比較相同後端的每輪 P95 幀時間中位數。Babylon.js 若快至少 15%，還須確認載入、外觀、功能同等再切換。暫用 Three.js。
 

@@ -87,6 +87,7 @@ CHROMIUM="$(node -p "require('playwright').chromium.executablePath()")" URL=http
 ## 標線編輯器、交流道與追坂隧道（v0.5.7）
 
 - 北端路口與國道 137 號的標線在 `src/road-data/north-paint.json`（使用者自行修改，不要代改），由 paintdraw.ts 繪製。`?edit` 是俯視標線編輯器，`?editor=roads` 是道路錨點編輯器；「存檔＋本機 commit」只在 dev server 可用。道路實測路段內，檔案的線讓位給實測標線，文字隨改線後的道路平移（northpaint.ts 的 `roadPaintData`），檔案本身不動。
+- 標線編輯器可在全地圖新增標線。帶 `added` 的物件是新畫的：由 addedpaint.ts 另成一層（高度取追坂隧道、交流道、路口、道路、地面），道路實測不移動也不裁切它，check-paint 等不檢查它。帶 `curve` 的線由錨點取樣出 points，用 paintpen.ts 接上 anchor/controller.ts 編輯，復原只用 P.history。改這些後跑 check-editor、check-added。
 - 河口湖美術館旁的国道 137 支道與小迴圈（src/interchange.ts，tools/interchange.py）和追坂隧道（src/oisaka.ts、oisakadraw.ts，tools/oisaka.py）依車載掃描建置，尺寸與未見部分為估計。AI 車流不走這些道路。環線在美術館彎道改線，樹木、電桿、標誌仍依原編號放置（`ring.beat`）；ground.ts 的 `REJUDGED` 是配合改線的手列清單，改地形或道路後要重查。
 - 道路錨點編輯器的委託書與 M4、M5 驗收依據：[規格](docs/superpowers/specs/2026-12-26-road-anchor-editor-spec.md)。
 - 車子放回規則在 src/reset.ts，由 car.ts 與測試共用。
@@ -98,7 +99,7 @@ CHROMIUM="$(node -p "require('playwright').chromium.executablePath()")" URL=http
 1. 確認版本號同步更新 package.json、package-lock.json、index.html 和 test.mjs 的版本檢查。維持 Vite 相對基底，避免部署到 /fuji-drive/ 後找不到資料。
 2. 從大石公園開往長崎公園，觀察 40 路牌、柱後背板、空中線纜、鋪面接縫。按 Q、Z、J、H，檢查方向燈、雨刷歸位與車燈。拖曳看車底、側邊和後座，切 V、下車繞兩側看 A 柱和鏡座。
 3. 點河口湖大橋，確認沒有瞬移回環線，開過橋頭檢查號誌及左側通行。確認 AI 遇到紅燈、停車玩家會減速。再測 P → E → L → C → Enter 拍照，G → C → E 回車。確認音量、靜音和重新整理後的數值。
-4. 執行上述測試，檢查 git diff。PR 合併後 .github/workflows/pages.yml 會自動重新建置、測試、部署。CI 目前只在 main 推送或手動觸發，PR 合併前必須自行執行測試。
+4. 執行上述測試，檢查 git diff。PR 合併後 .github/workflows/pages.yml 會自動建置、跑 `npm run test:quick`、部署（v0.5.10 起，使用者同意；不再重跑完整測試和瀏覽器測試）。CI 只在 main 推送或手動觸發，PR 合併前**必須**自行跑完整 `npm test` 並通過，這是唯一一次完整檢查。
 5. 查 GitHub Actions 對應合併 SHA 的執行結果，再確認公開首頁標題、JS、world.json、dem.bin 和貼圖。部署失敗先看 Actions 記錄，修復或用新 PR revert，不要強推 main。回報試玩網址、已驗證內容及未測限制。
 
 ## 尚未解決的風險

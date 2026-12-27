@@ -5,7 +5,7 @@
 // road scan (northdata.ts) and, up Route 137, the owner's street photos.
 import type * as T from "three/webgpu";
 import { flat, type Path } from "./network";
-import { validate, type PaintData, type P as Point } from "./paintdata";
+import { validate, type PaintData, type P as Point, drawnApart } from "./paintdata";
 import { TRACED, type PaintShape } from "./northdata";
 import { lengthOf, onSurvey, placeAt } from "./survey";
 import FILE from "./road-data/north-paint.json" with { type: "json" };
@@ -24,7 +24,17 @@ export const paintData = () => data;
  * across with the road. The file, and the editor's view of it, keep them as
  * they are.
  */
-export function roadPaintData(ring: Path, from: PaintData = data): PaintData {
+export function roadPaintData(ring: Path, all: PaintData = data): PaintData {
+  // What was drawn anew goes where it was drawn, in its own layer
+  // (addedpaint.ts): none of the moving below is for it.
+  const built = <I>(items: I[]) => items.filter((i) => !drawnApart(i));
+  const from = {
+    ...all,
+    lines: built(all.lines),
+    shapes: built(all.shapes),
+    texts: built(all.texts),
+    hatches: built(all.hatches),
+  };
   const theirs = ([x, z]: Point) => {
     let best = -1,
       near = 8;

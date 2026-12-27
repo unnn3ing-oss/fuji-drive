@@ -51,10 +51,14 @@ function draw(data: PaintData, height: Height) {
       faded.line(l.points, { width: l.width, color: WORN });
   }
   for (const [width, lines] of byWidth(
-    plain.filter((l) => l.color === "orange"),
+    plain.filter((l) => l.color === "orange" && !l.curve),
   ))
     for (const stroke of snapLines(lines.flatMap(pieces), 0.01))
       traced.line(stroke, { width, color: YELLOW });
+  // A curve is one smooth stroke already.
+  for (const l of plain)
+    if (l.color === "orange" && l.curve && lengthOf(l.points) >= SHORTEST)
+      traced.line(l.points, { width: l.width, color: YELLOW });
   for (const l of data.lines)
     if (l.dash)
       (l.color === "worn" ? faded : traced).line(l.points, {

@@ -1,9 +1,15 @@
 import { corridor, oisaka } from "./oisaka";
 import { drawOisaka } from "./oisakadraw";
 import { drape, interchange } from "./interchange";
+import { addedGeometry, paintHeight } from "./addedpaint";
 import { bridgeRoad } from "./bridge";
 import { junctions, junctionAreas } from "./junction";
-import { ringCovered, ringSpans, roadPaintData } from "./northpaint";
+import {
+  paintData,
+  ringCovered,
+  ringSpans,
+  roadPaintData,
+} from "./northpaint";
 import { orangeCover } from "./paintdraw";
 import {
   makePath,
@@ -709,6 +715,42 @@ export function build(
     (p) => model.surface(p),
     paved,
   );
+  // What was drawn anew with the marking editor, over everything built.
+  const mark = (mesh: T.Mesh) => ((mesh.userData.added = true), mesh);
+  const drawn = addedGeometry(
+    paintData(),
+    paintHeight(
+      paths,
+      under,
+      (x, z) => model.height(x, z),
+      centers[1],
+      [r137.outline],
+    ),
+  );
+  for (const geometry of drawn.paint)
+    if (geometry.getAttribute("position").count)
+      scene.add(
+        mark(
+          new T.Mesh(geometry, new T.MeshBasicMaterial({ vertexColors: true })),
+        ),
+      );
+  if (drawn.texts.length) {
+    const chars = [...new Set(drawn.texts.map((t) => t.char))];
+    const material = new T.MeshBasicMaterial({
+      map: glyphs(chars),
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
+    });
+    for (const { char, geometry } of drawn.texts) {
+      const uv = geometry.getAttribute("uv");
+      for (let i = 0; i < uv.count; i++)
+        uv.setX(i, (chars.indexOf(char) + uv.getX(i)) / chars.length);
+      scene.add(mark(new T.Mesh(geometry, material)));
+    }
+  }
   return {
     barriers: [
       ...coast.barriers,

@@ -8,7 +8,7 @@ import { CatmullRomCurve3, Vector3 } from "three/webgpu";
 // The sources import each other without extensions, as the bundler allows.
 registerHooks({
   resolve: (name, context, next) =>
-    next(/^\.{1,2}\/[a-z]+$/.test(name) ? name + ".ts" : name, context),
+    next(/^\.{1,2}\/[a-z0-9/]+$/.test(name) ? name + ".ts" : name, context),
 });
 const { lift, roadNetwork, roadColliders, deckCollider, toY } =
   await import("../src/elevation.ts");
