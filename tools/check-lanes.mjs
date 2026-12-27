@@ -30,6 +30,7 @@ const { route137Section, ROUTE137_NORTH } =
   await import("../src/crosssection.ts");
 const { northDistance } = await import("../src/network.ts");
 const { TRACED } = await import("../src/northdata.ts");
+const { INTERCHANGE } = await import("../src/interchange.ts");
 const { SPECS, extent } = await import("../src/vehicles.ts");
 const { trafficModel, placeOn } = await import("../src/traffic.ts");
 const {
@@ -107,7 +108,14 @@ for (let i = 0; i < n; i++) {
       )
     )
       continue;
-    line([a, b], 0.075, "ring edge");
+    // Past the museum's forks the survey paints no line at this place.
+    const row = !wide && ring.survey.rows[i];
+    const painted =
+      !row?.k ||
+      row.stretch.paint[s > 0 ? "left" : "right"].some(
+        ([from, to]) => row.s >= from && row.s <= to,
+      );
+    line([a, b], 0.075, painted ? "ring edge" : "unpainted ring edge");
   }
   if (inPads(onRing(i, 0)) || inPads(onRing(j, 0))) continue;
   if (banned.has(i) && !inSurvey(ring, i))
@@ -178,6 +186,28 @@ assert.deepEqual(doubled.slice(0, 4), [], `${doubled.length} points doubled`);
 for (const l of paint.solid) line(l, 0.075, "north line");
 for (const [a, b] of paint.orange) line([a, b], 0.15, "north orange");
 for (const l of paint.dashed) line(l, 0.075, "north lane line");
+
+// What the survey does paint along the museum, where the ramp's lane leaves
+// the ring and comes back: its solid lines, however they run.
+for (const { stretch } of ring.survey.runs) {
+  if (stretch.id !== "old-r21-500-577") continue;
+  const { lines, curve, hatch } = stretch.paint;
+  const at = ([s, w]) => {
+    const p = onSurvey(ring, placeAt(ring, stretch, s), w, 0);
+    return [p.x, p.z];
+  };
+  for (const points of [...lines.map((l) => l.points), curve]) {
+    const run = points
+      .slice(1)
+      .reduce(
+        (d, [a, b], k) => d + Math.hypot(a - points[k][0], b - points[k][1]),
+        0,
+      );
+    if (run >= 8) line(points.map(at), 0.075, "museum line");
+  }
+  for (const shape of hatch)
+    line([...shape, shape[0]].map(at), 0, "museum hatching");
+}
 
 // The lanes.
 const flow = trafficModel(
@@ -327,7 +357,12 @@ for (const [id, pts] of lanes) {
     for (const i of [-4, 4])
       for (const j of [-4, 4])
         for (const o of cells.get(cell(p[0] + i, p[1] + j)) ?? []) near.add(o);
-    for (const o of near) if (meets(o, p, way)) fault(id, "on " + o[3], p);
+    // The ramp's lane is judged by what is painted where it forks and merges;
+    // the other lanes keep to the lines the sections give, as before.
+    const skip = id === "ramp21" ? "unpainted ring edge" : "museum";
+    for (const o of near)
+      if (!o[3].startsWith(skip) && meets(o, p, way))
+        fault(id, "on " + o[3].replace("unpainted ", ""), p);
     for (const [what, outline] of zones) {
       if (Math.hypot(outline[0][0] - p[0], outline[0][1] - p[1]) > 260)
         continue;
@@ -403,6 +438,60 @@ if (!given) {
     }
   }
 }
+// One way means one way: no lane runs against an arrow painted under it. The
+// arrows are those read off the scan, along the ring and the arm by the museum.
+const arrows = [];
+for (const { stretch } of ring.survey.runs)
+  for (const { at: a, to: b } of stretch.paint.arrows ?? [])
+    arrows.push(
+      [a, b].map(([s, w]) => {
+        const p = onSurvey(ring, placeAt(ring, stretch, s), w, 0);
+        return [p.x, p.z];
+      }),
+    );
+for (const { at: a, to: b } of INTERCHANGE.paint.arrows) arrows.push([a, b]);
+assert(arrows.length >= 14, `only ${arrows.length} painted arrows`);
+for (const [a, b] of arrows) {
+  const long = Math.hypot(b[0] - a[0], b[1] - a[1]),
+    way = [(b[0] - a[0]) / long, (b[1] - a[1]) / long];
+  for (const [id, pts] of lanes)
+    for (let i = 1; i < pts.length; i++) {
+      const [p, q] = [pts[i - 1], pts[i]];
+      if (Math.hypot(p[0] - a[0], p[1] - a[1]) > 1.2) continue;
+      const run = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
+      if (((q[0] - p[0]) * way[0] + (q[1] - p[1]) * way[1]) / run < -0.7)
+        fault(id, "against a painted arrow", a, true);
+    }
+}
+
+// The old route 21 S-curve by the museum is one way north (places along it,
+// read off the ring): southbound traffic takes the ramp under Route 137.
+const SCURVE = [
+  [2001.4, 196.7],
+  [1944.5, 240.1],
+  [1922.0, 269.2],
+  [1919.0, 299.2],
+];
+if (!given)
+  for (const [x, z] of SCURVE) {
+    const k = closest({ x, z }),
+      [a, b] = [ring.pts[k], ring.pts[k + 1]];
+    const l = flat(a, b),
+      way = [(b.x - a.x) / l, (b.z - a.z) / l]; // southbound
+    let northbound = 0;
+    for (const [id, pts] of lanes)
+      for (let i = 1; i < pts.length; i++) {
+        const [p, q] = [pts[i - 1], pts[i]];
+        if (Math.hypot(p[0] - x, p[1] - z) > 5) continue;
+        const run = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
+        const along = ((q[0] - p[0]) * way[0] + (q[1] - p[1]) * way[1]) / run;
+        if (along > 0.5)
+          fault(id, "southbound on the one-way S-curve", p, true);
+        if (along < -0.5) northbound++;
+      }
+    assert(northbound, `no northbound lane by ${x}, ${z}`);
+  }
+
 console.log({
   lanes: lanes.length,
   places,
@@ -503,6 +592,7 @@ const halts = {},
   slowest = flow.cars.map(() => Infinity);
 let crossed = 0;
 const passed = new Set();
+const fromRamp = {}; // where the cars go on from the ramp under Route 137
 const reach = flow.cars.map((c) => {
   const { front, rear } = extent(c.model);
   return (rear - front) / 2;
@@ -525,6 +615,8 @@ for (let step = 0; step < 60 * 900; step++) {
     )
       fault(c.lane.id, "a car swings round", [x, z], true);
     if (c.lane !== l) {
+      if (l.id === "ramp21")
+        fromRamp[c.lane.id] = (fromRamp[c.lane.id] ?? 0) + 1;
       slowest[i] = Infinity;
       return;
     }
@@ -570,10 +662,65 @@ console.table(
     ]),
   ),
 );
-console.log({ crossed }, faults);
+console.log({ crossed, fromRamp }, faults);
 assert.deepEqual(
   faults,
   [],
   `${faults.length} places where cars break the paint`,
 );
+for (const id of ["throughF", "inF"])
+  assert(fromRamp[id] > 0, "no car came down the ramp into " + id);
+
+// The ramp under Route 137 is level with the ring lane at both ends, and what
+// stands on the deck above does not stop the cars on it.
+{
+  const { ramp21 } = flow.lanes;
+  const { deck } = await import("../src/rampway.ts");
+  const end = ramp21.at.at(-1);
+  let steepest = 0;
+  for (let s = 0.5; s < end; s += 0.5) {
+    const [a, b] = [placeOn(ramp21, s - 0.5).pos, placeOn(ramp21, s).pos];
+    steepest = Math.max(steepest, Math.abs(b.y - a.y) / flat(a, b));
+  }
+  assert(steepest < 0.08, "the ramp lane climbs " + steepest);
+  for (const l of [flow.lanes.ringF, ramp21])
+    for (const next of l.next) {
+      const step = next.pts[0].y - l.pts.at(-1).y;
+      assert(Math.abs(step) < 0.02, `a step of ${step} m from ${l.id}`);
+    }
+  // Under the bore the lane lies where the deck does.
+  const under = deck(130);
+  let at = 0;
+  for (let s = 0; s < end; s += 0.5)
+    if (
+      flat(placeOn(ramp21, s).pos, under) < flat(placeOn(ramp21, at).pos, under)
+    )
+      at = s;
+  const lane = placeOn(ramp21, at).pos;
+  assert(flat(lane, under) < 0.3 && Math.abs(lane.y - under.y) < 0.05);
+  const [car, ...rest] = flow.cars;
+  const after = (height) => {
+    for (const c of rest)
+      Object.assign(c, { lane: flow.lanes.ringB, s: 100, speed: 0, halt: 1e9 });
+    Object.assign(car, {
+      lane: ramp21,
+      plan: flow.lanes.throughF,
+      s: at - 12,
+      speed: 7,
+      halt: 0,
+      ...placeOn(ramp21, at - 12),
+    });
+    const there = placeOn(ramp21, at).pos.clone();
+    there.y += height;
+    for (let i = 0; i < 60 * 8; i++) flow.advance(1 / 60, [there]);
+    return { speed: car.speed, past: car.s - at };
+  };
+  // A car's body and a walker's eyes above the ramp, then above Route 137.
+  for (const height of [0.65, 1.7]) {
+    const stopped = after(height);
+    assert(stopped.speed < 0.1 && stopped.past < -4, "drove into the player");
+  }
+  for (const height of [6, 7.2])
+    assert(after(height).past > 10, "stopped for the deck above");
+}
 console.log("lanes ok");

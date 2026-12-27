@@ -1,3 +1,4 @@
+import { rampRoll, rampRoute } from "./airoutes";
 import { roadRoll } from "./crossfall";
 import * as T from "three/webgpu";
 import { surveyed } from "./survey";
@@ -637,6 +638,15 @@ export function trafficModel(
     }
   }
   if (branch) {
+    // Southbound past the museum the ring is one way north: by the ramp.
+    const { ringF } = lanes,
+      way = rampRoute(ringF.pts);
+    if (way) {
+      ringF.pts = way.before;
+      ringF.at = ringF.at.slice(0, way.before.length);
+      shaped("ramp21", way.ramp).next = ringF.next;
+      ringF.next = [lanes.ramp21];
+    }
     const offset = (p: Lane, i: number, direction: number) =>
       roadPoint(
         p,
@@ -869,20 +879,29 @@ export function trafficModel(
     };
     for (const l of Object.values(lanes)) {
       const last: number[] = [];
-      l.rolls = l.pts.map((p, k) =>
-        bankAt(
-          p,
-          (l.pts[k + 1] ?? p)
-            .clone()
-            .sub(l.pts[k + 1] ? p : l.pts[k - 1])
-            .setY(0)
-            .normalize(),
-          last,
-        ),
+      l.rolls = l.pts.map(
+        (p, k) =>
+          (l.id === "ramp21" ? rampRoll(p) : undefined) ??
+          bankAt(
+            p,
+            (l.pts[k + 1] ?? p)
+              .clone()
+              .sub(l.pts[k + 1] ? p : l.pts[k - 1])
+              .setY(0)
+              .normalize(),
+            last,
+          ),
       );
     }
   }
 
+  /** A place so far along a ring lane; past the end of the southbound one it
+   *  is on the ramp it leads to. */
+  const onMain = (main: TrafficLane, s: number) => {
+    const l = main === lanes.ringF && s > length(main) && lanes.ramp21;
+    if (l) s -= length(main);
+    return { l: l || main, s: Math.min(s, length(l || main) - 1) };
+  };
   const spawn = (i: number) => {
     const direction = i % 2 ? 1 : -1;
     // The last eight start on the bridge.
@@ -894,8 +913,7 @@ export function trafficModel(
       origin + (direction < 0 ? 26 : 68) + (Math.floor(i / 2) * n) / 24,
     );
     const l = lanes[direction > 0 ? "ringF" : "ringB"];
-    const s = wrap((index - l.ring!.start) * direction) * spacing;
-    return { l, s: Math.min(s, length(l) - 1) };
+    return onMain(l, wrap((index - l.ring!.start) * direction) * spacing);
   };
   // Where a car goes when its lane ends. Bridge traffic is a share of the ring.
   const choose = (car: { lane: TrafficLane; trips: number }, i: number) => {
@@ -917,7 +935,8 @@ export function trafficModel(
       speed: 7,
       ...locate(l, s),
       get direction() {
-        return this.lane.ring?.direction ?? (this.lane.id === "south" ? 1 : -1);
+        const { ring, id } = this.lane;
+        return ring?.direction ?? (id === "south" || id === "ramp21" ? 1 : -1);
       },
       get index() {
         const { ring } = this.lane;
@@ -927,11 +946,14 @@ export function trafficModel(
       },
       set index(value) {
         const main = lanes[this.direction > 0 ? "ringF" : "ringB"];
-        this.lane = main;
-        this.s =
-          wrap((value - main.ring!.start) * main.ring!.direction) * spacing;
+        const at = onMain(
+          main,
+          wrap((value - main.ring!.start) * main.ring!.direction) * spacing,
+        );
+        this.lane = at.l;
+        this.s = at.s;
         this.plan = choose(this, i);
-        Object.assign(this, locate(main, this.s));
+        Object.assign(this, locate(this.lane, this.s));
       },
     } as Car;
     car.plan = choose(car, i);
@@ -1038,7 +1060,9 @@ export function trafficModel(
         gap = Math.min(gap, d - 6.5);
       });
       for (const p of obstacles) {
+        // Nor what is on the deck above, or below.
         if (car.pos.distanceToSquared(p) > 1600) continue;
+        if (Math.abs(p.y - car.pos.y) > 3) continue;
         const diff = p.clone().sub(car.pos);
         const d = diff.dot(car.forward);
         if (

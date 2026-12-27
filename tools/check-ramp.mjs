@@ -6,7 +6,8 @@ import * as T from "three/webgpu";
 const { deck, locateRamp } = await import("../src/rampway.ts");
 const { strayed } = await import("../src/reset.ts");
 const { pavingHeight } = await import("../src/interchange.ts");
-export function checkRamp(scene, road) {
+const { placeOn } = await import("../src/traffic.ts");
+export function checkRamp(scene, road, flow) {
   const bounds = [1870, 145, 2040, 360];
   const draw = stack(
     trianglesIn(scene, bounds, (o) => o.userData.far || o.name === "vehicle"),
@@ -77,6 +78,21 @@ export function checkRamp(scene, road) {
         "upper walking " + [s, w],
       );
       upper++;
+    }
+  }
+  // The cars' lane past the museum lies on what the player would drive on.
+  {
+    const lane = flow.lanes.ramp21,
+      surface = stack(
+        trianglesIn(new T.Scene().add(new T.Mesh(g)), [1810, 140, 2030, 365]),
+        4,
+      );
+    for (let s = 0; s <= lane.at.at(-1); s++) {
+      const { pos } = placeOn(lane, s);
+      const gap = Math.min(
+        ...surface(pos.x, pos.z).map((h) => Math.abs(h.y - pos.y)),
+      );
+      assert(gap < 0.15, "a car off the road " + [s, pos.x, pos.z, gap]);
     }
   }
   assert(upper > 100);

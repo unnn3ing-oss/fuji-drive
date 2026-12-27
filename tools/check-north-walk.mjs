@@ -21,7 +21,7 @@ for (const line of [NORTH.walk.inner, NORTH.walk.outer]) {
     );
   }
 }
-const { scene, road } = gameScene();
+const { scene, road, flow } = gameScene();
 const layout = route137Layout(road.paths[0], road.junctions[0]);
 const top = stack(
   trianglesIn(
@@ -66,5 +66,5 @@ for (let d = 260; d < 305; d += 0.25) {
 console.log("North bridge and market walk ok");
 
 const { checkRamp, driveRamp } = await import("./check-ramp.mjs");
-checkRamp(scene, road);
+checkRamp(scene, road, flow);
 await driveRamp(scene, road);
