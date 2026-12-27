@@ -84,7 +84,7 @@ function buttons() {
   $('deploy').disabled = running || !st || !st.canDeploy;
 }
 async function refresh(branch) {
-  st = null; buttons(); $('version').textContent = '讀取中…';
+  st = null; buttons(); $('link').removeAttribute('href'); $('link').textContent = ''; $('version').textContent = '讀取中…';
   try {
     st = await api('/api/status' + (branch ? '?branch=' + encodeURIComponent(branch) : ''));
     $('branch').replaceChildren(...st.branches.map((b) => new Option(b, b, false, b === st.branch)));

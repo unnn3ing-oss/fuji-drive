@@ -2,7 +2,7 @@
 // （git worktree，停在 origin 某個分支的提交），不動使用者自己的資料夾和分支。
 // 部署＝合併到 main：這裡只回傳 GitHub 的合併頁面網址，不推送、不碰帳號密鑰。
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { basename, dirname, join, resolve } from "node:path";
 
@@ -49,12 +49,13 @@ const freePort = () =>
     });
   });
 
-export function createHelper({ root, commands = projectCommands }) {
+export function createHelper({ root, commands = projectCommands, grace = 5000 }) {
   root = resolve(root);
   const work = join(dirname(root), `${basename(root)}-test-run`);
   const children = new Set();
   let cancelled = false,
-    busy = false;
+    busy = false,
+    running = Promise.resolve();
 
   // 每個子程序自成一組，取消時整組（含它再開的程序）一起結束
   function start(cmd, args, { cwd = root, onLine, extra } = {}) {
@@ -66,6 +67,7 @@ export function createHelper({ root, commands = projectCommands }) {
     });
     children.add(child);
     let out = "",
+      text = "",
       rest = "";
     const feed = (chunk) => {
       out += chunk;
@@ -73,14 +75,16 @@ export function createHelper({ root, commands = projectCommands }) {
       rest = parts.pop();
       for (const p of parts) if (p.trim()) onLine?.(p);
     };
-    child.stdout.setEncoding("utf8").on("data", feed);
+    // text 只收標準輸出，給要解析的指令用；警告訊息不能混進提交編號裡
+    child.stdout.setEncoding("utf8").on("data", (c) => (text += c));
+    child.stdout.on("data", feed);
     child.stderr.setEncoding("utf8").on("data", feed);
     const done = new Promise((finish) => {
       const end = (code) => {
         children.delete(child);
         if (rest.trim()) onLine?.(rest);
         rest = "";
-        finish({ code, out: out.trim() });
+        finish({ code, out: out.trim(), text: text.trim() });
       };
       child.on("error", (e) => {
         out += e.message;
@@ -101,7 +105,7 @@ export function createHelper({ root, commands = projectCommands }) {
   const must = async (args, cwd) => {
     const r = await git(args, cwd);
     if (r.code !== 0) throw new Error(`git ${args[0]} 失敗：${r.out}`);
-    return r.out;
+    return r.text;
   };
 
   const stateFile = async () =>
@@ -135,7 +139,7 @@ export function createHelper({ root, commands = projectCommands }) {
   async function status({ branch } = {}) {
     const online = (await git(["fetch", "--quiet", "--prune", "origin"])).code === 0;
     const all = await branches();
-    const current = (await git(["branch", "--show-current"])).out;
+    const current = (await git(["branch", "--show-current"])).text;
     if (!all.includes(branch))
       branch = all.includes(current) ? current : all[0];
     const s = { online, branches: all, branch, busy, canDeploy: false };
@@ -163,7 +167,7 @@ export function createHelper({ root, commands = projectCommands }) {
             : "";
     s.canDeploy = !s.deployReason;
     const repo = /github\.com[:/](.+?)(\.git)?$/.exec(
-      (await git(["remote", "get-url", "origin"])).out,
+      (await git(["remote", "get-url", "origin"])).text,
     )?.[1];
     s.compareUrl = `https://github.com/${repo ?? "unnn3ing-oss/fuji-drive"}/compare/main...${branch}?expand=1`;
     return s;
@@ -178,16 +182,41 @@ export function createHelper({ root, commands = projectCommands }) {
       await must(["checkout", "--quiet", "--force", "--detach", sha], work);
     } else {
       await git(["worktree", "prune"]);
-      await must(["worktree", "add", "--quiet", "--detach", work, sha]);
+      // 先記下是自己的資料夾：中途被關掉的話，下次還認得
       await writeState({ ...state, work });
+      await must(["worktree", "add", "--quiet", "--detach", work, sha]);
     }
   }
 
-  async function test(log, { branch }) {
-    if (busy) return { ok: false, message: "已經在測試了。" };
+  // 同一個專案同時只能有一個小幫手在測（它們共用測試資料夾）
+  async function lock() {
+    const file = join(dirname(await stateFile()), "fuji-test-helper.lock");
+    for (let again = false; ; again = true) {
+      try {
+        writeFileSync(file, String(process.pid), { flag: "wx" });
+        return () => rmSync(file, { force: true });
+      } catch (e) {
+        if (e.code !== "EEXIST" || again) throw e;
+      }
+      try {
+        process.kill(Number(readFileSync(file, "utf8")), 0);
+      } catch {
+        rmSync(file, { force: true }); // 上次沒收好，那個程序已經不在
+        continue;
+      }
+      throw new Error("另一個小幫手視窗正在測試中，請等它跑完或在那邊按取消。");
+    }
+  }
+
+  function test(log, options) {
+    if (busy) return Promise.resolve({ ok: false, message: "已經在測試了。" });
+    return (running = runTest(log, options));
+  }
+
+  async function runTest(log, { branch }) {
     busy = true;
     cancelled = false;
-    let preview, awake;
+    let preview, awake, unlock;
     const step = async (label, [cmd, args], extra) => {
       if (cancelled) throw new Error("已取消。");
       log(`▶ ${label}`);
@@ -197,12 +226,17 @@ export function createHelper({ root, commands = projectCommands }) {
       return r.out;
     };
     try {
+      unlock = await lock();
       const s = await status({ branch });
       if (!s.branches.includes(branch))
         return { ok: false, message: `遠端沒有這個分支：${branch}` };
       log(`▶ 測試 ${branch}　v${s.version}　${s.sha.slice(0, 7)}`);
       if (process.platform === "darwin")
         awake = start("caffeinate", ["-i", "-w", String(process.pid)]).child;
+      // 重測就先撤掉舊的通過紀錄，這次失敗時不能沿用
+      const old = await readState();
+      await writeState({ ...old, passed: old.passed.filter((p) => p !== s.sha) });
+      if (cancelled) throw new Error("已取消。");
       await checkout(s.sha);
       for (const [label, cmd, args] of commands.prepare(work))
         await step(label, [cmd, args]);
@@ -228,6 +262,8 @@ export function createHelper({ root, commands = projectCommands }) {
         URL: url,
         CHROMIUM: chromium,
       });
+      if ((await must(["rev-parse", "HEAD"], work)) !== s.sha)
+        throw new Error("測試資料夾在測試途中被換過版本，這次不算通過，請重測。");
       const state = await readState();
       await writeState({ ...state, passed: [s.sha, ...state.passed].slice(0, 20) });
       return { ok: true, message: `v${s.version}（${s.sha.slice(0, 7)}）完整測試通過。` };
@@ -235,18 +271,32 @@ export function createHelper({ root, commands = projectCommands }) {
       return { ok: false, message: e.message };
     } finally {
       if (preview) {
-        kill(preview.child);
+        stopChild(preview.child);
         await preview.done;
       }
-      if (awake) kill(awake);
+      if (awake) stopChild(awake);
+      unlock?.();
       busy = false;
     }
   }
 
-  function cancel() {
-    cancelled = true;
-    for (const child of children) kill(child);
+  // 先請它結束；不理會的話幾秒後強制結束
+  function stopChild(child) {
+    kill(child);
+    const force = setTimeout(() => kill(child, "SIGKILL"), grace);
+    child.once("close", () => clearTimeout(force));
   }
 
-  return { status, test, cancel, work };
+  function cancel() {
+    cancelled = true;
+    for (const child of children) stopChild(child);
+  }
+
+  // 取消並等到全部收乾淨
+  async function stop() {
+    cancel();
+    await running;
+  }
+
+  return { status, test, cancel, stop, work };
 }

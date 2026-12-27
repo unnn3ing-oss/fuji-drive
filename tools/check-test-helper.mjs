@@ -20,7 +20,7 @@ const clean = Object.fromEntries(
   Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")),
 );
 const git = (cwd, ...args) =>
-  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], {
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], {
     cwd,
     env: clean,
     encoding: "utf8",
@@ -141,6 +141,47 @@ writeFileSync(join(`${elsewhere}-test-run`, "keep"), "1");
 r = await run(createHelper({ root: elsewhere, commands: commands("") }));
 assert.equal(r.ok, false);
 assert.ok(existsSync(join(`${elsewhere}-test-run`, "keep")));
+
+// a pass is withdrawn when the same commit later fails
+helper = createHelper({ root, commands: commands("") });
+assert.equal((await run(helper)).ok, true);
+const passed = async () => (await helper.status({ branch: "work" })).passed;
+assert.equal(await passed(), true);
+helper = createHelper({ root, commands: commands("process.exit(1)") });
+await run(helper);
+assert.equal(await passed(), false);
+
+// a second helper on the same project may not test while one is testing
+rmSync(running);
+const slow = createHelper({
+  root,
+  commands: commands(
+    `require('fs').writeFileSync(${JSON.stringify(running)},'x');
+     process.on('SIGTERM',()=>{});setInterval(()=>{},1000)`,
+  ),
+  grace: 500,
+});
+const first = run(slow);
+while (!existsSync(running)) await new Promise((d) => setTimeout(d, 50));
+r = await run(createHelper({ root, commands: commands("") }));
+assert.equal(r.ok, false);
+assert.match(r.message, /另一個/);
+
+// a test that ignores being asked to stop is killed, and stop() waits for it
+await new Promise((d) => setTimeout(d, 300));
+await slow.stop();
+assert.equal((await first).ok, false);
+assert.equal((await run(createHelper({ root, commands: commands("") }))).ok, true);
+
+// cancelled while still fetching: the folder is never set up
+const third = join(temp, "third");
+git(temp, "clone", "-q", origin, third);
+helper = createHelper({ root: third, commands: commands("") });
+const early = run(helper);
+helper.cancel();
+assert.equal((await early).ok, false);
+assert.equal(existsSync(helper.work), false);
+assert.equal((await run(helper)).ok, true);
 
 // the page's server: wrong token and wrong host are refused
 const app = createApp({ helper });

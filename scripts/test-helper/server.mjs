@@ -57,7 +57,7 @@ export function createApp({
       if (route === "GET /api/job") {
         const from = Number(url.searchParams.get("from")) || 0;
         return send(res, 200, job
-          ? { ...job, lines: job.lines.slice(from - job.dropped), next: job.dropped + job.lines.length }
+          ? { ...job, lines: job.lines.slice(Math.max(0, from - job.dropped)), next: job.dropped + job.lines.length }
           : { lines: [], next: 0, done: true, ok: null });
       }
       if (route === "POST /api/test") {
@@ -77,9 +77,9 @@ export function createApp({
         return send(res, 200, {});
       }
       if (route === "POST /api/quit") {
-        helper.cancel();
+        await helper.stop();
         send(res, 200, { bye: true });
-        setTimeout(onQuit, 500);
+        setTimeout(onQuit, 200);
         return;
       }
       send(res, 404, { error: "not_found" });
@@ -109,8 +109,7 @@ async function main() {
   // 關掉視窗或按 Control+C 時，一起結束測試和預覽伺服器
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"])
     process.on(signal, () => {
-      app.helper.cancel();
-      setTimeout(() => process.exit(0), 500);
+      app.helper.stop().then(() => process.exit(0));
     });
   await app.listen(0);
   console.log("測試部署小幫手已啟動（只有這台電腦連得到）。");
