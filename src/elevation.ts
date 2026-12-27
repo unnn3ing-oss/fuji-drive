@@ -311,6 +311,31 @@ function inside(ring: number[][]) {
 
 type RoadPoint = { x: number; z: number; path: Path; i: number };
 
+// Sparse 2 m grid from tools/roadside.py. Missing corners contribute
+// the original terrain, so the transition also works across gaps.
+function roadsideTerrain(data: Int16Array) {
+  if (data.length % 4) throw new Error("Invalid roadside grid");
+  const offsets = new Map<number, number>();
+  for (let i = 0; i < data.length; i += 4)
+    offsets.set(data[i] * 65536 + data[i + 1], i);
+  return (x: number, z: number, base: number) => {
+    const u = x / 2,
+      v = z / 2,
+      i = Math.floor(u),
+      j = Math.floor(v);
+    let y = base;
+    for (let a = i; a <= i + 1; a++)
+      for (let b = j; b <= j + 1; b++) {
+        const k = offsets.get(a * 65536 + b);
+        if (k === undefined) continue;
+        const weight =
+          ((1 - Math.abs(u - a)) * (1 - Math.abs(v - b)) * data[k + 3]) / 1000;
+        y += weight * (toY(data[k + 2] / 10) - base);
+      }
+    return Math.max(y, WATER_Y + 0.15);
+  };
+}
+
 export function groundModel(
   grid: Profile["grid"],
   heights: Uint16Array, // decimetres of altitude, row by row from the north
@@ -319,7 +344,9 @@ export function groundModel(
   nodes: T.Vector3[],
   lake: number[][],
   under: number[][] = [], // a road passing below a bridge approach
+  roadside?: Int16Array,
 ) {
+  const detail = roadside && roadsideTerrain(roadside);
   const inLake = inside(lake);
   /** The land as surveyed, ignoring the roads. */
   function survey(x: number, z: number) {
@@ -511,6 +538,9 @@ export function groundModel(
     else {
       const { distance: d, y: r } = near;
       let land = natural(x, z);
+      // Fade before the 30 m woodland threshold so the seeded trees stay put.
+      if (detail && d > VERGE && d < 30 && !inLake(x, z))
+        land = T.MathUtils.lerp(land, detail(x, z, land), Math.min(1, (30 - d) / 4));
       if (d > 400 && !inLake(x, z))
         land += (FLOOR - land) * Math.min(1, (d - 400) / (REACH - 400));
       const out = Math.max(0, d - VERGE);

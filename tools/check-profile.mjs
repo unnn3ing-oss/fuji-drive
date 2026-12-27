@@ -194,7 +194,30 @@ for (const bore of bores) {
   );
 }
 
-const model = groundModel(grid, heights, paths, bridge, centers, map.lake);
+const raw = read("roadside.bin");
+const roadside = new Int16Array(raw.buffer, raw.byteOffset, raw.length / 2);
+const base = groundModel(grid, heights, paths, bridge, centers, map.lake);
+const model = groundModel(
+  grid,
+  heights,
+  paths,
+  bridge,
+  centers,
+  map.lake,
+  [],
+  roadside,
+);
+let changed = 0;
+for (let k = 0; k < roadside.length; k += 80) {
+  const x = roadside[k] * 2,
+    z = roadside[k + 1] * 2;
+  const diff = Math.abs(model.height(x, z) - base.height(x, z));
+  assert(Number.isFinite(diff));
+  if (diff > 0.1) changed++;
+}
+assert(changed > 100, "roadside survey missing");
+for (const { x, z } of ring.pts)
+  assert.equal(model.height(x, z), base.height(x, z));
 const { tiles, bored } = groundGeometry(model, grid, bores);
 
 // The ground is one sheet. Its triangles, with a grid to find those over a
@@ -340,6 +363,7 @@ const cut = groundModel(
   centers,
   map.lake,
   LAKESIDE,
+  roadside,
 );
 const [ux, uz] = [1162, 1137];
 const deck = bridge.pts.reduce((a, b) =>

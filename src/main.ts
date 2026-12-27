@@ -94,7 +94,7 @@ async function start() {
     worker.onerror = reject;
     worker.postMessage(new URL(".", location.href).href);
   });
-  const { map, profile, survey, dem, ground } = await data;
+  const { map, profile, survey, dem, ground, roadside } = await data;
   worker.terminate();
   if (param.has("bench")) return (await import("./bench")).run(map, dem, param);
   await stage(0.45, "啟動繪圖…");
@@ -119,7 +119,15 @@ async function start() {
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera(64, 1, 0.06, 48000);
   await stage(0.6, "建立道路、地形與景物…");
-  const road: any = build(scene, map, dem, profile, ground, survey.stretches);
+  const road: any = build(
+    scene,
+    map,
+    dem,
+    profile,
+    ground,
+    survey.stretches,
+    roadside,
+  );
   await stage(0.9, "配置車流…");
   const lamps = new LampField();
   scene.add(lamps);

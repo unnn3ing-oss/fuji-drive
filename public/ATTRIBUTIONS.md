@@ -6,6 +6,7 @@
 * Roads and heights have been edited for game use. Do not use for navigation.
 * Code is MIT. Third-party libraries retain their own licenses. See third-party.txt in the release build.
 * world.json 與程式內北端路口、國道 137 的部分道路緣座標 參考国土地理院ベクトルタイル提供実験 https://github.com/gsi-cyberjapan/experimental_bvmap ，座標轉換後取用路口分隔島與道路緣的位置。
+* roadside.bin 環湖道路兩側地形。出典：山梨県「山梨県点群データ（航空LP・MMS）」https://www.geospatial.jp/ckan/dataset/yamanashi-pointcloud-2024 （CC BY 4.0）。取地面分類點，假設 EPSG:6676，以 2 m 網格中位數和原地形混合，缺測及保護區沿用原地形。
 * 程式內河口湖大橋南端路口的標線、路面範圍與分隔桿位置 出典：山梨県「山梨県点群データ（航空LP・MMS）」https://www.geospatial.jp/ckan/dataset/yamanashi-pointcloud-2024 （CC BY 4.0）の MMS 点群（メッシュ 08LE8519）を加工して作成。
 * profile.json 的河口湖大橋橋面、南引道與南端路口高程，以及 src/road-data/south-crossfall.json、tools/survey-traces/south-heights.json 出典：山梨県「山梨県点群データ（航空LP・MMS）」https://www.geospatial.jp/ckan/dataset/yamanashi-pointcloud-2024 （CC BY 4.0）の MMS 点群（メッシュ 08LE8519、08LE8509、08LE8600、08LE7690）を加工して作成。
 * 河口湖大橋北端路口的標線、車道、島、路緣、步道、桿位與高程（src/road-data/north-junction.json、north-crossfall.json、tools/survey-traces/north-guides.json、north-paint.json、north-heights.json，以及 profile.json、world.json 的對應部分） 出典：山梨県「山梨県点群データ（航空LP・MMS）」https://www.geospatial.jp/ckan/dataset/yamanashi-pointcloud-2024 （CC BY 4.0）の MMS 点群（メッシュ 08LE7690、08LE7680、08LE7691）を加工して作成。
