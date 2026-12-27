@@ -13,6 +13,19 @@ import { fromSouth, NORTH, SOUTH, type Point } from "./rules";
 
 type Height = (x: number, z: number) => number;
 
+/** The nearest road surface: how far off, and how high there; none within the
+ * cells looked at gives nothing. */
+export function nearRoad(paths: Path[]) {
+  const nearest = abreast(paths);
+  return (x: number, z: number) => {
+    let found: { d: number; h: number } | undefined;
+    nearest(x, z, (d, h) => {
+      if (!(found && found.d <= d)) found = { d, h };
+    });
+    return found;
+  };
+}
+
 /** Height of the nearest road surface. */
 export function roadHeight(paths: Path[]): Height {
   const nearest = abreast(paths);

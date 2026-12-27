@@ -24,7 +24,18 @@ export const paintData = () => data;
  * across with the road. The file, and the editor's view of it, keep them as
  * they are.
  */
-export function roadPaintData(ring: Path, from: PaintData = data): PaintData {
+export function roadPaintData(ring: Path, all: PaintData = data): PaintData {
+  // What was drawn anew goes where it was drawn, in its own layer
+  // (addedpaint.ts): none of the moving below is for it.
+  const built = <I extends { added?: boolean }>(items: I[]) =>
+    items.filter((i) => !i.added);
+  const from = {
+    ...all,
+    lines: built(all.lines),
+    shapes: built(all.shapes),
+    texts: built(all.texts),
+    hatches: built(all.hatches),
+  };
   const theirs = ([x, z]: Point) => {
     let best = -1,
       near = 8;

@@ -3,6 +3,8 @@
 // The game draws from it (paintdraw.ts) and the editor (?edit) changes it.
 // Everything here is free of the DOM, so node can check it.
 import MARKINGS from "./road-data/jp-road-markings.json" with { type: "json" };
+import { controls, flatten } from "./anchor/geometry";
+import * as A from "./anchor/model";
 
 export type P = [number, number];
 export type Color = "white" | "orange" | "worn";
@@ -16,8 +18,12 @@ export type Line = {
   gap?: number;
   role?: "zone" | "edge" | "stop";
   points: P[];
+  /** Anchors and handles, where it was drawn with them: `points` follow. */
+  curve?: Curve;
   group?: string;
+  added?: boolean;
 };
+export type Curve = { closed: boolean; anchors: A.Anchor[] };
 export type Shape = {
   id: string;
   kind: "arrow" | "letter" | "chevron" | "dash" | "bar" | "nose" | "piece";
@@ -25,6 +31,7 @@ export type Shape = {
   outline: P[];
   holes?: P[][];
   group?: string;
+  added?: boolean;
 };
 /** A character drawn on a sheet. `angle` turns it as three.js rotateY does. */
 export type Text = {
@@ -35,6 +42,7 @@ export type Text = {
   width: number;
   length: number;
   group?: string;
+  added?: boolean;
 };
 /** A hatched zone drawn from its outline. `heading` is the way of travel, in
  * radians clockwise from north; `angle` is that of the stripes to it. */
@@ -46,6 +54,7 @@ export type Hatch = {
   width: number;
   pitch: number;
   group?: string;
+  added?: boolean;
 };
 export type PaintData = {
   version: 1;
@@ -61,8 +70,8 @@ export type PaintData = {
 export type Item = Line | Shape | Text | Hatch;
 const COLLECTIONS = ["lines", "shapes", "texts", "hatches"] as const;
 
-/** The map box everything must lie in. */
-export const BOUNDS = { x0: 1400, z0: 250, x1: 1960, z1: 760 };
+/** The map box everything must lie in: all of the game's map. */
+export const BOUNDS = { x0: -7000, z0: -3100, x1: 4200, z1: 4000 };
 
 // --- Reading and writing -------------------------------------------------
 
@@ -123,8 +132,11 @@ export function validate(v: any): PaintData {
     ids.add(name);
     return name;
   };
-  const group = (o: any) =>
-    o.group === undefined ? {} : { group: word(o.group, "group") };
+  // `added` marks what was drawn anew: the road survey leaves it where it is.
+  const group = (o: any) => ({
+    ...(o.group === undefined ? {} : { group: word(o.group, "group") }),
+    ...(o.added ? { added: true } : {}),
+  });
   const data: PaintData = {
     version: 1,
     lines: list(v.lines, "lines", 1000).map((l): Line => {
@@ -133,8 +145,13 @@ export function validate(v: any): PaintData {
         color: oneOf(l.color, COLORS, "顏色"),
         width: num(l.width, 0.05, 1, "線寬"),
         ...group(l),
-        points: places(l.points, 2, "線"),
+        points:
+          l.curve === undefined ? places(l.points, 2, "線") : [],
       };
+      if (l.curve !== undefined) {
+        out.curve = curveOf(l.curve);
+        out.points = places(sample(out.curve), 2, "曲線");
+      }
       if (lengthOf(out.points) < SHORTEST) fail("長度為零的線");
       if (l.dash !== undefined || l.gap !== undefined) {
         out.dash = num(l.dash, 0.1, 50, "虛線長");
@@ -190,6 +207,167 @@ export function validate(v: any): PaintData {
     })),
   };
   return data;
+}
+
+// --- Curves ----------------------------------------------------------------
+
+const asDoc = (paths: A.Path[]): A.Doc => ({ ...A.empty(), paths });
+/** A curve as read from a file, its anchors checked as the draft's are. */
+function curveOf(v: any): Curve {
+  if (typeof v?.closed !== "boolean") fail("曲線");
+  const [path] = A.validate(
+    asDoc([{ id: "p1", closed: v.closed, anchors: v.anchors }]),
+  ).paths;
+  if (path.anchors.length < 2) fail("曲線點數不足");
+  for (const a of path.anchors) spot(a.p, "曲線");
+  return { closed: path.closed, anchors: path.anchors };
+}
+
+/** The points along a curve, within 1 cm of it unless that takes too many. */
+export function sample({ closed, anchors }: Curve): P[] {
+  const path = { id: "p1", closed, anchors };
+  for (let tolerance = 0.01; ; tolerance *= 2) {
+    const out: P[] = [point(anchors[0].p)];
+    for (let i = 0; i < A.segments(path); i++) {
+      const [a, b] = A.ends(path, i);
+      // A straight run needs only its end.
+      const along =
+        !a.out && !b.in ? [b.p] : flatten(controls(a, b), tolerance).slice(1);
+      for (const s of along) {
+        const p = point("p" in s ? s.p : s),
+          last = out.at(-1)!;
+        if (p[0] !== last[0] || p[1] !== last[1]) out.push(p);
+      }
+    }
+    if (out.length <= 2000 || tolerance > 1) return out;
+  }
+}
+
+/** The lines drawn as curves, as the anchor tools take them: a line's id is
+ * its path's. */
+export const curvePaths = (data: PaintData): A.Path[] =>
+  data.lines.flatMap((l) =>
+    l.curve ? [{ id: l.id, ...structuredClone(l.curve) }] : [],
+  );
+
+export type Look = Pick<Line, "color" | "width" | "dash" | "gap">;
+/**
+ * The drawing with its curves as the anchor tools now have them: changed ones
+ * resampled, those gone removed, and new ones given `look`. The same drawing
+ * if nothing changed.
+ */
+export function setCurves(
+  data: PaintData,
+  paths: A.Path[],
+  look: Look = { color: "white", width: 0.15 },
+): PaintData {
+  const byId = new Map(paths.map((p) => [p.id, p]));
+  let changed = false;
+  const lines = data.lines.flatMap((line): Line[] => {
+    if (!line.curve) return [line];
+    const path = byId.get(line.id);
+    byId.delete(line.id);
+    if (!path) {
+      changed = true;
+      return [];
+    }
+    const curve = { closed: path.closed, anchors: path.anchors };
+    if (JSON.stringify(curve) === JSON.stringify(line.curve)) return [line];
+    changed = true;
+    const points = sample(curve);
+    return points.length > 1
+      ? [{ ...line, curve: structuredClone(curve), points }]
+      : [];
+  });
+  let next = { ...data, lines };
+  for (const path of byId.values()) {
+    const curve = structuredClone({
+        closed: path.closed,
+        anchors: path.anchors,
+      }),
+      points = sample(curve);
+    if (points.length < 2 || lengthOf(points) < SHORTEST) continue;
+    changed = true;
+    next = {
+      ...next,
+      lines: [
+        ...next.lines,
+        { id: freeId(next, "line"), ...look, added: true, curve, points },
+      ],
+    };
+  }
+  return changed ? next : data;
+}
+
+/** Straight lines among `ids` become curves of corners, point for point. */
+export function toCurve(data: PaintData, ids: string[]): PaintData {
+  const taken = new Set(curvePaths(data).flatMap((p) => p.anchors).map((a) => a.id));
+  let n = 0;
+  const next = () => {
+    do n++;
+    while (taken.has(`n${n}`));
+    return `n${n}`;
+  };
+  return only(data, ids, (line) => {
+    if (!line.points || line.curve) return line;
+    const round =
+      line.points.length > 3 &&
+      line.points[0][0] === line.points.at(-1)[0] &&
+      line.points[0][1] === line.points.at(-1)[1];
+    const at: P[] = round ? line.points.slice(0, -1) : line.points;
+    const anchors = at
+      .filter(
+        (p, i) =>
+          !i || Math.hypot(p[0] - at[i - 1][0], p[1] - at[i - 1][1]) >= A.CLOSEST,
+      )
+      .map((p) => ({
+        id: next(),
+        p: [...p],
+        in: null,
+        out: null,
+        mode: "corner",
+      }));
+    return { ...line, curve: { closed: round, anchors } };
+  });
+}
+
+/** Copies of items, moved by (dx, dz): new ids, their groups their own. */
+export function duplicate(
+  data: PaintData,
+  ids: string[],
+  dx: number,
+  dz: number,
+  from: PaintData = data,
+) {
+  let next = data;
+  const made: string[] = [],
+    groups = new Map<string, string>(),
+    anchors = new Set(
+      curvePaths(data).flatMap((p) => p.anchors).map((a) => a.id),
+    );
+  let n = 0;
+  for (const key of COLLECTIONS)
+    for (const item of (from[key] as Item[]).filter((i) => ids.includes(i.id))) {
+      const copy: any = {
+        ...structuredClone(item),
+        id: freeId(next, "points" in item ? "line" : "item"),
+        added: true,
+      };
+      if (item.group) {
+        if (!groups.has(item.group))
+          groups.set(item.group, freeId(next, "group"));
+        copy.group = groups.get(item.group);
+      }
+      for (const a of copy.curve?.anchors ?? []) {
+        do n++;
+        while (anchors.has(`n${n}`));
+        a.id = `n${n}`;
+        anchors.add(a.id);
+      }
+      next = { ...next, [key]: [...(next[key] as Item[]), copy] };
+      made.push(copy.id);
+    }
+  return { data: translate(next, made, dx, dz), ids: made };
 }
 
 /** One item to a line, so that changes read well in a diff. */
@@ -260,7 +438,23 @@ const only = (data: PaintData, ids: string[], change: (item: any) => any) => {
 function moved(item: any, move: (p: P) => P) {
   const out = { ...item };
   const all = (points: P[]) => points.map((p) => point(move(p)));
-  if (out.points) out.points = all(out.points);
+  if (out.curve) {
+    out.curve = {
+      closed: out.curve.closed,
+      anchors: out.curve.anchors.map((a: A.Anchor) => {
+        const p = point(move(a.p)),
+          // A handle goes as its end does, turned with it.
+          handle = (h: P | null) => {
+            if (!h) return null;
+            const to = move([a.p[0] + h[0], a.p[1] + h[1]]),
+              at = move(a.p);
+            return point([to[0] - at[0], to[1] - at[1]]);
+          };
+        return { ...a, p, in: handle(a.in), out: handle(a.out) };
+      }),
+    };
+    out.points = sample(out.curve);
+  } else if (out.points) out.points = all(out.points);
   if (out.outline) out.outline = all(out.outline);
   if (out.holes) out.holes = out.holes.map(all);
   if (out.at) out.at = point(move(out.at));
@@ -313,7 +507,8 @@ function edit(
 ) {
   const item = find(data, id),
     points = item && rings(item)[ring];
-  const next = points && change(points, item);
+  // A curve's points are sampled from it: they are not edited one by one.
+  const next = points && !(item as Line).curve && change(points, item);
   if (!next) return data;
   return only(data, [id], (i) =>
     i.points

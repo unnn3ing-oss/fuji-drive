@@ -34,7 +34,7 @@ for (const [why, spoil] of [
   ["lines not a list", (d) => (d.lines = {})],
   ["one point", (d) => (d.lines[0].points = [[1600, 540]])],
   ["not a number", (d) => (d.lines[0].points[0] = [null, 540])],
-  ["far away", (d) => (d.lines[0].points[0] = [0, 0])],
+  ["far away", (d) => (d.lines[0].points[0] = [-9000, 0])],
   ["colour", (d) => (d.lines[0].color = "red")],
   ["width", (d) => (d.lines[0].width = 40)],
   ["two ids", (d) => (d.shapes[0].id = d.lines[0].id)],
@@ -281,6 +281,89 @@ assert.equal(await post(good, { origin: `http://127.0.0.1:${port}` }), 200);
 assert.equal(readFileSync(target, "utf8"), good);
 server.close();
 rmSync(dir, { recursive: true });
+// --- Curves, the whole map, added items and copies -------------------------
+{
+  // Far from the north junction is now as good a place as any.
+  const curve = {
+    closed: false,
+    anchors: [
+      { id: "n1", p: [-2000, 100], in: null, out: [10, 0], mode: "smooth" },
+      { id: "n2", p: [-1970, 130], in: [0, -10], out: null, mode: "smooth" },
+    ],
+  };
+  const bent = {
+    id: "line-new-1",
+    color: "white",
+    width: 0.15,
+    added: true,
+    curve,
+    points: [
+      [0, 0],
+      [1, 1],
+    ],
+  };
+  const made = P.validate(only(bent));
+  const [line] = made.lines;
+  // The points are the curve's, whatever was given with it.
+  assert.deepEqual(line.points[0], [-2000, 100]);
+  assert.deepEqual(line.points.at(-1), [-1970, 130]);
+  assert(line.points.length > 8 && line.points.length <= 2000);
+  assert.equal(line.added, true);
+  assert.deepEqual(P.validate(JSON.parse(P.serialise(made))), made);
+  assert.throws(() => P.validate(only({ ...bent, curve: { closed: false } })));
+  assert.throws(() => P.validate(only({ ...bent, width: 9 })));
+  // Moved and turned, the curve goes with its points.
+  const moved = P.translate(made, ["line-new-1"], 5, -3).lines[0];
+  assert.deepEqual(moved.curve.anchors[0].p, [-1995, 97]);
+  assert.deepEqual(moved.curve.anchors[0].out, [10, 0]);
+  assert.deepEqual(moved.points[0], [-1995, 97]);
+  const turned = P.rotate(made, ["line-new-1"], Math.PI / 2, [-2000, 100]);
+  const t = turned.lines[0];
+  near(t.curve.anchors[0].out[0], 0, 1e-3);
+  near(t.curve.anchors[0].out[1], 10, 1e-3);
+  near(t.points.at(-1)[0], -2030, 1e-3);
+  assert.deepEqual(P.validate(turned).lines[0].points, t.points);
+  // Its samples are not points to be pulled about one by one.
+  assert.equal(P.movePoint(made, "line-new-1", 0, 2, [-1990, 90]), made);
+  assert.equal(P.insertPoint(made, "line-new-1", 0, 0, [-1999, 100]), made);
+  assert.equal(P.deletePoint(made, "line-new-1", 0, 1), made);
+  // Curves taken from the anchor tools replace and remove the file's.
+  const next = P.setCurves(
+    made,
+    [{ id: "p2", closed: false, anchors: curve.anchors }],
+    { color: "orange", width: 0.2, dash: 3, gap: 2 },
+  );
+  assert.equal(next.lines.length, 1);
+  assert.equal(next.lines[0].color, "orange");
+  assert.equal(next.lines[0].dash, 3);
+  assert.equal(next.lines[0].added, true);
+  assert.equal(P.setCurves(made, P.curvePaths(made)), made, "no change");
+  // A straight line becomes a curve of corners, its points kept.
+  const flat = only(straight(1600, 1620, 540));
+  const curved = P.toCurve(flat, ["t1600"]).lines[0];
+  assert.equal(curved.curve.anchors.length, 3);
+  assert.equal(curved.curve.anchors[1].mode, "corner");
+
+  // Copies are their own: new ids, a group of their own, marked as added.
+  const word = file.texts.find((t) => t.group);
+  const group = P.itemsOf(file).filter((i) => i.group === word.group);
+  const copy = P.duplicate(
+    file,
+    [...group.map((i) => i.id), file.lines[0].id],
+    20,
+    10,
+  );
+  assert.equal(copy.ids.length, group.length + 1);
+  const copies = copy.ids.map((id) => P.find(copy.data, id));
+  assert(copies.every((i) => i.added && !ids.includes(i.id)));
+  const groups = new Set(copies.map((i) => i.group).filter(Boolean));
+  assert.equal(groups.size, file.lines[0].group ? 2 : 1);
+  assert(!groups.has(word.group));
+  P.validate(copy.data);
+  near(copies.find((c) => c.char === word.char).at[0], word.at[0] + 20, 1e-3);
+  assert.equal(P.itemsOf(copy.data).length, ids.length + copy.ids.length);
+}
+
 console.log("editor ok", {
   lines: file.lines.length,
   shapes: file.shapes.length,

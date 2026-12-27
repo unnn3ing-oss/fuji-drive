@@ -9,7 +9,7 @@ import { registerHooks } from "node:module";
 import { Vector3 } from "three/webgpu";
 registerHooks({
   resolve: (name, context, next) =>
-    next(/^\.{1,2}\/[a-z0-9]+$/.test(name) ? name + ".ts" : name, context),
+    next(/^\.{1,2}\/[a-z0-9/]+$/.test(name) ? name + ".ts" : name, context),
 });
 const { roadNetwork, roadColliders, groundModel } =
   await import("../src/elevation.ts");

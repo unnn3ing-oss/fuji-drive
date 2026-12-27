@@ -6,7 +6,7 @@ import { CatmullRomCurve3, Vector3 } from "three/webgpu";
 import { registerHooks } from "node:module";
 registerHooks({
   resolve: (name, context, next) =>
-    next(/^\.{1,2}\/[a-z0-9]+$/.test(name) ? name + ".ts" : name, context),
+    next(/^\.{1,2}\/[a-z0-9/]+$/.test(name) ? name + ".ts" : name, context),
 });
 const {
   makePath,
