@@ -2,6 +2,9 @@
 the prefecture's road scan, into src/road-data/interchange.json.
 
 Usage: python3 -I tools/interchange.py <scan.las or cloud.npy>...
+       python3 -I tools/interchange.py --paint
+
+--paint lays only the paint again from the trace, which needs no scan.
 
 Reads tools/survey-traces/interchange.json. A .npy holds x, z (map metres) and
 altitude in its first three columns. The result is in map coordinates, heights
@@ -10,7 +13,6 @@ version control.
 """
 import json, pathlib, sys
 import numpy as np
-from scipy.spatial import Delaunay, cKDTree
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 LAKE, WATER_Y = 830.5, -0.36  # as src/network.ts
@@ -47,6 +49,7 @@ def resample(line, step, closed=False):
 
 
 def triangulate(poly, step=2.0):
+    from scipy.spatial import Delaunay, cKDTree
     edge = resample(poly, 1.0, closed=True)
     low, high = poly.min(0), poly.max(0)
     g = np.stack(np.meshgrid(np.arange(low[0], high[0], step), np.arange(low[1], high[1], step)), -1).reshape(-1, 2)
@@ -66,7 +69,65 @@ def triangulate(poly, step=2.0):
     return p, tri
 
 
+def painted(trace):
+    """The traced paint in map coordinates."""
+    origin, end = np.array(trace["axis"], float)
+    along = (end - origin) / np.hypot(*(end - origin))
+    left = np.array([along[1], -along[0]])
+
+    def place(item, px=None):
+        px = np.array(item["px"] if px is None else px, float)
+        u = trace["strips"][item["strip"]] + px[:, 0] * trace["res"]
+        v = trace["v0"] - px[:, 1] * trace["res"]
+        return np.round(origin + u[:, None] * along + v[:, None] * left, 2).tolist()
+
+    def owned(item, bar=False):
+        """The strips overlap; each draws only up to where the next begins,
+        or what both show is painted twice. None if nothing of it is left."""
+        if item["strip"] + 1 >= len(trace["strips"]):
+            return item["px"]
+        limit = (trace["strips"][item["strip"] + 1] - trace["strips"][item["strip"]]) / trace["res"]
+        px = item["px"]
+        if bar:
+            return px if np.mean([q[0] for q in px]) < limit else None
+        out = []
+        for i, q in enumerate(px):
+            if q[0] <= limit:
+                out.append(q)
+                continue
+            if i:
+                a = px[i - 1]
+                t = (limit - a[0]) / (q[0] - a[0])
+                if t > 0:
+                    out.append([limit, a[1] + (q[1] - a[1]) * t])
+            break
+        return out if len(out) > 1 else None
+
+    # The tunnel paints its own from its mouth on.
+    bore = json.loads((ROOT / "src/road-data/oisaka.json").read_text())
+
+    def outside(points):
+        p = np.array(points)
+        s = (p - bore["origin"]) @ bore["direction"] - bore["bore"][0]
+        if (s <= 0).all():
+            return points
+        i = int(np.argmax(s > 0))
+        if i == 0:
+            return []
+        cut = p[i - 1] + (p[i] - p[i - 1]) * (-s[i - 1] / (s[i] - s[i - 1]))
+        return points[:i] + [np.round(cut, 2).tolist()]
+
+    lines = [(q.get("width", 0.15), outside(place(q, px)))
+             for part, bar in (("lines", False), ("bars", True), ("chevrons", True))
+             for q in trace[part] for px in [owned(q, bar)] if px]
+    return {
+        "lines": [{"widthM": w, "points": p} for w, p in lines if len(p) > 1],
+        "arrows": [dict(zip(("at", "to"), place(q))) for q in trace["arrows"]],
+    }
+
+
 def main():
+    from scipy.spatial import cKDTree
     trace = json.loads((ROOT / "tools/survey-traces/interchange.json").read_text())
     pts = np.vstack([cloud(n) for n in sys.argv[1:]])
     o = trace["outline"]
@@ -107,34 +168,7 @@ def main():
     walk, wtri = triangulate(np.vstack([kerb, back[::-1]]), 1.2)
     wy = heights(resample(kerb, 0.5))[cKDTree(resample(kerb, 0.5)).query(walk)[1]] + 0.15
 
-    origin, end = np.array(trace["axis"], float)
-    along = (end - origin) / np.hypot(*(end - origin))
-    left = np.array([along[1], -along[0]])
-
-    def place(item):
-        u = trace["strips"][item["strip"]] + np.array(item["px"])[:, 0] * trace["res"]
-        v = trace["v0"] - np.array(item["px"])[:, 1] * trace["res"]
-        return np.round(origin + u[:, None] * along + v[:, None] * left, 2).tolist()
-
-    # The tunnel paints its own from its mouth on.
-    bore = json.loads((ROOT / "src/road-data/oisaka.json").read_text())
-
-    def outside(points):
-        p = np.array(points)
-        s = (p - bore["origin"]) @ bore["direction"] - bore["bore"][0]
-        if (s <= 0).all():
-            return points
-        i = int(np.argmax(s > 0))
-        if i == 0:
-            return []
-        cut = p[i - 1] + (p[i] - p[i - 1]) * (-s[i - 1] / (s[i] - s[i - 1]))
-        return points[:i] + [np.round(cut, 2).tolist()]
-
-    lines = [(q.get("width", 0.15), outside(place(q))) for q in trace["lines"] + trace["bars"] + trace["chevrons"]]
-    paint = {
-        "lines": [{"widthM": w, "points": p} for w, p in lines if len(p) > 1],
-        "arrows": [dict(zip(("at", "to"), place(q))) for q in trace["arrows"]],
-    }
+    paint = painted(trace)
     mesh = lambda p, y, t: {"vertices": np.round(np.column_stack([p[:, 0], y, p[:, 1]]), 3).tolist(), "triangles": t.tolist()}
     out = {
         "note": "Written by tools/interchange.py from tools/survey-traces/interchange.json and the road scan. "
@@ -157,4 +191,12 @@ def main():
     print(len(p), "vertices", len(tri), "triangles", "height", y.min() + LAKE - WATER_Y, y.max() + LAKE - WATER_Y)
 
 
-main()
+def repaint():
+    trace = json.loads((ROOT / "tools/survey-traces/interchange.json").read_text())
+    out = ROOT / "src/road-data/interchange.json"
+    data = json.loads(out.read_text())
+    data["paint"] = painted(trace)
+    out.write_text(json.dumps(data, separators=(",", ":")) + "\n")
+
+
+repaint() if sys.argv[1:] == ["--paint"] else main()

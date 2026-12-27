@@ -382,9 +382,21 @@ def thin(p, most=0.02):
 
 
 def clipped(p):
-    """The part of a polyline inside the drawn sides."""
-    q = p[(abs(p[:, 1]) < FAR - 0.25) & (p[:, 0] < TOTAL - 0.4)]
-    return q if len(q) > 1 else None
+    """The part of a polyline inside the drawn sides, cut at their limit and
+    not at the last whole point inside it."""
+    # How far inside each limit a point is; negative outside.
+    room = np.stack([FAR - 0.25 - p[:, 1], FAR - 0.25 + p[:, 1], TOTAL - 0.4 - p[:, 0]], 1)
+    out = []
+    for i, q in enumerate(p):
+        if (room[i] > 0).all():
+            out.append(q)
+        if i + 1 == len(p):
+            break
+        # Where the segment crosses a limit while within the others.
+        for t in sorted(a / (a - b) for a, b in zip(room[i], room[i + 1]) if (a > 0) != (b > 0)):
+            if (room[i] + (room[i + 1] - room[i]) * t > -1e-9).all():
+                out.append(q + (p[i + 1] - q) * t)
+    return np.array(out) if len(out) > 1 else None
 
 
 def soften(p, sigma=2.5):
