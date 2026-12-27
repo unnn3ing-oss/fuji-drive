@@ -280,6 +280,20 @@ export function setCurves(
       : [];
   });
   let next = { ...data, lines };
+  /** The look of the line a new path was cut from: one sharing a place. */
+  const parent = (path: A.Path): Look | undefined => {
+    const places = new Set(path.anchors.map((a) => `${point(a.p)}`));
+    const from = data.lines.find((l) =>
+      l.curve?.anchors.some((a) => places.has(`${point(a.p)}`)),
+    );
+    return (
+      from && {
+        color: from.color,
+        width: from.width,
+        ...(from.dash ? { dash: from.dash, gap: from.gap } : {}),
+      }
+    );
+  };
   for (const path of byId.values()) {
     const curve = structuredClone({
         closed: path.closed,
@@ -288,11 +302,13 @@ export function setCurves(
       points = sample(curve);
     if (points.length < 2 || lengthOf(points) < SHORTEST) continue;
     changed = true;
+    // The line goes by its path's name, so that the tools keep hold of it.
+    const id = find(next, path.id) ? freeId(next, "line") : path.id;
     next = {
       ...next,
       lines: [
         ...next.lines,
-        { id: freeId(next, "line"), ...look, added: true, curve, points },
+        { id, ...(parent(path) ?? look), added: true, curve, points },
       ],
     };
   }

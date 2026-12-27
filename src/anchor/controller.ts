@@ -132,6 +132,8 @@ export class Controller {
   /** The parallel, perpendicular, extension, equal and tangent lines. */
   guides = true;
   snap: Snap | null = null;
+  /** Lines shown beside the draft, to snap to but never changed. */
+  also: M.Path[] = [];
   /** The numbered operation open, whether or not it could be shown. */
   op: { kind: Kind; value: number } | null = null;
   private lastSide = new Map<string, M.Side>();
@@ -279,7 +281,10 @@ export class Controller {
       this.snap = null;
       return free;
     }
-    this.snap = findSnap(base, free, {
+    const seen = this.also.length
+      ? { ...base, paths: [...base.paths, ...this.also] }
+      : base;
+    this.snap = findSnap(seen, free, {
       scale: this.view.scale,
       grid: this.grid,
       moving,

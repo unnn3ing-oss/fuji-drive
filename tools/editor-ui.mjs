@@ -338,5 +338,103 @@ export async function editorTest(browser, url, shot) {
   assert.equal(await game.locator("#paint-draft").count(), 0);
   assert.deepEqual(errors, []);
   await context.close();
+  await curveTests(browser, url, shot);
   console.log("road marking editor ok");
+}
+
+/** Curves with the anchor tools, anywhere on the map, and copies of things. */
+export async function curveTests(browser, url, shot) {
+  const context = await browser.newContext({
+      viewport: { width: 1400, height: 850 },
+    }),
+    page = await context.newPage(),
+    errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(url + "?edit&check");
+  await page.waitForFunction(() => window.__editor, null, { timeout: 90000 });
+  const data = () => page.evaluate(() => window.__editor.data()),
+    mine = async () => (await data()).lines.filter((l) => l.added),
+    chosen = () => page.evaluate(() => window.__editor.chosen()),
+    screen = (p) => page.evaluate((p) => window.__editor.screen(p), p);
+  const click = async (p) => page.mouse.click(...(await screen(p)));
+  const drag = async (from, to) => {
+    await page.mouse.move(...(await screen(from)));
+    await page.mouse.down();
+    await page.mouse.move(...(await screen(to)), { steps: 6 });
+    await page.mouse.up();
+  };
+  // Far from the north junction, on the lakeside road.
+  const [X, Z] = [-384, -321];
+  await page.evaluate(([x, z]) => window.__editor.view(x, z, 10), [X, Z]);
+  await page.keyboard.press("p");
+  await page.locator("#ed-snap").uncheck();
+  await click([X, Z]);
+  await drag([X + 15, Z + 6], [X + 22, Z + 6]);
+  await click([X + 30, Z]);
+  await page.keyboard.press("Enter");
+  let [line] = await mine();
+  assert.equal(line.curve.anchors.length, 3);
+  assert.equal(line.curve.anchors[1].mode, "symmetric");
+  assert(line.points.length > 10, "sampled along the curve");
+  assert(Math.abs(line.points[0][0] - X) < 0.2);
+
+  // Drag an anchor; undo and redo are the editor's.
+  await page.keyboard.press("a");
+  await drag([X + 30, Z], [X + 30, Z - 8]);
+  [line] = await mine();
+  assert(Math.abs(line.curve.anchors[2].p[1] - (Z - 8)) < 0.2);
+  await page.keyboard.press("Control+z");
+  [line] = await mine();
+  assert(Math.abs(line.curve.anchors[2].p[1] - Z) < 0.2, "undone");
+  await page.keyboard.press("Control+Shift+z");
+  [line] = await mine();
+  assert(Math.abs(line.curve.anchors[2].p[1] - (Z - 8)) < 0.2, "redone");
+
+  // Shift chooses several points, with the pen too.
+  const anchors = () => page.evaluate(() => window.__editor.pen().anchors);
+  await click([X, Z]);
+  await page.keyboard.down("Shift");
+  await click([X + 30, Z - 8]);
+  await page.keyboard.up("Shift");
+  assert.equal((await anchors()).length, 2);
+  await page.keyboard.press("p");
+  await page.keyboard.down("Shift");
+  await click([X + 15, Z + 6]);
+  await page.keyboard.up("Shift");
+  assert.equal((await anchors()).length, 3, "Shift in the pen adds");
+
+  // Copy, and paste where the pointer is; duplicate beside it.
+  await page.keyboard.press("Control+c");
+  await page.mouse.move(...(await screen([X + 10, Z + 30])));
+  await page.keyboard.press("Control+v");
+  assert.equal((await mine()).length, 2);
+  const [first, second] = await mine();
+  assert.notEqual(first.id, second.id);
+  assert.notEqual(first.curve.anchors[0].id, second.curve.anchors[0].id);
+  const middle = (l) =>
+    (Math.min(...l.points.map((p) => p[0])) +
+      Math.max(...l.points.map((p) => p[0]))) /
+    2;
+  assert(Math.abs(middle(second) - (X + 10)) < 0.3, "pasted at the pointer");
+  await page.keyboard.press("Control+d");
+  assert.equal((await mine()).length, 3);
+  assert.equal((await chosen()).length, 1, "the copy is what is chosen");
+  await page.keyboard.press("Delete");
+  assert.equal((await mine()).length, 2);
+  if (shot) await page.screenshot({ path: `${shot}/editor-curves.png` });
+
+  // Saved in the browser, the game opens with them.
+  await page.locator("#ed-save").click();
+  const stored = await page.evaluate(() =>
+    JSON.parse(localStorage.getItem("fuji-paint-draft")),
+  );
+  assert.equal(stored.lines.filter((l) => l.curve).length, 2);
+  const game = await context.newPage();
+  game.on("pageerror", (e) => errors.push(e.message));
+  await game.goto(url + "?autostart");
+  await game.waitForSelector("#loading", { state: "detached", timeout: 90000 });
+  await game.locator("#paint-draft").waitFor();
+  assert.equal(await game.locator("#paint-draft", { hasText: "無法使用" }).count(), 0);
+  assert.deepEqual(errors, []);
+  await context.close();
 }
