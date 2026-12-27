@@ -21,11 +21,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - run: |
-          npx playwright install --with-deps chromium
-          npx vite preview &
-          sleep 3
-          URL=http://localhost:4173/ CHROMIUM=$(node -p "require('playwright').chromium.executablePath()") npm test
+      # Quick checks only. The full `npm test`, browser tests included, is run
+      # before a change is merged.
+      - run: npm run test:quick
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

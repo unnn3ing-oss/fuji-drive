@@ -42,6 +42,6 @@
 
 ## 發布注意
 
-- `main` 推送後 `.github/workflows/pages.yml` 會建置、跑完整 `npm test`、部署，約 40 分鐘。
+- `main` 推送後 `.github/workflows/pages.yml` 只建置、跑 `npm run test:quick`、部署。完整 `npm test`（約 40 分鐘）**必須在合併前**跑過並通過。
 - 發布後確認首頁標題的版本號與主控台沒有錯誤。
 - 手機真機、iOS Safari、實機幀率尚未驗證。

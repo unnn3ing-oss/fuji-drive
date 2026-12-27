@@ -99,7 +99,7 @@ CHROMIUM="$(node -p "require('playwright').chromium.executablePath()")" URL=http
 1. 確認版本號同步更新 package.json、package-lock.json、index.html 和 test.mjs 的版本檢查。維持 Vite 相對基底，避免部署到 /fuji-drive/ 後找不到資料。
 2. 從大石公園開往長崎公園，觀察 40 路牌、柱後背板、空中線纜、鋪面接縫。按 Q、Z、J、H，檢查方向燈、雨刷歸位與車燈。拖曳看車底、側邊和後座，切 V、下車繞兩側看 A 柱和鏡座。
 3. 點河口湖大橋，確認沒有瞬移回環線，開過橋頭檢查號誌及左側通行。確認 AI 遇到紅燈、停車玩家會減速。再測 P → E → L → C → Enter 拍照，G → C → E 回車。確認音量、靜音和重新整理後的數值。
-4. 執行上述測試，檢查 git diff。PR 合併後 .github/workflows/pages.yml 會自動重新建置、測試、部署。CI 目前只在 main 推送或手動觸發，PR 合併前必須自行執行測試。
+4. 執行上述測試，檢查 git diff。PR 合併後 .github/workflows/pages.yml 會自動建置、跑 `npm run test:quick`、部署（v0.5.10 起，使用者同意；不再重跑完整測試和瀏覽器測試）。CI 只在 main 推送或手動觸發，PR 合併前**必須**自行跑完整 `npm test` 並通過，這是唯一一次完整檢查。
 5. 查 GitHub Actions 對應合併 SHA 的執行結果，再確認公開首頁標題、JS、world.json、dem.bin 和貼圖。部署失敗先看 Actions 記錄，修復或用新 PR revert，不要強推 main。回報試玩網址、已驗證內容及未測限制。
 
 ## 尚未解決的風險
