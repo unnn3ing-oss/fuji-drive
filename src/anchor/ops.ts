@@ -182,7 +182,9 @@ export function duplicate(doc: Doc, ids: string[]) {
         { ...next, paths: [...next.paths, { ...copy, anchors }] },
         "n",
       );
-      anchors.push({ ...a, id });
+      // A copy is free to be moved, whatever its original is.
+      const { locked: _, ...free } = a;
+      anchors.push({ ...free, id });
     }
     next = { ...next, paths: [...next.paths, { ...copy, anchors }] };
     made.push(copy.id);
@@ -282,12 +284,12 @@ export function deleteAnchors(
   doc: Doc,
   ids: string[],
   born: Record<string, Born> = {},
-): { doc: Doc; error?: string } {
+): { doc: Doc; error?: string; exact?: boolean } {
   const gone = new Set(ids);
   if (!gone.size) return { doc };
   if (ids.length === 1) {
     const back = restore(doc, ids[0], born[ids[0]]);
-    if (back) return { doc: back };
+    if (back) return { doc: back, exact: true };
   }
   const paths: Path[] = [];
   for (const path of doc.paths) {

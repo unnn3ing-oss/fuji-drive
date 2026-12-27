@@ -14,11 +14,20 @@ import {
   sub,
   type Vec,
 } from "./geometry";
+import * as X from "./cut";
 import * as M from "./model";
 import * as O from "./ops";
+import * as S from "./shape";
 import { findSnap, type Snap } from "./snap";
 
-export type Tool = "path" | "direct" | "pen" | "insert" | "remove" | "convert";
+export type Tool =
+  | "path"
+  | "direct"
+  | "pen"
+  | "insert"
+  | "remove"
+  | "convert"
+  | "scissors";
 export type Mods = { shift: boolean; alt: boolean };
 export type PenState = { path: string; atStart: boolean; pending: Vec | null };
 /** One step of the history: the draft and what was chosen in it. */
@@ -67,6 +76,20 @@ type Intent =
       v?: Vec | null;
     }
   | { k: "convert"; id: string };
+/** An operation shown but not yet made. */
+export type Pending = { doc: M.Doc; label: string; ids: string[] };
+/** An operation that takes a number, which may be changed while it shows. */
+export type Kind = "simplify" | "smooth" | "remove" | "fillet" | "offset";
+export const KINDS: Record<
+  Kind,
+  { name: string; field: string; start: number }
+> = {
+  simplify: { name: "簡化", field: "最大偏差 (m)", start: 0.05 },
+  smooth: { name: "平滑", field: "最大偏移 (m)", start: 0.5 },
+  remove: { name: "擬合刪點", field: "最大偏差 (m)", start: 0.05 },
+  fillet: { name: "圓角", field: "半徑 (m)", start: 2 },
+  offset: { name: "偏移", field: "距離 (m，正值向左)", start: 3 },
+};
 export type Drag = {
   start: Vec;
   world: Vec;
@@ -87,18 +110,33 @@ export class Controller {
   tool: Tool = "pen";
   drag: Drag | null = null;
   preview: M.Doc | null = null;
+  pending:
+    | (Pending & {
+        exact: boolean;
+        turned?: string[];
+        values: Partial<State>;
+      })
+    | null = null;
   /** The pen's first point, not yet part of any path. */
   first: O.Laid | null = null;
   hover: Hit = {};
   cursor: Vec = [0, 0];
+  /** The pointer is not over the drawing: keys show nothing under it. */
+  private away = true;
   message = "";
   error = false;
   space = false;
   snapOn = true;
   snapPaused = false;
   grid = true;
+  /** The parallel, perpendicular, extension, equal and tangent lines. */
+  guides = true;
   snap: Snap | null = null;
+  /** The numbered operation open, whether or not it could be shown. */
+  op: { kind: Kind; value: number } | null = null;
   private lastSide = new Map<string, M.Side>();
+  /** What the drag under way was last refused for. */
+  private refusal = "";
   private nudging = false;
 
   constructor(doc: M.Doc = M.empty()) {
@@ -114,9 +152,10 @@ export class Controller {
   get state() {
     return this.history.now;
   }
-  /** What is to be shown: the drag under way, else what is committed. */
+  /** What is to be shown: the drag under way, else the operation waiting to
+   * be taken up, else what is committed. */
   get doc() {
-    return this.preview ?? this.state.doc;
+    return this.preview ?? this.pending?.doc ?? this.state.doc;
   }
   say(message: string, error = false) {
     this.message = message;
@@ -126,15 +165,28 @@ export class Controller {
   private choose(values: Partial<State>) {
     this.history = { ...this.history, now: { ...this.state, ...values } };
   }
-  /** Takes a new draft into the history, if it may be. */
-  commit(doc: M.Doc, values: Partial<State> = {}) {
+  /** Puts away what was being shown. */
+  private drop() {
+    this.pending = null;
+    this.op = null;
+  }
+  /** Takes a new draft into the history, if it may be. `exact` marks a split,
+   * which leaves the shape beside a locked anchor as it was. */
+  commit(
+    doc: M.Doc,
+    values: Partial<State> = {},
+    exact = false,
+    turned?: string[],
+  ) {
     this.preview = null;
+    this.drop();
     this.nudging = false;
+    if (doc !== this.state.doc) this.snap = null;
     if (doc === this.state.doc) {
       this.choose(values);
       return true;
     }
-    const why = O.fault(doc);
+    const why = O.fault(doc) ?? X.lockFault(this.state.doc, doc, exact, turned);
     if (why) {
       this.say(`無法套用。${why}`, true);
       return false;
@@ -216,6 +268,7 @@ export class Controller {
     origin: Vec | null,
     moving: Set<string> = new Set(),
     base: M.Doc = this.state.doc,
+    from: { p: Vec; straight: boolean }[] = [],
   ): Vec {
     const ray =
       mods.shift && origin
@@ -232,12 +285,42 @@ export class Controller {
       moving,
       origin: ray ? ray.origin : null,
       held: this.snap,
+      guides: this.guides,
+      from,
     });
     return this.snap ? this.snap.p : free;
   }
 
   // --- The pointer ----------------------------------------------------------
 
+  /** Where the pen's next segment would run from. */
+  private penFrom() {
+    const end = this.penEnd(),
+      on = this.penPath();
+    // An automatic end is bent anew by the point added after it.
+    const auto =
+      on && on.path.anchors.at(on.pen.atStart ? 0 : -1)!.mode === "auto";
+    return end ? [{ p: end.p, straight: !end.handle && !auto }] : [];
+  }
+  /** The anchors beside one being moved, which stay where they are. */
+  private beside(base: M.Doc, id: string, moving: Set<string>) {
+    const { path, index, anchor } = M.locate(base, id)!,
+      n = path.anchors.length;
+    return (["in", "out"] as const).flatMap((side) => {
+      if (!M.hasSide(path, index, side)) return [];
+      const a = path.anchors[(index + (side === "in" ? n - 1 : 1)) % n];
+      if (moving.has(a.id)) return [];
+      // An automatic neighbour's handle follows the move: not to go by.
+      const theirs = a[M.other(side)];
+      return [
+        {
+          p: a.p,
+          // An automatic neighbour will take handles whatever it has now.
+          straight: !anchor[side] && !theirs && a.mode !== "auto",
+        },
+      ];
+    });
+  }
   private penPath() {
     const pen = this.state.pen;
     const path = pen && this.state.doc.paths.find((p) => p.id === pen.path);
@@ -256,6 +339,7 @@ export class Controller {
 
   down(s: Vec, mods: Mods) {
     if (this.drag) return;
+    this.drop();
     this.nudging = false;
     this.say("");
     // The pen lays its point where its preview showed it, hold and all.
@@ -357,7 +441,14 @@ export class Controller {
     }
     if (this.first && dist(s, this.screen(this.first.p)) <= REACH.anchor)
       return;
-    const at = this.place(this.world(s), mods, end?.p ?? null);
+    const at = this.place(
+      this.world(s),
+      mods,
+      end?.p ?? null,
+      new Set(),
+      this.state.doc,
+      this.penFrom(),
+    );
     begin({ k: "pen", at, mirror: null });
   }
 
@@ -396,11 +487,15 @@ export class Controller {
       segment.seg,
       segment.t,
     );
-    this.commit(made.doc, {
-      anchors: [made.id],
-      paths: [],
-      born: { ...this.state.born, [made.id]: made.born },
-    });
+    this.commit(
+      made.doc,
+      {
+        anchors: [made.id],
+        paths: [],
+        born: { ...this.state.born, [made.id]: made.born },
+      },
+      true,
+    );
   }
 
   private press_insert(s: Vec, mods: Mods, hit: Hit) {
@@ -411,6 +506,11 @@ export class Controller {
 
   private press_remove(s: Vec, mods: Mods, hit: Hit) {
     if (hit.anchor) this.deleteAnchors([hit.anchor]);
+  }
+
+  private press_scissors(s: Vec, mods: Mods, hit: Hit) {
+    const at = hit.anchor ? { anchor: hit.anchor } : hit.segment;
+    if (at) this.propose(X.cut(this.state.doc, at), "剪開", true);
   }
 
   private press_convert(
@@ -442,14 +542,27 @@ export class Controller {
     return { p: at, drag, back: intent.mirror };
   }
 
+  leave() {
+    this.away = true;
+    this.hover = {};
+    this.snap = null;
+  }
   move(s: Vec, mods: Mods) {
     this.cursor = s;
+    this.away = false;
     const drag = this.drag;
     if (!drag) {
       this.hover = this.hit(s);
       // The pen and its snapping show where a press would lay the point.
       if (this.tool === "pen" && !this.space)
-        this.place(this.world(s), mods, this.penEnd()?.p ?? null);
+        this.place(
+          this.world(s),
+          mods,
+          this.penEnd()?.p ?? null,
+          new Set(),
+          this.state.doc,
+          this.penFrom(),
+        );
       else this.snap = null;
       return;
     }
@@ -480,7 +593,14 @@ export class Controller {
     } else if (i.k === "anchor") {
       const moving = new Set(this.state.anchors),
         p0 = M.locate(base, i.id)!.anchor.p;
-      const to = this.place(add(p0, by), mods, p0, moving, base);
+      const to = this.place(
+        add(p0, by),
+        mods,
+        p0,
+        moving,
+        base,
+        this.beside(base, i.id, moving),
+      );
       this.preview = O.moveAnchors(base, moving, sub(to, p0));
     } else if (i.k === "paths") {
       let doc = base,
@@ -547,6 +667,13 @@ export class Controller {
     } else if (i.k === "convert") {
       this.preview = this.converted(base, i.id, by, mods);
     }
+    // A locked anchor is not seen to move either.
+    const why = this.preview && X.lockFault(base, this.preview);
+    if (why) {
+      this.preview = base;
+      this.say(why, true);
+    } else if (this.preview && this.message === this.refusal) this.say("");
+    this.refusal = why || "";
   }
 
   private converted(base: M.Doc, id: string, by: Vec, mods: Mods) {
@@ -666,6 +793,11 @@ export class Controller {
     } else if (i.k === "resume") {
       const same =
         this.state.pen?.path === i.path && this.state.pen.atStart === i.atStart;
+      // A handle pulled from a locked end would reshape it.
+      if (moved && i.v && M.locate(drag.base, i.anchor)?.anchor.locked) {
+        i.v = null;
+        this.say("鎖定點不能拉出把手", true);
+      }
       const pen: PenState = {
         path: i.path,
         atStart: i.atStart,
@@ -711,8 +843,12 @@ export class Controller {
     }
   }
 
-  /** Gives up the drag under way; nothing of it is kept. */
+  /** Gives up the drag or the operation under way; nothing of it is kept. */
   cancel() {
+    if (this.pending || this.op) {
+      this.drop();
+      return true;
+    }
     if (!this.drag) return false;
     const i = this.drag.intent;
     if (i.k === "pan") {
@@ -727,12 +863,15 @@ export class Controller {
   /** Shift or Alt went down or up during a drag. */
   modifiers(mods: Mods) {
     if (this.drag?.moved) this.apply(this.drag.last, mods);
+    // With nothing held down, the pen shows where a press would now land.
+    else if (!this.drag && !this.away && this.tool === "pen")
+      this.move(this.cursor, mods);
   }
   /** Snapping was paused or switched during a drag. */
   resnap(mods: Mods) {
     this.snap = null;
     if (this.drag?.moved) this.apply(this.drag.last, mods);
-    else this.move(this.cursor, mods);
+    else if (!this.away) this.move(this.cursor, mods);
   }
 
   // --- Commands -------------------------------------------------------------
@@ -740,6 +879,7 @@ export class Controller {
   private endPen() {
     const had = !!(this.first || this.state.pen);
     this.first = null;
+    if (had) this.snap = null;
     if (this.state.pen) this.choose({ pen: null });
     return had;
   }
@@ -756,19 +896,102 @@ export class Controller {
     this.choose({ anchors: [], paths: [] });
   }
   finish() {
+    if (this.pending) return this.apply_pending();
     this.cancel();
     this.endPen();
+  }
+
+  // --- Operations shown first, then taken up ---------------------------------
+
+  /** Shows what an operation would give. Nothing changes until `finish`. */
+  propose(r: X.Result, label: string, exact = false) {
+    this.cancel();
+    this.endPen();
+    if (r.error) return this.say(r.error, true);
+    const why =
+      O.fault(r.doc) ?? X.lockFault(this.state.doc, r.doc, exact, r.turned);
+    if (why) return this.say(`無法套用。${why}`, true);
+    this.say("");
+    this.pending = {
+      doc: r.doc,
+      label: r.note ? `${label}：${r.note}` : label,
+      ids: r.ids,
+      exact,
+      turned: r.turned,
+      // The path tool keeps whole paths chosen.
+      values:
+        this.tool === "path"
+          ? {
+              anchors: [],
+              paths: r.doc.paths
+                .filter((p) => p.anchors.some((a) => r.ids.includes(a.id)))
+                .map((p) => p.id),
+            }
+          : { anchors: r.ids, paths: [] },
+    };
+  }
+  private apply_pending() {
+    const p = this.pending!;
+    this.say("");
+    this.commit(p.doc, p.values, p.exact, p.turned);
+  }
+  /** The paths chosen, whole or by a point on them. */
+  private chosenPaths() {
+    const s = this.state;
+    return this.tool === "path"
+      ? s.paths
+      : [...new Set(s.anchors.map((id) => M.locate(s.doc, id)?.path.id))].filter(
+          (x): x is string => !!x,
+        );
+  }
+  /** Shows a numbered operation on what is chosen, worked out anew from what
+   * is committed each time. */
+  ask(kind: Kind, value = KINDS[kind].start) {
+    const doc = this.state.doc,
+      paths = this.chosenPaths(),
+      points = this.tool === "path" ? [] : this.state.anchors;
+    this.cancel();
+    this.endPen();
+    let r: X.Result;
+    if (kind === "simplify") r = S.simplify(doc, paths, value);
+    else if (kind === "offset") r = S.offset(doc, paths, value);
+    else if (kind === "smooth") r = S.smooth(doc, points, value);
+    else if (points.length !== 1)
+      return this.say(
+        `${KINDS[kind].name}要先用直接選取（A）選一個錨點`,
+        true,
+      );
+    else
+      r =
+        kind === "fillet"
+          ? S.fillet(doc, points[0], value)
+          : S.removeFitted(doc, points[0], value);
+    this.propose(r, KINDS[kind].name);
+    this.op = { kind, value };
+  }
+  reverse() {
+    this.propose(X.reverse(this.state.doc, this.chosenPaths()), "反轉路徑");
+  }
+  join() {
+    const ids = this.tool === "path" ? [] : this.state.anchors;
+    if (ids.length !== 2)
+      return this.say("接合要先用直接選取（A）選好兩個開放端點", true);
+    this.propose(X.join(this.state.doc, ids[0], ids[1]), "接合");
+  }
+  setLock(ids: string[], locked: boolean) {
+    this.commit(X.setLock(this.state.doc, ids, locked));
   }
   private travel(move: typeof H.undo) {
     // A drag under way is given up first, and that is all.
     if (this.cancel()) return;
     this.nudging = false;
     if (this.first) {
-      this.first = null;
+      this.first = this.snap = null;
       return;
     }
     this.history = move(this.history);
     this.hover = {};
+    this.snap = null;
     if (this.tool !== "pen" && this.state.pen) this.choose({ pen: null });
     this.say("");
   }
@@ -790,14 +1013,17 @@ export class Controller {
   deleteAnchors(ids: string[]) {
     const r = O.deleteAnchors(this.state.doc, ids, this.state.born);
     if (r.error) return this.say(r.error, true);
-    this.commit(r.doc, { anchors: [], pen: this.penAfter(r.doc) });
+    this.commit(r.doc, { anchors: [], pen: this.penAfter(r.doc) }, r.exact);
   }
   remove() {
+    // With a preview showing, the key only drops it.
+    const shown = !!(this.pending || this.op);
     this.cancel();
+    if (shown) return;
     if (this.tool === "path") {
       const doc = O.removePaths(this.state.doc, this.state.paths);
       this.commit(doc, { paths: [], anchors: [], pen: this.penAfter(doc) });
-    } else if (this.first) this.first = null;
+    } else if (this.first) this.first = this.snap = null;
     else this.deleteAnchors(this.state.anchors);
   }
   private selected() {
@@ -810,12 +1036,18 @@ export class Controller {
   /** Arrow keys. One held down is one step of the history. */
   nudge(by: Vec, repeat: boolean) {
     if (this.drag) return;
+    // With a preview showing, the key only drops it.
+    if (this.pending || this.op) {
+      this.drop();
+      return;
+    }
     const doc = O.moveAnchors(this.state.doc, this.selected(), by);
     if (doc === this.state.doc) return;
     if (repeat && this.nudging) {
-      const why = O.fault(doc);
+      const why = O.fault(doc) ?? X.lockFault(this.state.doc, doc);
       if (why) return this.say(`無法套用。${why}`, true);
       this.choose({ doc });
+      this.snap = null;
       this.history = { ...this.history, next: [] };
     } else if (this.commit(doc)) this.nudging = true;
   }
@@ -826,7 +1058,16 @@ export class Controller {
   load(doc: M.Doc) {
     this.cancel();
     this.first = null;
-    this.commit(doc, { anchors: [], paths: [], pen: null, born: {} });
+    // A whole new draft: the old one's locks do not bind it.
+    this.history = H.commit(this.history, {
+      doc,
+      anchors: [],
+      paths: [],
+      pen: null,
+      born: {},
+    });
+    this.nudging = false;
+    this.hover = {};
   }
 
   // --- The properties panel ---------------------------------------------------

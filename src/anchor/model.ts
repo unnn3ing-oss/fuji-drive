@@ -11,6 +11,8 @@ export type Anchor = {
   in: Vec | null;
   out: Vec | null;
   mode: Mode;
+  /** Held where it is: not moved, deleted or reshaped. */
+  locked?: boolean;
 };
 export type Path = { id: string; closed: boolean; anchors: Anchor[] };
 export type Doc = {
@@ -236,6 +238,8 @@ export function validate(input: any): Doc {
           fail(`${here}.${side}`, "開放路徑端點的這一側沒有線段，應為 null");
       }
       if (!MODES.includes(a.mode)) fail(`${here}.mode`, "不認得的模式");
+      if (a.locked !== undefined && typeof a.locked !== "boolean")
+        fail(`${here}.locked`, "需為 true 或 false");
     });
     const close = crowded(path);
     if (close >= 0)

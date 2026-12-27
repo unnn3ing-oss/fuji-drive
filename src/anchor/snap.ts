@@ -7,7 +7,9 @@ import {
   near,
   nearest,
   pointAt,
+  segmentDistance,
   sub,
+  unit,
   type Cubic,
   type Vec,
 } from "./geometry";
@@ -26,6 +28,11 @@ export const KINDS = [
   "middle",
   "path",
   "align",
+  "parallel",
+  "square",
+  "extension",
+  "equal",
+  "tangent",
   "grid",
 ] as const;
 export type Kind = (typeof KINDS)[number];
@@ -36,12 +43,28 @@ const LABEL: Record<Exclude<Kind, "align">, string> = {
   middle: "中點",
   path: "路徑上",
   grid: "格線",
+  parallel: "平行",
+  square: "垂直於線段",
+  extension: "延伸",
+  equal: "等距",
+  tangent: "切線",
 };
+type Guided = "parallel" | "square" | "extension" | "equal" | "tangent";
 
 type Ref =
   | { k: "point" }
   | { k: "path"; cubic: Cubic }
-  | { k: "align"; x: Vec | null; z: Vec | null };
+  | { k: "align"; x: Vec | null; z: Vec | null }
+  /** A line from `a` along `u`, taken no nearer `a` than `least`. */
+  | {
+      k: "line";
+      kind: Guided;
+      a: Vec;
+      u: Vec;
+      least: number;
+      show: [Vec, Vec][];
+    }
+  | { k: "circle"; a: Vec; r: number; show: [Vec, Vec][] };
 export type Snap = {
   kind: Kind;
   p: Vec;
@@ -58,7 +81,19 @@ export type SnapOptions = {
   /** Set while held to 45° from here: only places on that ray count. */
   origin: Vec | null;
   held: Snap | null;
+  /** Offer the parallel, perpendicular, extension, equal and tangent lines. */
+  guides?: boolean;
+  /** Points a new or moved segment runs from, and whether it will be
+   * straight. */
+  from?: { p: Vec; straight: boolean }[];
 };
+/** Straight runs near the pointer, or near the point drawn from, also serve
+ * as references: how many, and how far off in CSS px. */
+/** Extensions and tangents from points not being drawn from are offered only
+ * this near them, in CSS px: further off they are more noise than help. */
+const SOURCE_REACH = 400;
+const NEARBY = 3,
+  NEARBY_REACH = 200;
 
 export function findSnap(doc: Doc, at: Vec, o: SnapOptions): Snap | null {
   const reach = SNAP_IN / o.scale,
@@ -74,7 +109,11 @@ export function findSnap(doc: Doc, at: Vec, o: SnapOptions): Snap | null {
       v[0] * dir![0] + v[1] * dir![1] >= 0
     );
   };
-  const made = (kind: Exclude<Kind, "align">, p: Vec, ref: Ref): Snap => ({
+  const made = (
+    kind: Exclude<Kind, "align" | Guided>,
+    p: Vec,
+    ref: Ref,
+  ): Snap => ({
     kind,
     p,
     label: LABEL[kind],
@@ -106,6 +145,56 @@ export function findSnap(doc: Doc, at: Vec, o: SnapOptions): Snap | null {
     };
   };
 
+  /** The place on a guiding line or circle nearest the pointer, or where the
+   * ray meets it. */
+  const guided = (
+    ref: Extract<Ref, { k: "line" | "circle" }>,
+  ): Snap | null => {
+    let p: Vec;
+    if (ref.k === "line") {
+      const { a, u } = ref;
+      let t: number;
+      if (!o.origin) t = (at[0] - a[0]) * u[0] + (at[1] - a[1]) * u[1];
+      else {
+        if (along < 1e-9) return null;
+        const turn = u[0] * dir![1] - u[1] * dir![0];
+        if (Math.abs(turn) < 1e-9 * along) return null;
+        t =
+          ((o.origin[0] - a[0]) * dir![1] - (o.origin[1] - a[1]) * dir![0]) /
+          turn;
+      }
+      if (t < ref.least) return null;
+      p = [a[0] + u[0] * t, a[1] + u[1] * t];
+    } else {
+      const { a, r } = ref;
+      if (!o.origin) {
+        const out = unit(sub(at, a));
+        if (!out) return null;
+        p = [a[0] + out[0] * r, a[1] + out[1] * r];
+      } else {
+        const v = unit(dir!);
+        if (!v) return null;
+        const w = sub(o.origin, a),
+          b = w[0] * v[0] + w[1] * v[1],
+          q = b * b - (w[0] * w[0] + w[1] * w[1] - r * r);
+        if (q < 0) return null;
+        const t = [-b - Math.sqrt(q), -b + Math.sqrt(q)]
+          .filter((x) => x >= 0)
+          .sort((x, y) => Math.abs(x - along) - Math.abs(y - along))[0];
+        if (t === undefined) return null;
+        p = [o.origin[0] + v[0] * t, o.origin[1] + v[1] * t];
+      }
+    }
+    const kind: Guided = ref.k === "line" ? ref.kind : "equal";
+    return {
+      kind,
+      p,
+      label: `${LABEL[kind]} ${dist(p, ref.a).toFixed(2)} m`,
+      guides: [[ref.a, p], ...ref.show],
+      ref,
+    };
+  };
+
   const found: Snap[] = [];
   const offer = (s: Snap | null) => {
     if (s && onRay(s.p) && dist(s.p, at) <= reach) found.push(s);
@@ -130,6 +219,105 @@ export function findSnap(doc: Doc, at: Vec, o: SnapOptions): Snap | null {
       if (o.moving.has(a.id) || o.moving.has(b.id)) continue;
       const c = controls(a, b);
       if (near(c, at, reach)) near8.push(c);
+    }
+  }
+  if (o.guides) {
+    const runs: { a: Vec; b: Vec; u: Vec; off: number }[] = [];
+    const line = (
+      kind: Guided,
+      a: Vec,
+      u: Vec,
+      least: number,
+      show: [Vec, Vec][] = [],
+    ) => offer(guided({ k: "line", kind, a, u, least, show }));
+    for (const path of doc.paths)
+      for (let seg = 0; seg < segments(path); seg++) {
+        const [a, b] = ends(path, seg);
+        if (o.moving.has(a.id) || o.moving.has(b.id)) continue;
+        const straight = !a.out && !b.in,
+          c = controls(a, b);
+        const u = straight ? unit(sub(b.p, a.p)) : null;
+        if (u)
+          runs.push({
+            a: a.p,
+            b: b.p,
+            u,
+            // Near the pointer, or near a point being drawn from.
+            off: Math.min(
+              ...[at, ...(o.from ?? []).map((f) => f.p)].map((q) =>
+                segmentDistance(q, a.p, b.p),
+              ),
+            ),
+          });
+        // Past an open end, or past a point being drawn from, the line goes
+        // on the way it was going. Nearer than the hold lasts it says nothing.
+        for (const [p, mode, open, way] of [
+          [
+            a.p,
+            a.mode,
+            !path.closed && seg === 0,
+            unit(sub(c[0], c[1])) ?? unit(sub(c[0], c[2])),
+          ],
+          [
+            b.p,
+            b.mode,
+            !path.closed && seg === segments(path) - 1,
+            unit(sub(c[3], c[2])) ?? unit(sub(c[3], c[1])),
+          ],
+        ] as const) {
+          const drawn = o.from?.some((f) => dist(f.p, p) < 1e-9);
+          // An automatic point being drawn from is about to turn, unless it
+          // is an end and the new point lies the way it is already heading.
+          if (
+            way &&
+            (open || drawn) &&
+            !(drawn && mode === "auto" && !open) &&
+            (drawn || dist(p, at) <= SOURCE_REACH / o.scale)
+          )
+            line(straight ? "extension" : "tangent", p, way, keep);
+        }
+      }
+    runs.sort((a, b) => a.off - b.off);
+    for (const f of o.from ?? []) {
+      const touching = runs.filter(
+        (r) => dist(r.a, f.p) < 1e-9 || dist(r.b, f.p) < 1e-9,
+      );
+      for (const r of touching)
+        offer(
+          guided({
+            k: "circle",
+            a: f.p,
+            r: dist(r.a, r.b),
+            show: [[r.a, r.b]],
+          }),
+        );
+      if (!f.straight) continue;
+      const near3 = runs
+        .filter((r) => r.off <= NEARBY_REACH / o.scale)
+        .slice(0, NEARBY);
+      for (const r of new Set([...touching, ...near3])) {
+        const show: [Vec, Vec][] = [[r.a, r.b]],
+          across: Vec = [-r.u[1], r.u[0]];
+        for (const way of [1, -1]) {
+          // Along a run that touches the point is its extension, not a
+          // parallel to it.
+          if (!touching.includes(r))
+            line(
+              "parallel",
+              f.p,
+              [r.u[0] * way, r.u[1] * way],
+              keep,
+              show,
+            );
+          line(
+            "square",
+            f.p,
+            [across[0] * way, across[1] * way],
+            keep,
+            show,
+          );
+        }
+      }
     }
   }
   const tolerance = 0.25 / o.scale;
@@ -168,10 +356,24 @@ export function findSnap(doc: Doc, at: Vec, o: SnapOptions): Snap | null {
   // What holds is kept until the pointer is well away, unless something that
   // counts for more comes within reach.
   let held: Snap | null = null;
-  if (o.held && (o.grid || o.held.kind !== "grid")) {
+  /** A line drawn from a point holds only while that point is still it. */
+  const stale = (r: Ref) =>
+    (r.k === "circle" || r.k === "line") &&
+    !(r.k === "line" && (r.kind === "extension" || r.kind === "tangent")) &&
+    !o.from?.some(
+      (f) => dist(f.p, r.a) < 1e-9 && (r.k === "circle" || f.straight),
+    );
+  if (
+    o.held &&
+    !stale(o.held.ref) &&
+    (o.grid || o.held.kind !== "grid") &&
+    (o.guides || (o.held.ref.k !== "line" && o.held.ref.k !== "circle"))
+  ) {
     const r = o.held.ref;
     held =
-      r.k === "path"
+      r.k === "line" || r.k === "circle"
+        ? guided(r)
+        : r.k === "path"
         ? { ...o.held, p: nearest(r.cubic, at, tolerance).p }
         : r.k === "align"
           ? align(r.x, r.z, at)

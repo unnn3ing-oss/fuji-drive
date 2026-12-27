@@ -192,6 +192,238 @@ export async function multiSelectTests(browser, url) {
   await e.context.close();
 }
 
+/** M4a: scissors, reverse, join and locked anchors, by pointer and keys. */
+export async function cutTests(browser, url) {
+  const e = await openEditor(browser, url),
+    { page } = e;
+  await e.key(`${MOD}+u`);
+  await e.import(
+    draft([
+      [0, 0],
+      [10, 0],
+      [20, 0],
+    ]),
+  );
+  await e.look(10, 0, 250);
+  const paths = async () => (await e.doc()).paths,
+    bar = page.locator("#rd-pending");
+  let steps = await e.steps();
+
+  // The preview outlives the click; Esc drops it, Enter makes one step.
+  await e.key("c");
+  await e.click([10, 0]);
+  assert(await bar.isVisible());
+  assert.equal((await e.shown()).paths.length, 2);
+  assert.equal((await paths()).length, 1);
+  assert.equal(await e.steps(), steps);
+  await e.key("Escape");
+  assert(!(await bar.isVisible()));
+  assert.equal((await e.shown()).paths.length, 1);
+  await e.click([5, 0]);
+  await e.key("Enter");
+  assert.equal((await paths()).length, 2);
+  assert.equal(await e.steps(), ++steps);
+
+  // Join the two cut ends again: the touching points become one.
+  await e.key("a");
+  await e.click([5, 0]);
+  assert.equal((await e.state()).anchors.length, 1, "the twins lie together");
+  await e.drag([4, -1], [6, 1]);
+  assert.equal((await e.state()).anchors.length, 2);
+  await e.key(`${MOD}+j`);
+  assert(await bar.isVisible());
+  await page.locator("#rd-apply").click();
+  await e.frame();
+  assert.equal((await paths()).length, 1);
+  assert.equal((await paths())[0].anchors.length, 4);
+  assert.equal(await e.steps(), ++steps);
+
+  // Reverse, shown first, from the button.
+  const first = (await paths())[0].anchors[0].id;
+  await e.click([0, 0]);
+  await page.locator("#rd-reverse").click();
+  await e.frame();
+  assert.equal((await paths())[0].anchors[0].id, first);
+  // No field can be typed into while the preview shows.
+  assert.equal(await page.locator("#rd-props input").count(), 0);
+  await e.key("Enter");
+  assert.equal((await paths())[0].anchors.at(-1).id, first);
+  assert.equal(await e.steps(), ++steps);
+
+  // A locked point is neither dragged nor deleted.
+  await e.click([20, 0]);
+  await page.locator('#rd-props [data-field="鎖定"]').check();
+  await e.frame();
+  assert.equal(await e.steps(), ++steps);
+  const held = await e.doc();
+  await e.drag([20, 0], [20, 5]);
+  await e.key("Delete");
+  await e.key("ArrowUp");
+  assert.deepEqual(await e.doc(), held);
+  assert.equal(await e.steps(), steps);
+  assert.match(await page.locator("#rd-message").textContent(), /鎖定/);
+
+  assert.deepEqual(e.errors, []);
+  await e.context.close();
+}
+
+/** M4b: the numbered operations, their field and their preview. */
+export async function shapeTests(browser, url) {
+  const e = await openEditor(browser, url),
+    { page } = e;
+  await e.key(`${MOD}+u`);
+  await e.import(
+    draft([
+      [0, 0],
+      [10, 0],
+      [10, 10],
+    ]),
+  );
+  await e.look(5, 5, 250);
+  const anchors = async () => (await e.doc()).paths[0].anchors,
+    shown = async () => (await e.shown()).paths[0].anchors,
+    value = page.locator("#rd-value"),
+    op = (kind) => page.locator(`#ed [data-kind="${kind}"]`);
+  let steps = await e.steps();
+  assert(await op("fillet").isDisabled());
+
+  // Asked for with the usual radius, changed in the field, then taken up.
+  await e.key("a");
+  await e.click([10, 0]);
+  await op("fillet").click();
+  await e.frame();
+  assert.equal(await value.inputValue(), "2");
+  near((await shown())[1].p, [8, 0], 1e-6);
+  await value.fill("4");
+  await value.press("Enter");
+  await e.frame();
+  near((await shown())[1].p, [6, 0], 1e-6);
+  assert.equal(await e.steps(), steps, "the first Enter only shows it");
+  // Too large: said so, nothing to take up.
+  await value.fill("40");
+  await value.press("Enter");
+  await e.frame();
+  assert(await page.locator("#rd-apply").isDisabled());
+  assert.match(await page.locator("#rd-message").textContent(), /上限/);
+  await e.key("Enter");
+  assert.equal(await e.steps(), steps);
+  await op("fillet").click();
+  await value.fill("3");
+  // Pressed straight from the field: the number typed is the one used.
+  await page.locator("#rd-apply").click();
+  await e.frame();
+  near((await anchors())[1].p, [7, 0], 1e-6);
+  assert.equal(await e.steps(), ++steps);
+  await e.key(`${MOD}+z`);
+  steps--;
+
+  // Offset: a new path, the old one left alone.
+  await e.key("v");
+  await e.click([5, 0]);
+  await op("offset").click();
+  await e.frame();
+  assert.equal((await e.shown()).paths.length, 2);
+  await e.key("Escape");
+  assert.equal((await e.shown()).paths.length, 1);
+  await op("offset").click();
+  await e.key("Enter");
+  assert.equal((await e.doc()).paths.length, 2);
+  near((await e.doc()).paths[1].anchors[0].p, [0, -3], 1e-6);
+  assert.equal(await e.steps(), ++steps);
+
+  // Simplify a line with points it does not need.
+  await e.import(
+    draft([
+      [0, 0],
+      [3, 0],
+      [6, 0],
+      [10, 0],
+    ]),
+  );
+  await e.key("v");
+  await e.click([1, 0]);
+  await op("simplify").click();
+  await e.frame();
+  assert.match(
+    await page.locator("#rd-pending-words").textContent(),
+    /移除 2 點/,
+  );
+  await e.key("Enter");
+  assert.equal((await anchors()).length, 2);
+
+  assert.deepEqual(e.errors, []);
+  await e.context.close();
+}
+
+/** M4c: the guiding lines, with the pen and while dragging a point. */
+export async function guideTests(browser, url) {
+  const e = await openEditor(browser, url),
+    { page } = e;
+  await e.import(
+    draft([
+      [30, 0],
+      [36, 3],
+    ]),
+  );
+  await e.page.locator("#rd-grid").uncheck();
+  await e.look(40, 8, 250);
+  await e.key("p");
+  // Draw on from the last point, square to a run that lies at a slant.
+  const k = 9.5 / Math.hypot(6, 3),
+    corner = [36 - 3 * k, 3 + 6 * k];
+  await e.click([36, 3]);
+  await e.move(corner, 3, 0);
+  await e.frame();
+  let got = await e.snap();
+  assert.equal(got?.kind, "square", JSON.stringify(got));
+  assert.match(got.label, /^垂直於線段 9\.[3-6]\d m$/);
+  assert(got.guides.length >= 2, "the reference is shown");
+  await page.keyboard.down("s");
+  await e.frame();
+  assert.equal(await e.snap(), null);
+  await page.keyboard.up("s");
+  await page.locator("#rd-guides").uncheck();
+  await e.move(corner, 4, 0);
+  await e.frame();
+  assert.equal(await e.snap(), null);
+  await page.locator("#rd-guides").check();
+  // Laid where it was shown.
+  await e.click(corner, 3, 0);
+  near((await e.doc()).paths[0].anchors[2].p, corner, 0.15);
+  // As long as the run before it.
+    const long = 9.5,
+    a = 0.6;
+  await e.move(
+    [corner[0] + long * Math.cos(a), corner[1] + long * Math.sin(a)],
+    3,
+    0,
+  );
+  await e.frame();
+  got = await e.snap();
+  assert.equal(got?.kind, "equal", JSON.stringify(got));
+  // With the pointer still, Shift and a pause let go show before the press.
+  await page.locator("#rd-grid").check();
+  await e.move([41.8, 12.15], 0, 0);
+  const still = await e.snap();
+  await page.keyboard.down("Shift");
+  await e.frame();
+  const held = await e.snap();
+  assert(still, "something to snap to");
+  assert.notDeepEqual(held?.p, still.p, "Shift is not seen");
+  await page.keyboard.up("Shift");
+  await e.frame();
+  assert.deepEqual((await e.snap())?.p, still?.p);
+  await page.keyboard.down("s");
+  await e.frame();
+  assert.equal(await e.snap(), null);
+  await page.keyboard.up("s");
+  await e.frame();
+  assert.deepEqual((await e.snap())?.p, still?.p, "the pause is not seen off");
+  await e.key("Enter");
+  assert.deepEqual(e.errors, []);
+  await e.context.close();
+}
+
 /** M2: the tools and what the pointer and the keys do (I01-I04, I06). */
 export async function toolTests(browser, url) {
   const e = await openEditor(browser, url),
@@ -791,7 +1023,9 @@ export async function keepTests(browser, url) {
   await e.import(two);
   await e.key("a");
   await e.look(5, 3, 100);
+  // Only the points themselves are under test here: no grid, no guides.
   await page.locator("#rd-grid").uncheck();
+  await page.locator("#rd-guides").uncheck();
   const moving = async () => (await e.shown()).paths[1].anchors[0].p;
   const d = (px) => px / Math.SQRT2;
   const to = (px) => e.move([0, 0], d(px), d(px), { steps: 2 });
@@ -1213,6 +1447,9 @@ export async function anchorTest(browser, url) {
   await penBendTests(browser, url);
   await multiSelectTests(browser, url);
   await keepTests(browser, url);
+  await cutTests(browser, url);
+  await shapeTests(browser, url);
+  await guideTests(browser, url);
   await gameTest(browser, url);
   console.log("road anchor editor ok");
 }
