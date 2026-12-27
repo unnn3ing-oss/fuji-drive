@@ -79,6 +79,7 @@ export function build(
   profile: Profile,
   ground: ArrayBuffer,
   stretches: Stretch[],
+  roadside?: ArrayBuffer,
 ) {
   scene.add(terrain(new Uint16Array(dem)));
   const lake = new T.Shape(map.lake.map(([x, z]) => new T.Vector2(x, -z)));
@@ -158,6 +159,7 @@ export function build(
     centers,
     map.lake,
     LAKESIDE,
+    roadside && new Int16Array(roadside),
   );
   // The road below the south end of the bridge, on the ground.
   const curving = new T.CatmullRomCurve3(
