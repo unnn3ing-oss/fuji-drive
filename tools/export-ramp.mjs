@@ -2,7 +2,7 @@
 import { writeFileSync } from "node:fs";
 import { rampProfile } from "./ramp-profile.mjs";
 const rows = rampProfile
-  .filter((p) => p.s >= 64 && p.s <= 208)
+  .filter((p) => p.s >= 40 && p.s <= 284)
   .map(({ s, x, z, height }) => {
     if (!Number.isFinite(height)) throw Error("Missing ramp height at " + s);
     return [s, x, z, Number((height - 0.03).toFixed(4))];

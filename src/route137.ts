@@ -16,13 +16,12 @@ import { retro } from "./lamps";
 import { builder, canvas } from "./furniture";
 import { roadHeight, southHeight } from "./junction";
 import { roadPaintData } from "./northpaint";
-import { LINES, roadPaint } from "./roadpaint";
 import { orangeCover } from "./paintdraw";
 import { roadSign, type Face } from "./markings";
 import { flat, inPolygon, roadEdge, type Path } from "./network";
 import { WALK_TOP } from "./northdata";
 import { NORTH, type Point } from "./rules";
-import { edgeLineAt, lengthOf, onSurvey, placeAt, sideNodes } from "./survey";
+import { lengthOf, onSurvey, placeAt, sideNodes } from "./survey";
 
 import { route137Section, ROUTE137_NORTH } from "./crosssection";
 
@@ -191,24 +190,6 @@ export function route137Layout(ring: Path, junction: T.Vector3) {
     outline,
     slab,
     measured,
-    /** The lake-side edge line across the ring's last step into the survey,
-     * which neither the survey's lines nor the ring's cover. */
-    lakeJoin(): Point[] {
-      if (first < 1 || !Number.isFinite(measured)) return [];
-      const n = pts.length;
-      const [a, b] = [first, first - 1].map((k) => (node - k + n) % n);
-      const row = ring.survey!.rows[a]!;
-      const end = measured - (lengthOf(row.stretch) - row.s),
-        from = run[first - 1].d;
-      return [0, 1, 2, 3, 4].map((k) => {
-        const d = lerp(end, from, k / 4);
-        const t = Math.max(0, (end - d) / (end - from));
-        return point(
-          d,
-          lerp(edgeLineAt(ring, a, -1), edgeLineAt(ring, b, -1), t),
-        );
-      });
-    },
     outer,
     lakeEdge,
     /** Where the surveyed lake walk begins: its d, and how far out its kerb
@@ -799,20 +780,6 @@ export function route137(
         );
       }
     }
-  }
-
-  // The lake-side edge line across the ring's last step into the survey. The
-  // rest of this stretch's paint is in the data file (northpaint.ts).
-  const lake = layout.lakeJoin();
-  if (lake.length) {
-    const lines = roadPaint(height);
-    lines.line(lake, LINES.edge);
-    scene.add(
-      new T.Mesh(
-        lines.geometry(),
-        new T.MeshBasicMaterial({ vertexColors: true }),
-      ),
-    );
   }
 
   // Road lettering, all characters from one sheet, placed by the data file

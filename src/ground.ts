@@ -1,3 +1,4 @@
+import { locateRamp } from "./rampway";
 // The land around the lake road: one sheet of triangles, finer near the roads.
 // Cuttings are grass banks: no retaining wall along this route has been
 // surveyed, and walls generated from the terrain broke into ragged slabs.
@@ -175,6 +176,7 @@ export function groundGeometry(
       x = grid.west + i * unit + s / 2,
       z = grid.north + j * unit + s / 2;
     if (units === 1) return false;
+    if (locateRamp(x, z)) return true;
     if (model.laid.distance(x, z) - s * 0.71 < 6) return true;
     if (model.tunnel.outside(x, z) - s * 0.71 < 6) return true;
     const near = model.nearest(x, z, 80 + s);
@@ -272,6 +274,7 @@ export function groundGeometry(
         // None on the interchange or in the tunnel; drawn first, so no other
         // moves.
         if (
+          Math.abs(locateRamp(x, z)?.w ?? Infinity) < 11 ||
           bored(x, z) ||
           model.laid.distance(x, z) < 3 ||
           model.tunnel.outside(x, z) < 6

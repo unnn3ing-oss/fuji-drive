@@ -47,3 +47,7 @@ for (let d = 260; d < 305; d += 0.25) {
   assert(Math.abs(q.y - p.y) < 0.025, "rail step " + d);
 }
 console.log("North bridge and market walk ok");
+
+const { checkRamp, driveRamp } = await import("./check-ramp.mjs");
+checkRamp(scene, road);
+await driveRamp(scene, road);
