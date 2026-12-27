@@ -170,6 +170,7 @@ export function northJunction(
     map: pavers(),
     side: T.DoubleSide,
   });
+  paving.userData.footway = true;
   const walk = (inner: Point[], outer: Point[], railed: boolean) => {
     const row = along(inner, 1).map((p) => {
       const q = beside(outer, p),

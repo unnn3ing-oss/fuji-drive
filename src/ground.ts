@@ -17,7 +17,7 @@ export type Tile = {
 };
 
 /** Height of the drawn ground over a place, undefined where there is none. */
-export function drawnHeight(tiles: Tile[]) {
+export function drawnHeight(tiles: Pick<Tile,"land">[]) {
   const cells = new Map<number, [number[], number][]>();
   for (const { land } of tiles)
     for (let k = 0; k < land.length; k += 9) {
@@ -55,7 +55,7 @@ export function drawnHeight(tiles: Tile[]) {
             (v[k] - v[k + 6]) * (z - v[k + 8])) /
           d,
         c = 1 - a - b;
-      if (a < -1e-6 || b < -1e-6 || c < -1e-6) continue;
+      if (!d || a < -1e-6 || b < -1e-6 || c < -1e-6) continue;
       const y = a * v[k + 1] + b * v[k + 4] + c * v[k + 7];
       if (top === undefined || y > top) top = y;
     }
