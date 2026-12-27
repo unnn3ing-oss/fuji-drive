@@ -1,0 +1,9 @@
+{
+  "name": "Fuji Drive · 河口湖",
+  "short_name": "Fuji Drive",
+  "start_url": "./",
+  "icons": [
+    { "src": "./fuji-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "./fuji-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
