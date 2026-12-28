@@ -61,7 +61,7 @@ export function createHelper({ root, commands = projectCommands, grace = 5000 })
   function start(cmd, args, { cwd = root, onLine, extra } = {}) {
     const child = spawn(cmd, args, {
       cwd,
-      detached: true,
+      detached: process.platform !== "win32",
       stdio: ["ignore", "pipe", "pipe"],
       env: { ...env(), GIT_TERMINAL_PROMPT: "0", ...extra },
     });
@@ -96,7 +96,10 @@ export function createHelper({ root, commands = projectCommands, grace = 5000 })
   }
   const kill = (child, signal = "SIGTERM") => {
     try {
-      process.kill(-child.pid, signal);
+      // Windows has no process groups: taskkill ends the whole tree.
+      if (process.platform === "win32")
+        spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+      else process.kill(-child.pid, signal);
     } catch {
       /* 已結束 */
     }

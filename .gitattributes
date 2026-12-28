@@ -1,0 +1,4 @@
+# The tests compare files byte for byte: check out with LF on every system.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.command text eol=lf
