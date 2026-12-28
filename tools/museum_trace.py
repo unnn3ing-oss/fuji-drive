@@ -704,7 +704,7 @@ def main():
             ("centre-west", None, "median-south", 0), ("gore-east", 0, "gore-west", 0),
             ("gore-west", -1, "gore-base", 0), ("gore-east", -1, "gore-base", -1),
             ("inner-lane", 0, "gore-base", -1), ("centre-137", None, "east-hatch-south", -1),
-            ("island-south", None, "curve-inner", 0), ("south-lane-edge", 0, "gore-south", 0)]
+            ("island-south", None, "curve-inner", 0), ("median-south", None, "south-lane-line", 0), ("south-lane-edge", 0, "gore-south", 0)]
     for a, i, b, j in meet:
         if i is None:
             d = arc(lines[b])
