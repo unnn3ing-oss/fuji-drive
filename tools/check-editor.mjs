@@ -404,7 +404,11 @@ rmSync(dir, { recursive: true });
   // new ones: the junction's height means nothing out there.
   const out = P.translate(file, [file.lines[0].id], -2000, -700);
   assert(P.drawnApart(P.find(out, file.lines[0].id)));
-  assert(!P.itemsOf(file).some(P.drawnApart), "the file's own stay where they were");
+  // Lines the owner has drawn in the editor (`added`) are drawn apart by design.
+  assert(
+    !P.itemsOf(file).some((item) => !item.added && P.drawnApart(item)),
+    "the file's own stay where they were",
+  );
 }
 
 console.log("editor ok", {
