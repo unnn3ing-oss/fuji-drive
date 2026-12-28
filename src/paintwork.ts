@@ -54,30 +54,71 @@ export function pristine(base: BaseLine): Line {
 }
 
 /**
- * The data file's own straight lines, held as curves once a point of one is
- * wanted. One left in the form it was taken in is written as it was.
+ * The data file's own straight lines are held as curves of the very same
+ * points, corner to corner, while the anchor tools are at them. Without a
+ * handle one is still a straight line, and is written as one.
  */
 export function holder() {
-  const originals = new Map<string, P[]>();
-  return {
-    hold(line: Line): Line {
-      const curve = fitLine(line.points, `f.${line.id}`);
-      originals.set(JSON.stringify(curve), line.points);
-      return { ...line, curve, picked: true, points: sample(curve) };
+  const hold = (line: Line): Line => ({
+    ...line,
+    curve: {
+      closed: false,
+      anchors: line.points.map((p, i) => ({
+        id: `f.${line.id}.${i}`,
+        p: [p[0], p[1]] as P,
+        in: null,
+        out: null,
+        mode: "corner" as const,
+      })),
     },
+    picked: true,
+    points: line.points,
+  });
+  const form = (line: Line): Line => {
+    if (!line.picked) return line;
+    const { picked, curve, ...rest } = line;
+    const { anchors, closed } = curve!;
+    if (anchors.some((a) => a.in || a.out)) return { ...rest, curve };
+    const points = anchors.map((a): P => [a.p[0], a.p[1]]);
+    return { ...rest, points: closed ? [...points, points[0]] : points };
+  };
+  return {
+    hold,
+    /** The drawing with no line held any more: for the other tools. */
+    release: (data: PaintData): PaintData =>
+      data.lines.some((l) => l.picked)
+        ? { ...data, lines: data.lines.map(form) }
+        : data,
     /** The data file's part of a drawing, as it is to be written and drawn. */
     plain(data: PaintData): PaintData {
-      return {
-        ...data,
-        lines: northOf(data).lines.map((line) => {
-          if (!line.picked) return line;
-          const { picked, curve, ...rest } = line;
-          const points = originals.get(JSON.stringify(curve));
-          return points ? { ...rest, points } : { ...rest, curve };
-        }),
-      };
+      return { ...data, lines: northOf(data).lines.map(form) };
     },
   };
+}
+
+/** The pieces from one to another of a line split for its length, both ends
+ * included, the shorter way round; null if they are not of one line. */
+export function chain(
+  lines: ReadonlyMap<string, { prev?: string }>,
+  a: string,
+  b: string,
+): string[] | null {
+  const next = new Map<string, string>();
+  for (const [id, l] of lines) if (l.prev) next.set(l.prev, id);
+  const walk = (step: (id: string) => string | undefined) => {
+    const seen = [a];
+    for (let id: string | undefined = a; id !== b;) {
+      id = step(id!);
+      if (!id || seen.includes(id)) return null;
+      seen.push(id);
+    }
+    return seen;
+  };
+  const ways = [
+    walk((id) => next.get(id)),
+    walk((id) => lines.get(id)?.prev),
+  ].filter((w) => w !== null);
+  return ways.sort((x, y) => x.length - y.length)[0] ?? null;
 }
 
 /** The lines an edit leaves, as the editor holds them. */

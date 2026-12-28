@@ -16,7 +16,7 @@ import { route137Layout } from "./route137";
 import { inPolygon } from "./network";
 import { NORTH } from "./rules";
 import * as E from "./paintedits";
-import { editsOf, hexOf, holder } from "./paintwork";
+import { chain, editsOf, hexOf, holder } from "./paintwork";
 import { BaseLayer, css, linePath, nameOf, stroke } from "./baselayer";
 import { collectPaint } from "./paintcollect";
 import { carsOn, sampleOf } from "./lanecheck";
@@ -103,11 +103,35 @@ export async function run() {
     const line = history.now.lines.find((l) => l.id === id);
     return !!(line?.base || line?.picked);
   };
+  // Pieces of a line split for its length are one line to the anchor tools.
+  pen.c.joined = (a, b) => {
+    const of = (id: string) => history.now.lines.find((l) => l.id === id)?.base;
+    const [x, y] = [of(a), of(b)];
+    return (
+      !!x &&
+      !!y &&
+      (layer?.lines.get(x)?.prev === y || layer?.lines.get(y)?.prev === x)
+    );
+  };
+  // The pen draws past the markings that were there unless one is chosen: a
+  // new line may start on or beside one.
+  pen.c.locked = (id) => {
+    const line = history.now.lines.find((l) => l.id === id);
+    if (!line?.base && !line?.picked) return false;
+    const { doc, anchors, pen: drawn } = pen.c.state;
+    return !(
+      chosen.includes(id) ||
+      drawn?.path === id ||
+      doc.paths
+        .find((p) => p.id === id)
+        ?.anchors.some((a) => anchors.includes(a.id))
+    );
+  };
   // The data file's lines held as curves, and what they are written as.
   const files = holder();
   // The built-in markings, once they are collected.
   let layer: BaseLayer | undefined,
-    fileStored = E.fileEdits(),
+    fileStored = E.soundFileEdits(),
     stored = fileStored,
     warnings: { at?: Point; text: string; drop?: string }[] = [];
   const editsNow = (data = history.now): E.Edits =>
@@ -645,8 +669,25 @@ export async function run() {
                 ][aligning.length]
               : "";
   }
+  /** Changes every step of the history alike: no change to the drawing. */
+  function everywhere(act: (data: P.PaintData) => P.PaintData) {
+    const made = new Map<P.PaintData, P.PaintData>();
+    const to = (data: P.PaintData) => {
+      if (!made.has(data)) made.set(data, act(data));
+      return made.get(data)!;
+    };
+    history = {
+      past: history.past.map(to),
+      now: to(history.now),
+      next: history.next.map(to),
+    };
+    saved = to(saved);
+    fileData = to(fileData);
+  }
   /** After any change of what is shown. */
   function refresh() {
+    // Lines held for the anchor tools are plain lines again to the others.
+    if (tool !== "curve") everywhere(files.release);
     pen.sync(history.now);
     chosen = chosen.filter((id) => P.find(history.now, id));
     if (chosen.length !== 1) grip = undefined;
@@ -666,20 +707,16 @@ export async function run() {
     const lines = ids.flatMap((id) =>
       layer!.taken.has(id) ? [] : [layer!.take(id)],
     );
-    if (!lines.length) return;
-    const made = new Map<P.PaintData, P.PaintData>();
-    const add = (data: P.PaintData) => {
-      if (!made.has(data))
-        made.set(data, { ...data, lines: [...data.lines, ...lines] });
-      return made.get(data)!;
-    };
-    history = {
-      past: history.past.map(add),
-      now: add(history.now),
-      next: history.next.map(add),
-    };
-    saved = add(saved);
-    fileData = add(fileData);
+    if (lines.length)
+      everywhere((data) => ({ ...data, lines: [...data.lines, ...lines] }));
+  }
+  /** The pieces that meet this line's, so that a joint may move as one. */
+  function takeBeside(ids: string[]) {
+    take(
+      [...ids, ...ids.flatMap((id) => layer?.neighbours(id) ?? [])].filter(
+        (id) => !stored.edits[id] || layer!.applies(stored, id),
+      ),
+    );
   }
   /** A straight line of the data file at a place, held as a curve from now on
    * in every step of the history: that is no change to it. */
@@ -691,27 +728,15 @@ export async function run() {
         nearPath(at, l.points, false) - l.width / 2 < 6 / view.scale,
     );
     if (!found) return;
-    const made = new Map<P.PaintData, P.PaintData>(),
-      lines = new Map<P.Line, P.Line>();
-    const hold = (data: P.PaintData) => {
-      if (!made.has(data))
-        made.set(data, {
-          ...data,
-          lines: data.lines.map((l) => {
-            if (l.id !== found.id || l.curve) return l;
-            if (!lines.has(l)) lines.set(l, files.hold(l));
-            return lines.get(l)!;
-          }),
-        });
-      return made.get(data)!;
-    };
-    history = {
-      past: history.past.map(hold),
-      now: hold(history.now),
-      next: history.next.map(hold),
-    };
-    saved = hold(saved);
-    fileData = hold(fileData);
+    const lines = new Map<P.Line, P.Line>();
+    everywhere((data) => ({
+      ...data,
+      lines: data.lines.map((l) => {
+        if (l.id !== found.id || l.curve) return l;
+        if (!lines.has(l)) lines.set(l, files.hold(l));
+        return lines.get(l)!;
+      }),
+    }));
     return found.id;
   }
   /** Takes up the built-in line at a place, if there is one and the view is
@@ -967,10 +992,38 @@ export async function run() {
     if (tool === "curve") {
       pen.c.size = size() as Point;
       surround();
+      // With Shift, a point farther along a line that was split: every piece
+      // between is brought in.
+      const lead = pen.c.leading;
+      if (e.shiftKey && pen.c.tool === "direct" && lead && layer) {
+        const baseOf = (anchor?: string) =>
+          history.now.lines.find((l) =>
+            l.curve?.anchors.some((a) => a.id === anchor),
+          )?.base;
+        const hit = pen.c.hit(screen).anchor,
+          from = baseOf(lead),
+          to = baseOf(hit) ?? layer.near(at, 6 / view.scale, stored)?.id;
+        const between = from && to && chain(layer.lines, from, to);
+        if (between) {
+          const had = layer.taken.size;
+          takeBeside(between);
+          pen.sync(history.now);
+          // On the line itself, not on a point: only its points are shown.
+          if (layer.taken.size > had && !pen.c.hit(screen).anchor)
+            return refresh();
+        }
+      }
       // A built-in line under the pointer is taken up first, so that its
-      // points may be pressed. Not while a line is being drawn.
+      // points may be pressed. Not by the pen, which draws there, nor while a
+      // line is being drawn.
       const on = pen.c.hit(screen);
-      if (!pen.c.first && !pen.c.penEnd() && !on.anchor && !on.segment) {
+      if (
+        pen.c.tool !== "pen" &&
+        !pen.c.first &&
+        !pen.c.penEnd() &&
+        !on.anchor &&
+        !on.segment
+      ) {
         const id = holdAt(at) ?? pickUp(at);
         if (id) {
           pen.sync(history.now);
@@ -979,12 +1032,21 @@ export async function run() {
           // it goes on.
           if (
             !pen.c.hit(screen).anchor &&
-            ["pen", "direct", "convert"].includes(pen.c.tool)
+            ["direct", "convert"].includes(pen.c.tool)
           ) {
             chosen = [id];
             return refresh();
           }
         }
+      }
+      // A line whose point is pressed brings the pieces that meet it.
+      const pressed = pen.c.tool !== "pen" && pen.c.hit(screen).anchor;
+      if (pressed) {
+        const base = history.now.lines.find((l) =>
+          l.curve?.anchors.some((a) => a.id === pressed),
+        )?.base;
+        if (base) takeBeside([base]);
+        pen.sync(history.now);
       }
       // With Shift on a point already there, the pen is choosing, not drawing.
       if (
@@ -1606,6 +1668,7 @@ export async function run() {
   const written = (data = history.now) => P.serialise(files.plain(data));
   const changedNorth = () => written() !== written(fileData);
   const keep = () => {
+    if (!layer) return;
     fileStored = editsNow();
     E.clearEdits(localStorage);
   };
@@ -1617,8 +1680,7 @@ export async function run() {
     try {
       const edits = editsNow(),
         own = changedEdits();
-      if (own) E.saveEdits(localStorage, edits);
-      else E.clearEdits(localStorage);
+      E.keepEdits(localStorage, !!layer, own, edits);
       // A draft of the data file that changes nothing would only go stale.
       if (changedNorth() || !own)
         P.saveDraft(localStorage, files.plain(history.now));
@@ -1787,6 +1849,7 @@ export async function run() {
   window.onbeforeunload = (e) => {
     if (history.now !== saved || stored !== savedStored) e.preventDefault();
   };
+  const param = new URLSearchParams(location.search);
   // Shown first, then the built-in markings are collected: it takes seconds.
   let collected = 0,
     held: ReturnType<typeof E.readEdits> = {};
@@ -1798,6 +1861,9 @@ export async function run() {
     );
     const began = performance.now();
     try {
+      // For the browser test: the collection fails.
+      if (param.has("check") && (window as any).__failPaint)
+        throw new Error("check");
       layer = new BaseLayer(
         collectPaint(road.map, road.profile, road.stretches),
       );
@@ -1820,7 +1886,7 @@ export async function run() {
   if (broken || held.broken)
     say("瀏覽器裡的暫存無法使用，已改開專案檔；再按「瀏覽器暫存」會蓋掉它。");
   // For the browser test.
-  if (new URLSearchParams(location.search).has("check"))
+  if (param.has("check"))
     (window as any).__editor = {
       data: () => history.now,
       faults: () => faults,

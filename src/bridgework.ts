@@ -288,6 +288,8 @@ export function furnish(
           trail,
           { width: 0.3, color: 0xe89a2c },
           road,
+          false,
+          { look: "lambert" },
         );
         for (const k of mine) centreGone[k] = taken;
       }

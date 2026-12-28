@@ -134,9 +134,14 @@ export class Controller {
   /** On the paths this says yes to, Shift+click on a second point chooses the
    * whole run between the two, and Delete then takes that run away. */
   ranges?: (path: string) => boolean;
+  /** Paths that are pieces of one line: their meeting ends are chosen and
+   * moved together, and a run goes on from one into the next. */
+  joined?: O.Joined;
+  /** Paths the pen passes over, as if they were not there. */
+  locked?: (path: string) => boolean;
   /** The point a run would start from, and the run chosen. */
   private lead: string | null = null;
-  private run: { path: string; ids: string[] } | null = null;
+  private run: ReturnType<typeof O.between> = null;
   /** What the drag under way was last refused for. */
   private refusal = "";
   private nudging = false;
@@ -165,6 +170,18 @@ export class Controller {
   }
   /** Changes what is chosen. Choosing is not a step of the history. */
   private choose(values: Partial<State>) {
+    if (values.anchors && this.joined)
+      values = {
+        ...values,
+        anchors: [
+          ...new Set(
+            values.anchors.flatMap((id) => [
+              id,
+              ...O.twins(this.state.doc, id, this.joined),
+            ]),
+          ),
+        ],
+      };
     this.history = { ...this.history, now: { ...this.state, ...values } };
   }
   /** Puts away what was being shown. */
@@ -237,7 +254,7 @@ export class Controller {
     }
     // Later paths are drawn on top; the active one goes before all.
     const order = doc.paths
-      .slice()
+      .filter((p) => !(this.tool === "pen" && this.locked?.(p.id)))
       .reverse()
       .sort((a, b) => Number(b.id === active) - Number(a.id === active));
     let best = Infinity;
@@ -378,7 +395,7 @@ export class Controller {
       const on = chosen.includes(hit.anchor);
       const between =
         mods.shift && !on && this.lead && chosen.includes(this.lead)
-          ? O.between(this.state.doc, this.lead, hit.anchor)
+          ? O.between(this.state.doc, this.lead, hit.anchor, this.joined)
           : null;
       const run = between && this.ranges?.(between.path) ? between : null;
       this.run = run;
@@ -402,6 +419,12 @@ export class Controller {
       return begin({ k: "segment", path, seg, t, toggle: mods.shift });
     }
     begin({ k: "marquee", union: mods.shift });
+  }
+
+  /** The chosen less one point, which at a joint is two anchors. */
+  private without(chosen: string[], id: string) {
+    const gone = [id, ...O.twins(this.state.doc, id, this.joined)];
+    return chosen.filter((x) => !gone.includes(x));
   }
 
   private press_path(s: Vec, mods: Mods, hit: Hit, begin: (i: Intent) => void) {
@@ -728,7 +751,7 @@ export class Controller {
       if (moved) this.commit(next!);
       else if (i.click === "only") this.choose({ anchors: [i.id] });
       else if (i.click === "off")
-        this.choose({ anchors: chosen.filter((x) => x !== i.id) });
+        this.choose({ anchors: this.without(chosen, i.id) });
     } else if (i.k === "paths") {
       if (moved) {
         // Copies are what is chosen afterwards.
@@ -1024,6 +1047,10 @@ export class Controller {
     return end(path) === end(on.path) ? on.pen : { ...on.pen, pending: null };
   }
   /** The run chosen with Shift, if just that is still chosen. */
+  /** The anchor pressed last: a run goes from it. */
+  get leading() {
+    return this.lead;
+  }
   chosenRun() {
     const { run } = this,
       chosen = this.state.anchors;
@@ -1048,7 +1075,11 @@ export class Controller {
       this.commit(doc, { paths: [], anchors: [], pen: this.penAfter(doc) });
     } else if (this.first) this.first = this.snap = null;
     else if (this.chosenRun()) {
-      const doc = O.cutRun(this.state.doc, this.run!.path, this.run!.ids);
+      const doc = this.run!.parts.reduce(
+        (doc, part) =>
+          part.ids.length > 1 ? O.cutRun(doc, part.path, part.ids) : doc,
+        this.state.doc,
+      );
       this.run = null;
       this.commit(doc, { anchors: [], pen: null }, true);
     } else this.deleteAnchors(this.state.anchors);

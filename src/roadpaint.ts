@@ -284,9 +284,10 @@ export function roadPaint(height: Height, lift = 0.025) {
   const position: number[] = [],
     color: number[] = [];
   /** Under this name what is painted is taken down (paintrecord.ts). */
-  let source: string | undefined;
-  const tag = (name?: string) => {
+  let source: string | undefined, look: R.Look | undefined;
+  const tag = (name?: string, as?: string) => {
     source = name;
+    look = as ? { look: as } : undefined;
   };
   const surface: Height = (x, z) => height(x, z) + lift;
 
@@ -298,6 +299,7 @@ export function roadPaint(height: Height, lift = 0.025) {
     let from = 0,
       before = 0,
       run = 0;
+    const pieces: R.BaseLine[] = [];
     for (let i = 1; i < points.length; i++) {
       run += length(add(points[i], points[i - 1], -1));
       const next = points[i + 1];
@@ -314,10 +316,14 @@ export function roadPaint(height: Height, lift = 0.025) {
             : {}),
         },
         height,
+        false,
+        look,
       );
+      pieces.push(R.latest()!);
       for (let k = from; k < i; k++) skip[k] = taken;
       [from, before] = [i, run];
     }
+    chain(pieces);
     return skip;
   }
 
@@ -387,6 +393,17 @@ export function roadPaint(height: Height, lift = 0.025) {
     }
   }
 
+  /** Says which piece follows which, round a ring too. */
+  function chain(pieces: (R.BaseLine | undefined)[]) {
+    const meet = (a: R.BaseLine, b: R.BaseLine) =>
+      length(add(a.points.at(-1)!, b.points[0], -1)) < 0.05;
+    for (let k = 0; k < pieces.length; k++) {
+      const a = pieces[(k || pieces.length) - 1],
+        b = pieces[k];
+      if (a && b && a !== b && meet(a, b)) b.prev = a.id;
+    }
+  }
+
   /** Claims each unbroken run of a path's line, in lengths of LONGEST. */
   function claimedRows(
     rows: { center: T.Vector3 }[],
@@ -406,6 +423,7 @@ export function roadPaint(height: Height, lift = 0.025) {
       begun = 0,
       start = 0,
       run = 0;
+    const pieces: (R.BaseLine | undefined)[] = [];
     const close = () => {
       if (!mine.length) return;
       const taken = R.claim(
@@ -419,7 +437,10 @@ export function roadPaint(height: Height, lift = 0.025) {
             : {}),
         },
         road,
+        false,
+        look,
       );
+      pieces.push(R.latest()!);
       for (const k of mine) skip[k] = taken;
       trail = [];
       mine = [];
@@ -445,6 +466,7 @@ export function roadPaint(height: Height, lift = 0.025) {
       start += span;
     }
     close();
+    chain(pieces);
     return skip;
   }
 

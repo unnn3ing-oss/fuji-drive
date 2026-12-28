@@ -629,7 +629,7 @@ export function build(
   const hill = oisaka((p) => model.height(p.x, p.z));
   const rampway = buildRamp(asphalt);
   scene.add(rampway.group);
-  drawOisaka(
+  const tunnelPaint = drawOisaka(
     scene,
     hill,
     new T.MeshBasicMaterial({
@@ -657,12 +657,14 @@ export function build(
   );
   // What was drawn anew with the marking editor, over everything built.
   const mark = (mesh: T.Mesh) => ((mesh.userData.added = true), mesh);
-  const drawn = addedGeometry(
-    paintData(),
-    paintHeight(paths, under, (x, z) => model.height(x, z), centers[1], [
-      r137.outline,
-    ]),
+  const general = paintHeight(
+    paths,
+    under,
+    (x, z) => model.height(x, z),
+    centers[1],
+    [r137.outline],
   );
+  const drawn = addedGeometry(paintData(), general);
   for (const geometry of drawn.paint)
     if (geometry.getAttribute("position").count)
       scene.add(
@@ -690,10 +692,18 @@ export function build(
   const surfaceAt = northSurface(scene, asphalt, model.surface);
   // Last, the curves painted in place of the lines the editor changed.
   const painted = endPaint();
-  for (const geometry of editedPaint(painted)) {
+  // Each line keeps the kind of material it was painted with.
+  const usual = () => new T.MeshBasicMaterial({ vertexColors: true });
+  const looks: Record<string, () => T.Material> = {
+    lit: () => tunnelPaint.lit,
+    ramp: () =>
+      new T.MeshStandardMaterial({ vertexColors: true, side: T.DoubleSide }),
+    lambert: () => new T.MeshLambertMaterial({ vertexColors: true }),
+  };
+  for (const geometry of editedPaint(painted, general)) {
     const mesh = new T.Mesh(
       geometry,
-      new T.MeshBasicMaterial({ vertexColors: true }),
+      (looks[geometry.userData.look] ?? usual)(),
     );
     mesh.name = "paint-edits";
     mesh.userData.line = geometry.userData.line;

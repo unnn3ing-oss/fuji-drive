@@ -27,6 +27,14 @@ export type BaseLine = Style & {
   points: P[];
   trail: Spot[];
   surface?: Surface;
+  /** The piece before this one of a line split for its length. */
+  prev?: string;
+} & Look;
+/** How a line is drawn where it is not the usual flat paint. */
+export type Look = {
+  look?: string;
+  /** The light on it at each point of the trail, of 1. */
+  shades?: number[];
 };
 /** Paint that is not a line (bars, arrows, figures): shown, not yet edited. */
 export type BaseShape = {
@@ -69,6 +77,8 @@ export type Painted = {
   taken: Map<string, BaseLine>;
   /** Edits that could not be applied: the line has changed, or is gone. */
   conflicts: { id: string; why: "changed" | "missing" }[];
+  /** Edits that could not be drawn: their lines are painted as they were. */
+  broken: string[];
 };
 /** What was painted since beginPaint(); taking down ends here. */
 export function endPaint(): Painted {
@@ -78,7 +88,7 @@ export function endPaint(): Painted {
       id,
       why: seen.has(id) ? ("changed" as const) : ("missing" as const),
     }));
-  const out = { lines, shapes, taken, conflicts };
+  const out = { lines, shapes, taken, conflicts, broken: [] as string[] };
   recording = false;
   wanted = new Map();
   lines = [];
@@ -151,6 +161,7 @@ export function claim(
   style: Style,
   surface?: Surface,
   follow = false,
+  look?: Look,
 ): boolean {
   if (!watching() || trail.length < 2) return false;
   const points = trail.map(([x, , z]): P => [x, z]);
@@ -169,12 +180,24 @@ export function claim(
   const id = n > 1 ? `${stem}~${n}` : stem,
     fp = fingerprint(points, style);
   seen.set(id, fp);
-  const line: BaseLine = { ...style, id, fp, points, trail, surface };
-  if (recording) lines.push(line);
+  const line: BaseLine = {
+    ...style,
+    ...look,
+    id,
+    fp,
+    points,
+    trail,
+    surface,
+  };
+  // Always kept: a second painting of a line looks for it here.
+  lines.push(line);
   if (wanted.get(id) !== fp) return false;
   taken.set(id, line);
   return true;
 }
+
+/** The line the last claim() was about. */
+export const latest = () => lines.at(-1);
 
 export function shape(
   source: string,

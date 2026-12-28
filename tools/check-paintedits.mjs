@@ -62,11 +62,15 @@ const digest = ({ scene }) => {
   return out;
 };
 
-assert.deepEqual(
-  E.fileEdits().edits,
-  {},
-  "this check takes the project's edits to be empty",
-);
+// The project's own edits, whatever the user has saved: sound, and every one
+// of them applies. The rest of this check uses edits of its own.
+const project = E.fileEdits();
+if (Object.keys(project.edits).length) {
+  E.usePaintEdits(project);
+  const { painted } = world(false).road;
+  assert.deepEqual(painted.conflicts, [], "the project's paint-edits.json");
+  assert.deepEqual(painted.broken, []);
+}
 
 // --- With no edits -----------------------------------------------------------
 
@@ -275,10 +279,13 @@ assert.throws(() =>
 );
 
 E.usePaintEdits(edits);
-const edited = world(true);
+const edited = world(false);
 E.usePaintEdits({ version: 1, edits: {} });
 const after = edited.road.painted;
-assert.deepEqual(forms(after.lines), forms(lines), "ids last");
+assert.ok(
+  after.lines.every((l) => ids.includes(l.id)),
+  "ids last",
+);
 assert.deepEqual(
   after.conflicts.sort((a, b) => a.id.localeCompare(b.id)),
   [
@@ -394,6 +401,241 @@ for (const mesh of drawn) {
   assert.ok(seen > 20);
 }
 
+// --- The game and the editor leave out the same paint -------------------------
+
+{
+  const all = E.validate({
+    version: 1,
+    edits: Object.fromEntries(
+      lines.map((l) => [l.id, { fp: l.fp, lines: [] }]),
+    ),
+  });
+  E.usePaintEdits(all);
+  const game = world(false),
+    editor = world(true);
+  E.usePaintEdits({ version: 1, edits: {} });
+  assert.deepEqual(game.road.painted.conflicts, []);
+  assert.deepEqual(
+    digest(game),
+    digest(editor),
+    "the game still paints a line",
+  );
+  // South hatch outlines are painted from two places: both let go of them.
+  assert.ok(lines.some((l) => l.id.startsWith("south/hatch:")));
+  assert.ok(flat(game).size < flat(plain).size);
+}
+
+// --- Lines dragged off where they were --------------------------------------
+
+// Every line, moved aside and drawn on past both ends: the game still starts.
+for (const [aside, past] of [
+  [0.8, 2],
+  [15, 30],
+]) {
+  const far = E.validate({
+    version: 1,
+    edits: Object.fromEntries(
+      lines.map((l) => {
+        const edit = moved(l, aside),
+          points = P.sample(edit.lines[0]),
+          on = (a, b) => {
+            const d = Math.hypot(a[0] - b[0], a[1] - b[1]) || 1;
+            return [
+              a[0] + ((a[0] - b[0]) / d) * past,
+              a[1] + ((a[1] - b[1]) / d) * past,
+            ];
+          };
+        const anchors = [
+          on(points[0], points[1]),
+          ...points,
+          on(points.at(-1), points.at(-2)),
+        ];
+        // Few enough to be read back.
+        const step = Math.ceil(anchors.length / 100);
+        edit.lines[0].closed = false;
+        edit.lines[0].anchors = anchors
+          .filter((_, i) => !(i % step) || i === anchors.length - 1)
+          .map((p, i) => ({
+            id: `m${i}`,
+            p,
+            in: null,
+            out: null,
+            mode: "corner",
+          }));
+        return [l.id, edit];
+      }),
+    ),
+  });
+  E.usePaintEdits(far);
+  const game = world(false);
+  E.usePaintEdits({ version: 1, edits: {} });
+  assert.deepEqual(game.road.painted.broken, []);
+  const meshes = game.scene.children.filter((o) => o.name === "paint-edits");
+  assert.ok(meshes.length > lines.length * 0.9);
+  for (const mesh of meshes) {
+    const p = mesh.geometry.getAttribute("position"),
+      base = lines.find((l) => l.id === mesh.userData.line),
+      ys = base.trail.map((t) => t[1]);
+    for (let i = 0; i < p.count; i++) {
+      const y = p.getY(i);
+      assert.ok(Number.isFinite(y) && Number.isFinite(p.getX(i)), base.id);
+      // Never on to another deck.
+      assert.ok(
+        y > Math.min(...ys) - 4 && y < Math.max(...ys) + 4,
+        `${base.id}: ${y} against ${Math.min(...ys)}`,
+      );
+    }
+  }
+}
+
+// --- The tunnel's paint keeps its materials ----------------------------------
+
+{
+  // The painted meshes of one line, and what lies where it did.
+  const tunnel = lines.filter((l) => l.id.startsWith("oisaka/tunnel:")),
+    ramp = lines.filter((l) => l.id.startsWith("ramp/edge:"));
+  E.usePaintEdits(
+    E.validate({
+      version: 1,
+      edits: Object.fromEntries(
+        [...tunnel, ...ramp].map((l) => [l.id, moved(l, 0.05)]),
+      ),
+    }),
+  );
+  const game = world(false);
+  E.usePaintEdits({ version: 1, edits: {} });
+  const meshOf = (id) =>
+    game.scene.children.find(
+      (o) => o.name === "paint-edits" && o.userData.line === id,
+    );
+  let glowing = 0,
+    unlit = 0;
+  for (const l of tunnel) {
+    const m = meshOf(l.id).material;
+    if (m.userData.glow) {
+      glowing++;
+      assert.equal(m.color.getHex(), 0xd8d4c8);
+    } else unlit++;
+  }
+  assert.ok(glowing && unlit, "lit inside, plain outside");
+  const bridge = lines.find((l) => l.id.startsWith("bridge/centre:"));
+  E.usePaintEdits(
+    E.validate({ version: 1, edits: { [bridge.id]: moved(bridge, 0.05) } }),
+  );
+  assert.equal(
+    world(false).scene.getObjectByName("paint-edits").material.type,
+    "MeshLambertMaterial",
+  );
+  E.usePaintEdits({ version: 1, edits: {} });
+  const inRamp = [];
+  plain.scene.traverse((o) => o.name === "edge" && inRamp.push(o));
+  const shades = (mesh) => {
+    const c = mesh.geometry.getAttribute("color"),
+      k = mesh.material.color.r;
+    let low = 9,
+      high = 0;
+    for (let i = 0; i < c.count; i++) {
+      low = Math.min(low, c.getX(i) * k);
+      high = Math.max(high, c.getX(i) * k);
+    }
+    return [low, high];
+  };
+  for (const l of ramp) {
+    const mesh = meshOf(l.id);
+    assert.equal(mesh.material.type, "MeshStandardMaterial");
+    const [low, high] = shades(mesh),
+      [was, most] = shades(inRamp[0]);
+    assert.ok(Math.abs(low - was) < 0.03, `dark part ${low} for ${was}`);
+    assert.ok(Math.abs(high - most) < 0.03);
+  }
+}
+
+// --- A line split for its length is still one --------------------------------
+
+{
+  const joined = lines.filter((l) => l.prev);
+  assert.ok(joined.length > 50, "pieces know the piece before them");
+  for (const l of joined) {
+    const before = lines.find((o) => o.id === l.prev),
+      a = before.points.at(-1),
+      b = l.points[0];
+    assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.05, l.id);
+  }
+  const path = (id, ps) => ({
+    id,
+    closed: false,
+    anchors: ps.map((p, i) => ({
+      id: `${id}${i}`,
+      p,
+      in: null,
+      out: null,
+      mode: "corner",
+    })),
+  });
+  const doc = {
+    ...M.empty(),
+    paths: [
+      path("a", [
+        [0, 0],
+        [10, 0],
+        [20, 0],
+      ]),
+      path("b", [
+        [20, 0],
+        [30, 0],
+        [40, 0],
+      ]),
+      path("c", [
+        [40, 0],
+        [50, 0],
+        [60, 0],
+      ]),
+    ],
+  };
+  const c = new Controller(doc);
+  c.tool = "direct";
+  c.snapOn = false;
+  c.view = { cx: 30, cz: 0, scale: 10 };
+  c.ranges = () => true;
+  c.joined = () => true;
+  const press = (p, shift) => {
+    const s = c.screen(p);
+    c.down(s, { shift, alt: false });
+    c.up(s, { shift, alt: false });
+  };
+  const drag = (from, to) => {
+    const none = { shift: false, alt: false };
+    c.down(c.screen(from), none);
+    c.move(c.screen(to), none);
+    c.up(c.screen(to), none);
+  };
+  // A joint's two anchors go together.
+  drag([20, 0], [20, 3]);
+  const at = (id) => M.locate(c.state.doc, id).anchor.p;
+  assert.deepEqual(at("a2"), at("b0"));
+  assert.ok(Math.abs(at("a2")[1] - 3) < 0.01, "the joint was not moved");
+  c.history.now = { ...c.state, doc, anchors: [] };
+  press([10, 0]);
+  press([50, 0], true);
+  assert.deepEqual([...c.state.anchors].sort(), [
+    "a1",
+    "a2",
+    "b0",
+    "b1",
+    "b2",
+    "c0",
+    "c1",
+  ]);
+  c.remove();
+  assert.deepEqual(
+    c.state.doc.paths.map((p) => p.anchors.map((x) => x.p[0])),
+    [
+      [0, 10],
+      [50, 60],
+    ],
+  );
+}
+
 // --- The drawing the editor keeps ----------------------------------------------
 
 {
@@ -465,8 +707,30 @@ for (const mesh of drawn) {
     one.curve.anchors[0].p[0] + 1,
     one.curve.anchors[0].p[1],
   ];
-  const written = files.plain(data).lines.find((l) => l.id === one.id);
+  let written = files.plain(data).lines.find((l) => l.id === one.id);
+  assert.ok(!written.curve && !("picked" in written), "a moved point");
+  assert.deepEqual(written.points[0], one.curve.anchors[0].p);
+  // Only a handle makes it a curve.
+  one.curve.anchors[0].out = [1, 1];
+  one.curve.anchors[0].mode = "broken";
+  written = files.plain(data).lines.find((l) => l.id === one.id);
   assert.ok(written.curve && !("picked" in written));
+}
+// Held exactly where it was, whatever passes through the anchor tools.
+{
+  const file = P.validate(
+    JSON.parse(readFileSync("src/road-data/north-paint.json")),
+  );
+  const files = W.holder();
+  const held = {
+    ...file,
+    lines: file.lines.map((l) => (l.curve ? l : files.hold(l))),
+  };
+  const c = new Controller({ ...M.empty(), paths: P.curvePaths(held) });
+  const through = P.setCurves(held, c.state.doc.paths);
+  assert.equal(P.serialise(files.plain(through)), P.serialise(file));
+  assert.equal(P.serialise(files.release(through)), P.serialise(file));
+  assert.ok(files.release(through).lines.every((l) => !l.picked));
 }
 
 // --- AI lanes ----------------------------------------------------------------
@@ -496,6 +760,20 @@ for (const mesh of drawn) {
     [2 * across[0] - x, 2 * across[1] - z],
   ];
   assert.ok(carsOn(lanes, line, 0.15, base.points).length > 0);
+}
+
+// --- With the built-in lines not loaded, their draft is left alone ------------
+
+{
+  const store = new Map([[E.DRAFT_EDITS, "kept"]]),
+    storage = {
+      setItem: (k, v) => store.set(k, v),
+      removeItem: (k) => store.delete(k),
+    };
+  E.keepEdits(storage, false, false, { version: 1, edits: {} });
+  assert.equal(store.get(E.DRAFT_EDITS), "kept");
+  E.keepEdits(storage, true, false, { version: 1, edits: {} });
+  assert.equal(store.get(E.DRAFT_EDITS), undefined);
 }
 
 // --- Saving, and committing that one file ------------------------------------

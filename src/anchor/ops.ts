@@ -280,12 +280,36 @@ function restore(doc: Doc, id: string, born?: Born): Doc | undefined {
 
 /** Deletes anchors. All are checked first: if any path would be left with too
  * few points, nothing is deleted. */
-/** The anchors of one path from one to another, both with them, in the path's
- * order; round a closed one the shorter way. Null if not on the same path. */
-export function between(doc: Doc, a: string, b: string) {
+/** Whether two paths are pieces of one line, to be treated as joined where
+ * their ends lie together. */
+export type Joined = (a: string, b: string) => boolean;
+const MEET = 0.05; // m
+
+/** The end anchors of joined paths that lie where this end anchor does. */
+export function twins(doc: Doc, id: string, joined?: Joined): string[] {
+  const found = joined && locate(doc, id);
+  if (!found) return [];
+  const { path, anchor, index } = found;
+  if (path.closed || (index && index !== path.anchors.length - 1)) return [];
+  return doc.paths.flatMap((q) =>
+    q === path || q.closed || !joined(path.id, q.id)
+      ? []
+      : [q.anchors[0], q.anchors[q.anchors.length - 1]]
+          .filter((b) => dist(b.p, anchor.p) < MEET)
+          .map((b) => b.id),
+  );
+}
+
+/**
+ * The anchors from one to another along their line, both included; the shorter
+ * way round a closed path. Null unless both are on the same line: one path, or
+ * pieces joined end to end, then with the run of each piece in `parts`.
+ */
+export function between(doc: Doc, a: string, b: string, joined?: Joined) {
   const from = locate(doc, a),
     to = locate(doc, b);
-  if (!from || !to || from.path !== to.path || a === b) return null;
+  if (!from || !to || a === b) return null;
+  if (from.path !== to.path) return across(doc, a, b, joined);
   const { path } = from,
     n = path.anchors.length;
   const walk = (i: number, j: number) => {
@@ -305,7 +329,60 @@ export function between(doc: Doc, a: string, b: string) {
     const back = walk(j, i);
     if (back.long < run.long) run = back;
   }
-  return { path: path.id, ids: run.ids };
+  return {
+    path: path.id,
+    ids: run.ids,
+    parts: [{ path: path.id, ids: run.ids }],
+  };
+}
+
+function across(doc: Doc, a: string, b: string, joined?: Joined) {
+  if (!joined) return null;
+  const from = locate(doc, a)!,
+    to = locate(doc, b)!;
+  if (from.path.closed || to.path.closed) return null;
+  const length = (anchors: Path["anchors"]) =>
+    anchors.reduce((d, x, i) => (i ? d + dist(anchors[i - 1].p, x.p) : 0), 0);
+  // Piece by piece onwards, then backwards.
+  const ways = [true, false].flatMap((on) => {
+    const parts: { path: string; ids: string[] }[] = [];
+    let path = from.path,
+      part = on
+        ? path.anchors.slice(from.index)
+        : path.anchors.slice(0, from.index + 1),
+      long = 0;
+    const seen = new Set<string>();
+    for (;;) {
+      parts.push({ path: path.id, ids: part.map((x) => x.id) });
+      long += length(part);
+      seen.add(path.id);
+      const end = path.anchors[on ? path.anchors.length - 1 : 0].p;
+      const next = doc.paths.find(
+        (q) =>
+          !q.closed &&
+          !seen.has(q.id) &&
+          joined(path.id, q.id) &&
+          dist(q.anchors[on ? 0 : q.anchors.length - 1].p, end) < MEET,
+      );
+      if (!next) return [];
+      path = next;
+      if (path === to.path) break;
+      part = path.anchors;
+    }
+    const last = on
+      ? path.anchors.slice(0, to.index + 1)
+      : path.anchors.slice(to.index);
+    parts.push({ path: path.id, ids: last.map((x) => x.id) });
+    return [{ parts, long: long + length(last) }];
+  });
+  const best = ways.sort((x, y) => x.long - y.long)[0];
+  return (
+    best && {
+      path: from.path.id,
+      ids: best.parts.flatMap((p) => p.ids),
+      parts: best.parts,
+    }
+  );
 }
 
 /** Takes away the line between the first and last of a run of anchors (as

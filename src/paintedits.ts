@@ -124,7 +124,29 @@ let current: Edits | undefined;
 export function usePaintEdits(edits: Edits) {
   current = edits;
 }
-export const paintEdits = () => (current ??= fileEdits());
+/** The file's, or none if it cannot be read: the game starts either way. */
+export function soundFileEdits(): Edits {
+  try {
+    return fileEdits();
+  } catch (e) {
+    console.warn(e);
+    return { version: 1, edits: {} };
+  }
+}
+export const paintEdits = () => (current ??= soundFileEdits());
+
+/** The draft after a save. Without the built-in lines loaded there is nothing
+ * to say about it, and it is left as it is. */
+export function keepEdits(
+  storage: Pick<Store, "setItem" | "removeItem">,
+  loaded: boolean,
+  own: boolean,
+  edits: Edits,
+) {
+  if (!loaded) return;
+  if (own) storage.setItem(DRAFT_EDITS, serialise(validate(edits)));
+  else storage.removeItem(DRAFT_EDITS);
+}
 
 /** The points of an edited line. */
 export const pointsOf = (l: Curve) => sample(l);

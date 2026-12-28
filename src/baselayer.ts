@@ -121,6 +121,14 @@ export class BaseLayer {
     }
     return held.line;
   }
+  /** The pieces that meet this one, of a line split for its length. */
+  neighbours(id: string) {
+    const prev = this.lines.get(id)?.prev;
+    return [
+      ...(prev ? [prev] : []),
+      ...[...this.lines.values()].filter((l) => l.prev === id).map((l) => l.id),
+    ];
+  }
   /** A drawing with these edits of the built-in lines in place of any it has:
    * every line taken up is in it, changed or as it was. */
   compose(data: PaintData, edits: Edits): PaintData {

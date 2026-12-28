@@ -324,15 +324,15 @@ export function setCurves(
       : [];
   });
   let next = { ...data, lines };
-  /** The look of the line a new path was cut from: one still there that
-   * shares a place with it. */
+  /** The look of the line a new path was cut from: the one still there that
+   * shares most places with it (pieces of one line share their ends). */
   const parent = (path: A.Path): Partial<Line> | undefined => {
     const places = new Set(path.anchors.map((a) => `${point(a.p)}`));
-    const from = data.lines.find(
-      (l) =>
-        paths.some((other) => other.id === l.id) &&
-        l.curve?.anchors.some((a) => places.has(`${point(a.p)}`)),
-    );
+    const shared = (l: Line) =>
+      l.curve?.anchors.filter((a) => places.has(`${point(a.p)}`)).length ?? 0;
+    const [from] = data.lines
+      .filter((l) => shared(l) && paths.some((other) => other.id === l.id))
+      .sort((a, b) => shared(b) - shared(a));
     if (!from) return;
     const look = {
       color: from.color,

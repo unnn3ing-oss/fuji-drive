@@ -27,6 +27,14 @@ export function ramp(s: number, w = 0, h = 0) {
   return p.add(new T.Vector3(v.z * offset, h + fall * offset, -v.x * offset));
 }
 type Corner = [number, number];
+/** The light left on the descent at s, of 1. */
+const shadeAt = (s: number) =>
+  1 -
+  (0.57 - 0.2 * Math.cos(((s - 115) * Math.PI) / 3)) *
+    Math.min(
+      T.MathUtils.smoothstep(s, 109, 122),
+      1 - T.MathUtils.smoothstep(s, 138, 151),
+    );
 export function boxModel(at = ramp) {
   const group = new T.Group();
   const materials = new Map<number, T.MeshStandardMaterial>();
@@ -57,15 +65,7 @@ export function boxModel(at = ramp) {
           }
         }
         v.push(p.x, p.y, p.z);
-        const shade =
-          name === "roof"
-            ? 1
-            : 1 -
-              (0.57 - 0.2 * Math.cos(((s - 115) * Math.PI) / 3)) *
-                Math.min(
-                  T.MathUtils.smoothstep(s, 109, 122),
-                  1 - T.MathUtils.smoothstep(s, 138, 151),
-                );
+        const shade = name === "roof" ? 1 : shadeAt(s);
         colors.push(shade, shade, shade);
       }
       if (n) ids.push(n - 2, n, n - 1, n - 1, n, n + 1);
@@ -112,6 +112,12 @@ export function boxModel(at = ramp) {
           return [p.x, p.y, p.z];
         }),
         { width: 0.12, color: 0xfbf9e9 },
+        undefined,
+        false,
+        {
+          look: "ramp",
+          shades: Array.from({ length: 105 }, (_, k) => shadeAt(56 + k * 2)),
+        },
       );
     if (!taken)
       strip(

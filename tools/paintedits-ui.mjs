@@ -19,6 +19,17 @@ export async function paintEditsTest(browser, url, shot) {
     });
     await page.locator("#ed-faults li").first().waitFor();
   };
+  // The test's own edits, none to begin with, whatever the project's file has.
+  const noEdits = () =>
+    page.evaluate(() => {
+      localStorage.clear();
+      localStorage.setItem(
+        "fuji-paint-edits-draft",
+        '{"version":1,"edits":{}}',
+      );
+    });
+  await page.goto(url + "?edit");
+  await noEdits();
   const started = Date.now();
   await open();
   const loaded = Date.now() - started;
@@ -182,15 +193,34 @@ export async function paintEditsTest(browser, url, shot) {
   await click(all[k + 1].p);
   assert.equal(await count(), all.length - 1);
   await page.keyboard.press("Control+z");
-  const end = all.at(-1).p,
-    before = all.at(-2).p,
-    beyond = [2 * end[0] - before[0], 2 * end[1] - before[1]];
-  await view(end, 7);
+  // A line that goes on into no other, so that its end is free.
+  const free = await page.evaluate(() => {
+    const all = window.__editor.base(),
+      joined = new Set(all.flatMap((l) => (l.prev ? [l.id, l.prev] : [])));
+    const l = all.find(
+      (l) => l.id.startsWith("survey/line:") && !joined.has(l.id) && !l.spans,
+    );
+    return { id: l.id, points: l.points };
+  });
+  const drawnOn = async () =>
+    (await data()).lines.find((l) => l.base === free.id).curve.anchors;
+  const [last, before] = [free.points.at(-1), free.points.at(-2)];
+  const d = Math.hypot(last[0] - before[0], last[1] - before[1]);
+  const beyond = [
+    last[0] + ((last[0] - before[0]) / d) * 6,
+    last[1] + ((last[1] - before[1]) / d) * 6,
+  ];
+  await view(last, 12);
+  await page.locator("#ed-snap").uncheck();
+  // Chosen first: the pen draws past a line that is not.
+  await page.keyboard.press("a");
+  await click(last);
+  const had = (await drawnOn()).length;
   await page.keyboard.press("p");
-  await click(end);
+  await click(last);
   await click(beyond);
   await page.keyboard.press("Enter");
-  assert.equal(await count(), all.length + 1, "the line was not drawn on");
+  assert.equal((await drawnOn()).length, had + 1, "the line was not drawn on");
   await page.keyboard.press("Control+z");
   assert.deepEqual(await edits(), {});
 
@@ -250,6 +280,7 @@ export async function paintEditsTest(browser, url, shot) {
   assert.equal(await game.locator("#paint-draft").count(), 0);
   await game.close();
 
+  await noEdits();
   await open();
   assert.deepEqual(await edits(), {});
   await page.locator("#ed-import").setInputFiles({
@@ -276,6 +307,141 @@ export async function paintEditsTest(browser, url, shot) {
   await page.keyboard.press("a");
   await click(middle);
   assert.equal((await line()).length, 0, "a conflicted line was taken up");
+
+  // The pen starts a new line on a built-in one, and beside it: the first
+  // press does not choose it, the second does not reshape it.
+  await noEdits();
+  await open();
+  const added = async () => (await data()).lines.filter((l) => l.added);
+  await view(middle, 9);
+  await page.locator("#ed-snap").uncheck();
+  for (const off of [0, 0.4]) {
+    // Afresh each time: a curve drawn here is there for the pen, as ever.
+    await noEdits();
+    await open();
+    await view(middle, 9);
+    await page.locator("#ed-snap").uncheck();
+    await page.keyboard.press("p");
+    await click([middle[0], middle[1] + off]);
+    await click([middle[0] + 6, middle[1] + off]);
+    await page.keyboard.press("Enter");
+    assert.equal((await added()).length, 1, `no new line ${off} m off`);
+    assert.equal((await added())[0].curve.anchors.length, 2);
+    assert.deepEqual(await edits(), {});
+  }
+
+  // A line of the data file: chosen with direct select, it is still a straight
+  // line to the other tools and in what is saved.
+  await noEdits();
+  await open();
+  const file = async (id) => (await data()).lines.find((l) => l.id === id);
+  const straight = (await data()).lines
+    .filter((l) => !l.curve && !l.base && !l.added)
+    .sort((a, b) => b.points.length - a.points.length)[0];
+  const node = straight.points[Math.floor(straight.points.length / 2)];
+  await view(node, 30);
+  await page.keyboard.press("a");
+  await click(node);
+  await click(node);
+  assert.equal((await anchors()).length, 1, "no point was chosen");
+  await page.locator('[data-tool="select"]').click();
+  assert.deepEqual(await file(straight.id), straight);
+  await page.locator("#ed-save").click();
+  // Whether or not a draft of the data file was called for, none differs.
+  const north = await page.evaluate(() =>
+    localStorage.getItem("fuji-paint-draft"),
+  );
+  if (north)
+    assert.deepEqual(
+      JSON.parse(north).lines.find((l) => l.id === straight.id),
+      straight,
+      "saved as something else",
+    );
+  // Its point moved with the anchors: a straight line still.
+  await page.keyboard.press("a");
+  await click(node);
+  await page.keyboard.press("ArrowRight");
+  await page.locator('[data-tool="select"]').click();
+  const nudged = await file(straight.id);
+  assert.ok(!nudged.curve && nudged.points.length === straight.points.length);
+  assert.notDeepEqual(nudged.points, straight.points);
+
+  // Shift across the pieces of a long line, and a joint dragged.
+  await noEdits();
+  await open();
+  const pieces = await page.evaluate(() => {
+    const all = window.__editor.base(),
+      by = new Map(all.map((l) => [l.id, l]));
+    const b = all.find(
+      (l) =>
+        l.id.startsWith("ring/edge-left:") &&
+        by.get(l.prev)?.prev &&
+        l.points.length > 3,
+    );
+    const m = by.get(b.prev),
+      a = by.get(m.prev);
+    return [a, m, b].map(({ id, points }) => ({ id, points }));
+  });
+  const [first, mid2, third] = pieces;
+  const on = async (id) => (await data()).lines.find((l) => l.base === id);
+  const choose = async (piece) => {
+    const at = piece.points[Math.floor(piece.points.length / 2)];
+    await view(at, 9);
+    await click(at);
+    const { anchors } = (await on(piece.id)).curve;
+    return anchors[Math.floor(anchors.length / 2)];
+  };
+  await page.keyboard.press("a");
+  const from = await choose(first);
+  await view(from.p, 9);
+  await click(from.p);
+  assert.deepEqual(await anchors(), [from.id]);
+  // The third piece is not taken up yet: Shift on its line brings it.
+  const far3 = third.points[Math.floor(third.points.length / 2)];
+  await view(far3, 9);
+  await shiftClick(far3);
+  const to = (await on(third.id)).curve.anchors;
+  const target = to[Math.floor(to.length / 2)];
+  await view(target.p, 9);
+  if (!(await anchors()).includes(target.id)) await shiftClick(target.p);
+  const whole = await anchors();
+  for (const a of (await on(mid2.id)).curve.anchors)
+    assert.ok(whole.includes(a.id), "the piece between is not in the run");
+  assert.ok(whole.includes(from.id) && whole.includes(target.id));
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("a");
+  const joint = first.points.at(-1);
+  await view(joint, 12);
+  const [jx, jy] = await screen(joint);
+  await page.mouse.move(jx, jy);
+  await page.mouse.down();
+  await page.mouse.move(jx + 24, jy + 18, { steps: 5 });
+  await page.mouse.up();
+  const end1 = (await on(first.id)).curve.anchors.at(-1).p,
+    start2 = (await on(mid2.id)).curve.anchors[0].p;
+  assert.ok(Math.hypot(end1[0] - joint[0], end1[1] - joint[1]) > 1);
+  assert.deepEqual(end1, start2, "the joint came apart");
+  assert.deepEqual(
+    Object.keys(await edits()).sort(),
+    [first.id, mid2.id].sort(),
+  );
+
+  // The built-in markings fail to load: their draft is not touched.
+  const draft = JSON.stringify({
+    version: 1,
+    edits: { "ring/centre:0.0,0.0": { fp: "1", lines: [] } },
+  });
+  await page.evaluate(
+    (t) => localStorage.setItem("fuji-paint-edits-draft", t),
+    draft,
+  );
+  await page.addInitScript(() => (window.__failPaint = true));
+  await open();
+  await page.locator("#ed-save").click();
+  assert.equal(
+    await page.evaluate(() => localStorage.getItem("fuji-paint-edits-draft")),
+    draft,
+  );
   await page.evaluate(() => localStorage.clear());
   assert.deepEqual(errors, []);
   await context.close();
