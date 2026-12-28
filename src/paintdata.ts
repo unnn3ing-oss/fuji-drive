@@ -324,6 +324,8 @@ export function setCurves(
       : [];
   });
   let next = { ...data, lines };
+  const byPath = (id: string) =>
+    new Set(paths.find((p) => p.id === id)!.anchors.map((a) => a.id));
   /** The look of the line a new path was cut from: the one still there that
    * shares most places with it (pieces of one line share their ends). */
   const parent = (path: A.Path): Partial<Line> | undefined => {
@@ -334,6 +336,12 @@ export function setCurves(
       .filter((l) => shared(l) && paths.some((other) => other.id === l.id))
       .sort((a, b) => shared(b) - shared(a));
     if (!from) return;
+    // A piece of an existing line only if that line gave something up: a new
+    // line drawn from one of its points is the drawer's own.
+    if (from.base || from.picked) {
+      const left = byPath(from.id);
+      if (from.curve!.anchors.every((a) => left.has(a.id))) return;
+    }
     const look = {
       color: from.color,
       width: from.width,

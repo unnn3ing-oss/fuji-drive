@@ -426,6 +426,31 @@ export async function paintEditsTest(browser, url, shot) {
     [first.id, mid2.id].sort(),
   );
 
+  // One anchor taken out at the joint, with the key and with the tool: the
+  // pieces stay joined.
+  const ends = async () => [
+    (await on(first.id)).curve.anchors.at(-1),
+    (await on(mid2.id)).curve.anchors[0],
+  ];
+  const total = async () =>
+    (await on(first.id)).curve.anchors.length +
+    (await on(mid2.id)).curve.anchors.length;
+  for (const how of ["Delete", "-"]) {
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("a");
+    const [end] = await ends(),
+      had = await total();
+    await view(end.p, 12);
+    if (how === "-") await page.keyboard.press("-");
+    await click(end.p);
+    if (how === "Delete") await page.keyboard.press("Delete");
+    const [one, two] = await ends();
+    assert.deepEqual(one.p, two.p, `${how}: a gap at the joint`);
+    assert.equal(await total(), had - 1);
+    await page.keyboard.press("Control+z");
+    assert.deepEqual((await ends())[0].p, end.p);
+  }
+
   // The built-in markings fail to load: their draft is not touched.
   const draft = JSON.stringify({
     version: 1,

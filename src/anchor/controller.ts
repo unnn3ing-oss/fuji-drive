@@ -1061,7 +1061,7 @@ export class Controller {
       : null;
   }
   deleteAnchors(ids: string[]) {
-    const r = O.deleteAnchors(this.state.doc, ids, this.state.born);
+    const r = O.deleteJoined(this.state.doc, ids, this.state.born, this.joined);
     if (r.error) return this.say(r.error, true);
     this.commit(r.doc, { anchors: [], pen: this.penAfter(r.doc) }, r.exact);
   }

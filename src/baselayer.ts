@@ -129,18 +129,22 @@ export class BaseLayer {
       ...[...this.lines.values()].filter((l) => l.prev === id).map((l) => l.id),
     ];
   }
-  /** A drawing with these edits of the built-in lines in place of any it has:
-   * every line taken up is in it, changed or as it was. */
+  /**
+   * A drawing with these edits of the built-in lines in place of any it has:
+   * every line taken up is in it, changed or as it was. A line whose edit does
+   * not apply is let go (though the drawing had it, from another set of edits):
+   * it is shown as painted, and the edit stays as it is.
+   */
   compose(data: PaintData, edits: Edits): PaintData {
-    for (const id in edits.edits) if (this.applies(edits, id)) this.take(id);
+    for (const id in edits.edits)
+      if (this.applies(edits, id)) this.take(id);
+      else this.taken.delete(id);
     return {
       ...data,
       lines: [
         ...data.lines.filter((l) => !l.base),
         ...[...this.taken].flatMap(([id, { line }]) =>
-          edits.edits[id] && this.applies(edits, id)
-            ? linesOf(id, edits.edits[id])
-            : [line],
+          edits.edits[id] ? linesOf(id, edits.edits[id]) : [line],
         ),
       ],
     };

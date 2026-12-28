@@ -636,6 +636,108 @@ for (const [aside, past] of [
   );
 }
 
+// --- One anchor taken out at a joint ------------------------------------------
+
+{
+  const path = (id, xs) => ({
+    id,
+    closed: false,
+    anchors: xs.map((x, i) => ({
+      id: `${id}${i}`,
+      p: [x, 0],
+      in: null,
+      out: null,
+      mode: "corner",
+    })),
+  });
+  for (const [a, b] of [
+    [
+      [0, 10, 20],
+      [20, 30, 40],
+    ],
+    [
+      [0, 10, 20],
+      [20, 40],
+    ],
+    [
+      [0, 20],
+      [20, 30, 40],
+    ],
+    [
+      [0, 20],
+      [20, 40],
+    ],
+  ]) {
+    const doc = { ...M.empty(), paths: [path("a", a), path("b", b)] };
+    for (const how of ["Delete", "tool"]) {
+      const c = new Controller(doc);
+      c.tool = how === "Delete" ? "direct" : "remove";
+      c.snapOn = false;
+      c.view = { cx: 20, cz: 0, scale: 10 };
+      c.joined = () => true;
+      const none = { shift: false, alt: false };
+      c.down(c.screen([20, 0]), none);
+      c.up(c.screen([20, 0]), none);
+      if (how === "Delete") c.remove();
+      const [first, second] = c.state.doc.paths,
+        what = `${how} ${a.length}+${b.length}`;
+      assert.equal(c.state.doc.paths.length, 2, `${what}: a piece was lost`);
+      const end = first.anchors.at(-1).p,
+        start = second.anchors[0].p;
+      assert.deepEqual(end, start, `${what}: came apart`);
+      assert.deepEqual(first.anchors[0].p, [0, 0]);
+      assert.deepEqual(second.anchors.at(-1).p, [40, 0]);
+      const ids = c.state.doc.paths.flatMap((p) => p.anchors.map((x) => x.id));
+      assert.equal(new Set(ids).size, ids.length);
+      // One anchor's worth fewer, where one can be spared.
+      if (a.length > 2 || b.length > 2)
+        assert.equal(ids.length, a.length + b.length - 1, what);
+      c.undo();
+      assert.deepEqual(c.state.doc, doc);
+    }
+  }
+  // Two anchors in a row, the joint one of them.
+  const doc = {
+    ...M.empty(),
+    paths: [path("a", [0, 10, 20]), path("b", [20, 30, 40, 50])],
+  };
+  const c = new Controller(doc);
+  c.joined = () => true;
+  c.deleteAnchors(["a2", "b0", "b1"]);
+  const [first, second] = c.state.doc.paths;
+  assert.deepEqual(first.anchors.at(-1).p, second.anchors[0].p);
+  assert.deepEqual(
+    [...first.anchors, ...second.anchors.slice(1)].map((x) => x.p[0]),
+    [0, 10, 40, 50],
+  );
+}
+
+// --- A draft's conflict, over a line the file edits ---------------------------
+
+{
+  const { BaseLayer } = await import("../src/baselayer.ts");
+  const base = pick("ring/edge-left", (l) => length(l.points) > 150);
+  const file = { version: 1, edits: { [base.id]: moved(base, 0.3) } },
+    draft = {
+      version: 1,
+      edits: { [base.id]: { ...moved(base, 0.5), fp: "00000000" } },
+    };
+  // As the editor opens: the file's edits first, then the draft's.
+  const layer = new BaseLayer({ lines, shapes: [] });
+  const none = P.validate(
+    JSON.parse(readFileSync("src/road-data/north-paint.json")),
+  );
+  layer.compose(none, file);
+  const data = layer.compose(none, draft);
+  assert.deepEqual(W.editsOf(data, layer.taken, draft), draft, "draft lost");
+  assert.equal(layer.conflicts(draft).length, 1);
+  assert.ok(!data.lines.some((l) => l.base === base.id));
+  assert.ok(!layer.taken.has(base.id), "not drawn as it stands");
+  // The file's again: taken up and applied.
+  const back = layer.compose(data, file);
+  assert.deepEqual(W.editsOf(back, layer.taken, file), file);
+}
+
 // --- The drawing the editor keeps ----------------------------------------------
 
 {
@@ -679,6 +781,22 @@ for (const [aside, past] of [
   const kept = W.editsOf(none, held, stored).edits;
   assert.deepEqual(kept[base.id], { fp: base.fp, lines: [] });
   assert.deepEqual(kept["ring/x:1,1"], stored.edits["ring/x:1,1"]);
+  // So is a new line drawn from one of its points: nothing was cut from it.
+  const from = {
+    id: "p9",
+    closed: false,
+    anchors: [a[0].p, [a[0].p[0] + 5, a[0].p[1] + 5]].map((p, i) => ({
+      id: `own${i}`,
+      p,
+      in: null,
+      out: null,
+      mode: "corner",
+    })),
+  };
+  const drawnOn = P.setCurves(data, [...P.curvePaths(data), from]);
+  const own = drawnOn.lines.find((l) => l.id === "p9");
+  assert.ok(own.added && !own.base, "taken for a piece of the line under it");
+  assert.deepEqual(W.editsOf(drawnOn, held, empty).edits, {});
   // A copy is a line of one's own.
   const copy = P.duplicate(data, [base.id], 1, 1);
   const made = copy.data.lines.find((l) => l.id === copy.ids[0]);

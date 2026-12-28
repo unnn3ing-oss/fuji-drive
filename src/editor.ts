@@ -1699,6 +1699,13 @@ export async function run() {
     P.clearDraft(localStorage);
     E.clearEdits(localStorage);
     hasDraft = false;
+    // Lines let go for the draft's conflicts are back in every step, as they
+    // were, before the file's edits are laid over them.
+    take(
+      Object.keys(fileStored.edits).filter((id) =>
+        layer?.applies(fileStored, id),
+      ),
+    );
     const data = layer ? layer.compose(fileData, fileStored) : fileData;
     stored = fileStored;
     fileData = data;
