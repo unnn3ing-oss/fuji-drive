@@ -8,6 +8,7 @@ import { CROSSINGS, LIMITS, SIGNALS, span } from "./rules";
 import { JP_ROAD_MARKINGS } from "./roadstandards";
 import { roadEdge, roadPoint, laneAtPoint, type Path } from "./network";
 import { arrowPolygons, crossingBarCenters } from "./roadpaint";
+import * as R from "./paintrecord";
 
 const Y = 0.028;
 
@@ -372,6 +373,18 @@ export function markings(
       0,
       "YXZ",
     );
+    const flat = Math.hypot(way.x, way.z) || 1,
+      u = way.x / flat,
+      v = way.z / flat;
+    R.bar(
+      "ring/mark",
+      [
+        [p.x - (u * l) / 2, p.z - (v * l) / 2],
+        [p.x + (u * l) / 2, p.z + (v * l) / 2],
+      ],
+      w,
+      0xf1f0e8,
+    );
     paint.push(
       new T.Matrix4().compose(
         new T.Vector3(p.x, p.y + Y, p.z),
@@ -496,6 +509,21 @@ export function markings(
       mark.rotation.y = Math.atan2(-way.x, -way.z);
       mark.rotation.x = Math.atan2(way.y, Math.hypot(way.x, way.z));
       mark.rotation.z = roll;
+      mark.updateMatrix();
+      R.shape(
+        "ring/numeral",
+        [
+          [-1.05, -2.5],
+          [1.05, -2.5],
+          [1.05, 2.5],
+          [-1.05, 2.5],
+        ].map(([x, z]): [number, number] => {
+          const q = new T.Vector3(x, 0, z).applyMatrix4(mark.matrix);
+          return [q.x, q.z];
+        }),
+        0xe89a2c,
+        String(limit),
+      );
       near.push(mark);
     }
   }

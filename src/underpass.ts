@@ -1,6 +1,7 @@
 // Museum, southbound 21 to 137. OSM stations, LP heights corrected to MMS.
 // The bore's shape, lining, clearances, lane offsets and wing walls are estimates.
 import * as T from "three/webgpu";
+import { claim, watching, type Spot } from "./paintrecord";
 import rows from "./road-data/ramp.json" with { type: "json" };
 import { LAKE, WATER_Y } from "./network";
 const line = new T.CatmullRomCurve3(
@@ -102,14 +103,25 @@ export function boxModel(at = ramp) {
   for (const side of [-1, 1]) {
     const w = W * side,
       out = w + 0.45 * side;
-    strip(
-      56,
-      264,
-      [side * 1.84, 0.013],
-      [side * 1.96, 0.013],
-      0xfbf9e9,
-      "edge",
-    );
+    const taken =
+      watching() &&
+      claim(
+        "ramp/edge",
+        Array.from({ length: 105 }, (_, k): Spot => {
+          const p = at(56 + k * 2, side * 1.9, 0.013);
+          return [p.x, p.y, p.z];
+        }),
+        { width: 0.12, color: 0xfbf9e9 },
+      );
+    if (!taken)
+      strip(
+        56,
+        264,
+        [side * 1.84, 0.013],
+        [side * 1.96, 0.013],
+        0xfbf9e9,
+        "edge",
+      );
     strip(68, 260, [w, 0], [w - 0.34 * side, 0.006], 0x81827c, "gutter");
     strip(a, b, [w, 0], [w, H], concrete, "wall");
     strip(a, b, [out, 0], [out, H + 0.46], 0x908f85, "outside");

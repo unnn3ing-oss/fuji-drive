@@ -280,6 +280,68 @@ function restore(doc: Doc, id: string, born?: Born): Doc | undefined {
 
 /** Deletes anchors. All are checked first: if any path would be left with too
  * few points, nothing is deleted. */
+/** The anchors of one path from one to another, both with them, in the path's
+ * order; round a closed one the shorter way. Null if not on the same path. */
+export function between(doc: Doc, a: string, b: string) {
+  const from = locate(doc, a),
+    to = locate(doc, b);
+  if (!from || !to || from.path !== to.path || a === b) return null;
+  const { path } = from,
+    n = path.anchors.length;
+  const walk = (i: number, j: number) => {
+    const ids = [path.anchors[i].id];
+    let long = 0;
+    while (i !== j) {
+      const next = (i + 1) % n;
+      long += dist(path.anchors[i].p, path.anchors[next].p);
+      ids.push(path.anchors[(i = next)].id);
+    }
+    return { ids, long };
+  };
+  let [i, j] = [from.index, to.index];
+  if (!path.closed && i > j) [i, j] = [j, i];
+  let run = walk(i, j);
+  if (path.closed) {
+    const back = walk(j, i);
+    if (back.long < run.long) run = back;
+  }
+  return { path: path.id, ids: run.ids };
+}
+
+/** Takes away the line between the first and last of a run of anchors (as
+ * between() gives it): what is left on either side of it stays, so an open path
+ * becomes up to two, and a closed one opens. */
+export function cutRun(doc: Doc, pathId: string, run: string[]): Doc {
+  const path = doc.paths.find((p) => p.id === pathId);
+  if (!path) return doc;
+  const n = path.anchors.length,
+    index = (id: string) => path.anchors.findIndex((a) => a.id === id),
+    i = index(run[0]),
+    j = index(run[run.length - 1]);
+  const open = (anchors: Path["anchors"], id: string): Path =>
+    trim({ ...path, id, closed: false, anchors });
+  let left: Path[];
+  if (path.closed) {
+    const rest = Array.from(
+      { length: ((i - j + n) % n) + 1 },
+      (_, k) => path.anchors[(j + k) % n],
+    );
+    left = [open(rest, path.id)];
+  } else {
+    const head = path.anchors.slice(0, i + 1),
+      tail = path.anchors.slice(j);
+    left = [head, tail]
+      .filter((part) => part.length > 1)
+      .map((part, k) => open(part, k ? freeId(doc, "p") : path.id));
+  }
+  return {
+    ...doc,
+    paths: doc.paths.flatMap((p) =>
+      p === path ? left.filter((q) => q.anchors.length > 1) : [p],
+    ),
+  };
+}
+
 export function deleteAnchors(
   doc: Doc,
   ids: string[],

@@ -66,10 +66,14 @@ export class PaintPen {
   }
 
   /** The straight lines near the view, to snap to. */
-  surroundings(data: P.PaintData) {
+  surroundings(data: P.PaintData, built: P.P[][] = []) {
     const { cx, cz } = this.c.view;
     const near = ([x, z]: P.P) => Math.hypot(x - cx, z - cz) < NEAR;
-    this.c.also = [...data.lines.filter((l) => !l.curve), ...data.outside]
+    this.c.also = [
+      ...data.lines.filter((l) => !l.curve),
+      ...data.outside,
+      ...built.map((points) => ({ points })),
+    ]
       .map((l, i): M.Path => ({
         id: `also${i}`,
         closed: false,

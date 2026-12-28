@@ -9,6 +9,7 @@ import { TRACED } from "./northdata";
 import { paintData } from "./northpaint";
 import { orangeCover } from "./paintdraw";
 import { LINES, roadPaint } from "./roadpaint";
+import * as R from "./paintrecord";
 import {
   flat,
   girderDepth,
@@ -259,6 +260,7 @@ export function furnish(
       next = flat(junctions[1], pts[i + 1]);
     return next < 72 && far >= 72 ? (far - 72) / (far - next) : 1;
   };
+  marking.tag("bridge/edge");
   for (const sign of [-1, 1])
     marking.pathLine(
       path,
@@ -272,6 +274,49 @@ export function furnish(
     new T.MeshBasicMaterial({ vertexColors: true }),
   );
 
+  // The orange centre line, taken as one line for the editor.
+  const centreGone: boolean[] = [];
+  if (R.watching()) {
+    let trail: R.Spot[] = [],
+      mine: number[] = [],
+      run = 0;
+    const close = () => {
+      if (mine.length) {
+        const road = R.roadSurface(path);
+        const taken = R.claim(
+          "bridge/centre",
+          trail,
+          { width: 0.3, color: 0xe89a2c },
+          road,
+        );
+        for (const k of mine) centreGone[k] = taken;
+      }
+      [trail, mine, run] = [[], [], 0];
+    };
+    for (let i = 0; i < pts.length - 1; i++) {
+      if (
+        !clear(i) ||
+        !clear(i + 1) ||
+        i < mouth ||
+        flat(junctions[1], pts[i]) < 72
+      ) {
+        close();
+        continue;
+      }
+      const from = offset(i, laneDividerAt(path, i) ?? 0),
+        to = from
+          .clone()
+          .lerp(offset(i + 1, laneDividerAt(path, i + 1) ?? 0), southPart(i)),
+        span = Math.hypot(to.x - from.x, to.z - from.z);
+      if (run + span > R.LONGEST) close();
+      if (!mine.length) trail.push([from.x, from.y + 0.024, from.z]);
+      trail.push([to.x, to.y + 0.024, to.z]);
+      mine.push(i);
+      run += span;
+    }
+    close();
+  }
+
   for (let i = 0; i < pts.length - 1; i++) {
     if (!clear(i) || !clear(i + 1)) continue;
     const a = pts[i],
@@ -281,7 +326,7 @@ export function furnish(
     const end = (p: T.Vector3, q: T.Vector3) => p.clone().lerp(q, southPart(i));
     // Solid orange centre line, stopping at the north junction's mouth. Each
     // end takes its height from its own point of the deck.
-    if (i >= mouth && flat(junctions[1], pts[i]) >= 72)
+    if (i >= mouth && flat(junctions[1], pts[i]) >= 72 && !centreGone[i])
       beam(
         offset(i, laneDividerAt(path, i) ?? 0),
         end(

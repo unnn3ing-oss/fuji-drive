@@ -15,16 +15,19 @@ import {
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as paint from "../src/paintdata.ts";
+import * as edits from "../src/paintedits.ts";
 import * as anchors from "../src/anchor/model.ts";
 import * as routes from "../src/airoutesdata.ts";
 
 export const FILES = {
   paint: "src/road-data/north-paint.json",
+  edits: "src/road-data/paint-edits.json",
   anchors: "src/road-data/road-anchors.json",
   routes: "src/road-data/ai-routes.json",
 };
 const MESSAGES = {
   paint: "Save the road markings from the editor",
+  edits: "Save the edits of built-in markings from the editor",
   anchors: "Save the road anchors from the editor",
   routes: "Save the AI routes from the editor",
 };
@@ -41,6 +44,7 @@ const IN_PROGRESS = [
 /** The text a kind is saved as, checked as its import is; throws otherwise. */
 function textOf(kind, data) {
   if (kind === "paint") return paint.serialise(paint.validate(data));
+  if (kind === "edits") return edits.serialise(edits.validate(data));
   if (kind === "anchors") return anchors.serialise(anchors.validate(data));
   if (kind === "routes") return routes.serialise(routes.validate(data));
   throw new Error("不認得的資料種類");
@@ -101,9 +105,11 @@ const committed = async (run, file) => {
 const items = (kind, data) =>
   kind === "paint"
     ? [...data.lines, ...data.shapes, ...data.texts, ...data.hatches]
-    : kind === "routes"
-      ? data.routes
-      : data.paths;
+    : kind === "edits"
+      ? Object.entries(data.edits).map(([id, edit]) => ({ id, ...edit }))
+      : kind === "routes"
+        ? data.routes
+        : data.paths;
 /** A few words on how the text differs from what was last committed. */
 function summary(kind, before, after) {
   const now = JSON.parse(after);
@@ -122,9 +128,11 @@ function summary(kind, before, after) {
   const total =
     kind === "paint"
       ? `物件 ${items(kind, now).length} 個`
-      : kind === "routes"
-        ? `改線區段 ${now.routes.length} 段`
-        : `路徑 ${now.paths.length} 條、錨點 ${now.paths.reduce((n, p) => n + p.anchors.length, 0)} 個`;
+      : kind === "edits"
+        ? `修改原有標線 ${items(kind, now).length} 筆`
+        : kind === "routes"
+          ? `改線區段 ${now.routes.length} 段`
+          : `路徑 ${now.paths.length} 條、錨點 ${now.paths.reduce((n, p) => n + p.anchors.length, 0)} 個`;
   return `${before === null ? "新檔案。" : ""}${total}（新增 ${added}、修改 ${altered}、刪除 ${old.size}）`;
 }
 

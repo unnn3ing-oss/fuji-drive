@@ -15,8 +15,16 @@ import { loadRoad, toScreen as screenOf, toWorld, zoomAt } from "./editorview";
 import { route137Layout } from "./route137";
 import { inPolygon } from "./network";
 import { NORTH } from "./rules";
+import * as E from "./paintedits";
+import { editsOf, hexOf, holder } from "./paintwork";
+import { BaseLayer, css, linePath, nameOf, stroke } from "./baselayer";
+import { collectPaint } from "./paintcollect";
+import { carsOn, sampleOf } from "./lanecheck";
+import { buildFlow, buildRoads } from "./lanebuild";
 
 type Point = P.P;
+/** Below this many pixels to a metre a built-in line is not picked up. */
+const PICK_SCALE = 2;
 type Grip = { ring: number; index: number };
 type Tool = "select" | "line" | "place" | "align" | "curve";
 /** The anchor tools, by the key that picks each. */
@@ -89,6 +97,23 @@ export async function run() {
   const view = { cx: 1625, cz: 535, scale: 7 };
   const pen = new PaintPen();
   pen.c.view = view;
+  // A whole run with Shift is for the markings that were there already; on
+  // curves drawn here Shift adds points one by one.
+  pen.c.ranges = (id) => {
+    const line = history.now.lines.find((l) => l.id === id);
+    return !!(line?.base || line?.picked);
+  };
+  // The data file's lines held as curves, and what they are written as.
+  const files = holder();
+  // The built-in markings, once they are collected.
+  let layer: BaseLayer | undefined,
+    fileStored = E.fileEdits(),
+    stored = fileStored,
+    warnings: { at?: Point; text: string; drop?: string }[] = [];
+  const editsNow = (data = history.now): E.Edits =>
+    layer ? editsOf(data, layer.taken, stored) : stored;
+  const changedEdits = () =>
+    E.serialise(editsNow()) !== E.serialise(fileStored);
   /** What was copied: the drawing as it was, and which of it. */
   let clip: { data: P.PaintData; ids: string[] } | undefined;
   // The picture underneath: its own pixels to map metres. Never stored.
@@ -149,8 +174,9 @@ export async function run() {
       <h3>儲存</h3>
       <button id="ed-save">瀏覽器暫存</button>
       <button id="ed-discard">丟棄暫存</button>
-      ${import.meta.env.DEV ? '<button id="ed-write">寫回專案檔</button><button id="ed-commit" title="寫回 src/road-data/north-paint.json 並只 commit 這個檔案；不推送">存檔＋本機 commit</button>' : ""}
+      ${import.meta.env.DEV ? '<button id="ed-write">寫回專案檔</button><button id="ed-commit" title="寫回有改動的 src/road-data/north-paint.json、paint-edits.json，逐一只 commit 該檔案；不推送">存檔＋本機 commit</button>' : ""}
       <button id="ed-export">匯出 JSON</button>
+      <button id="ed-export-edits">匯出原有標線修改</button>
       <label class="file">匯入 JSON<input id="ed-import" type="file" accept=".json,application/json" /></label>
       <p>暫存只存在這台裝置的這個瀏覽器，遊戲重新整理後套用。${
         import.meta.env.DEV
@@ -169,7 +195,8 @@ export async function run() {
     </section>
     <section>
       <p class="warn">AI 車道與停車位置是另一份資料，改標線不會讓車流跟著改。</p>
-      <p>全地圖都能新增標線。原有的標線只有大橋北端路口與國道 137 號東北段能修改；其他地方的原有標線尚不能選取，半透明線段僅供參考。</p>
+      <p>全地圖原有的線（中央線、邊線、虛線、停止線、導流帶外框）都能選取與修改：放大到看得清楚後點一下。斑馬線、斜紋、箭頭、菱形與路面文字目前只顯示，尚不能修改（大橋北端路口與國道 137 號東北段除外）。</p>
+      <p>直接選取（A）：點錨點選單一點；在原有標線上按住 Shift 再點同一條線的另一點，選取兩點之間整段（閉合線走較短的一邊），可拖曳搬移，按 Delete 刪掉這段（線會分成兩條）。Shift＋點另一條線的點（或自己用鋼筆畫的曲線）則逐點加選。很長的線分成每段最多 200 m。</p>
       <p>曲線：用鋼筆（P）點一下放尖角，按住拖出把手，點起點閉合，Enter 結束。直接選取（A）拖錨點與把手，Shift＋點選或框選可多選；方向鍵移動錨點 0.1 m（Shift 1 m）。剪刀（C）點一下就剪開。⌘／Ctrl＋C 複製、V 貼到游標處、D 原地再製。</p>
       <p>滾輪縮放，拖曳空白處或按住空白鍵拖曳平移。點選物件（文字會整組選取，Alt 只選一筆）。Shift＋點選可加選或取消，Shift＋在空白處拖框加選框內物件；選多個時可一起拖曳、刪除、改共同屬性。拖曳方點移動節點，在線上雙擊新增節點，點選節點後按 Delete 刪除。上方圓點或 R／Shift+R 旋轉，方向鍵微調 1 cm（Shift 10 cm）。畫線時按 Enter 或雙擊結束，Esc 取消，端點會吸附（按住 Alt 停用）。</p>
     </section>
@@ -188,8 +215,10 @@ export async function run() {
   const background: { fill: string; outlines: Point[][] }[] = [];
   let ground: [string, Path2D][] | undefined;
   const middles = new Path2D();
+  let road: Awaited<ReturnType<typeof loadRoad>> | undefined;
   try {
-    const { map, ring, links, centers, quads } = await loadRoad();
+    road = await loadRoad();
+    const { map, ring, links, centers, quads } = road;
     const roads: Point[][] = quads;
     const museum: Point[][] = [DATA_MUSEUM.outline as Point[]];
     const south = junctionAreas({ x: centers[1].x, z: centers[1].z }).slice(
@@ -244,6 +273,8 @@ export async function run() {
   function paint(data: P.PaintData) {
     if (data === cached) return paths;
     cached = data;
+    // The built-in lines taken up are drawn as lines, below.
+    data = files.plain(data);
     const byColor = new Map<string, Path2D>();
     const made = buildPaint(data, () => 0);
     for (const geometry of [made.faded, made.traced, made.edge]) {
@@ -314,7 +345,13 @@ export async function run() {
     return { centre, at: [top[0], top[1] - 28] as Point, top };
   }
 
+  let frame = 0;
   function draw() {
+    const began = performance.now();
+    render();
+    frame = performance.now() - began;
+  }
+  function render() {
     pending = false;
     const data = now(),
       dpr = devicePixelRatio,
@@ -358,6 +395,21 @@ export async function run() {
       g.drawImage(under.image, 0, 0);
       g.restore();
     }
+    if (layer) {
+      const [x0, z0] = toWorld(view, w, h, [0, 0]),
+        [x1, z1] = toWorld(view, w, h, [w, h]);
+      layer.draw(g, [x0 - 2, z0 - 2, x1 + 2, z1 + 2], view.scale);
+      for (const l of data.lines)
+        if (l.base)
+          stroke(
+            g,
+            linePath(l.points, l.spans),
+            l,
+            css(hexOf(l)),
+            view.scale,
+            l.spans,
+          );
+    }
     // Orange is on top of everything, lettering too, as in the game.
     const drawn = paint(data),
       amber = drawn.filter(([color]) => color === COLOR.orange);
@@ -383,7 +435,8 @@ export async function run() {
       g.fill(path);
     }
     g.globalAlpha = 0.45;
-    for (const l of data.outside) {
+    // With the built-in lines themselves here, no stand-ins for them.
+    for (const l of layer ? [] : data.outside) {
       g.strokeStyle = COLOR[l.color];
       g.lineWidth = l.width;
       g.beginPath();
@@ -464,37 +517,100 @@ export async function run() {
 
   // --- State ----------------------------------------------------------------
 
-  let timer = 0;
+  let timer = 0,
+    lanes: [string, number[][]][] | undefined;
+  /** The edited solid lines that cars would now drive over, and the edits that
+   * could not be applied. */
+  function warn() {
+    warnings = (layer?.conflicts(editsNow()) ?? []).map(({ id, why }) => ({
+      text: `衝突：${why}，這筆修改未套用（${nameOf(id)} ${id.split(":")[1]}）`,
+      drop: id,
+    }));
+    if (!layer || !road) return;
+    const before = new Map(
+      files.plain(fileData).lines.map((l) => [l.id, l.points]),
+    );
+    const changed: [P.Line, Point[]][] = [];
+    for (const l of history.now.lines)
+      if (l.base && !l.dash) {
+        const held = layer.taken.get(l.base)!.line;
+        if (JSON.stringify(l.curve) !== JSON.stringify(held.curve))
+          changed.push([l, layer.lines.get(l.base)!.points]);
+      }
+    for (const l of files.plain(history.now).lines) {
+      const was = before.get(l.id);
+      if (!l.dash && JSON.stringify(was) !== JSON.stringify(l.points))
+        changed.push([l, was ?? []]);
+    }
+    for (const [l, was] of changed) {
+      lanes ??= Object.entries(
+        buildFlow(buildRoads(road.map, road.profile, road.stretches)).lanes,
+      ).map(([id, lane]): [string, number[][]] => [id, sampleOf(lane)]);
+      for (const { lane, p } of carsOn(lanes, l.points, l.width, was))
+        warnings.push({
+          at: p as Point,
+          text: `${l.base ? nameOf(l.base) : "標線"}壓到 AI 車道 ${lane}（${p[0].toFixed(0)}, ${p[1].toFixed(0)}）`,
+        });
+    }
+  }
+  const goTo = (at: Point) => {
+    Object.assign(view, {
+      cx: at[0],
+      cz: at[1],
+      scale: Math.max(view.scale, 30),
+    });
+    redraw();
+  };
   function check() {
     clearTimeout(timer);
     timer = window.setTimeout(() => {
-      faults = paintFaults(history.now);
-      $("ed-count").textContent = faults.length ? `（${faults.length}）` : "";
+      faults = paintFaults(files.plain(history.now));
+      warn();
+      const all = faults.length + warnings.length;
+      $("ed-count").textContent = all ? `（${all}）` : "";
+      const item = (text: string, at?: Point) => {
+        const li = document.createElement("li");
+        if (!at) li.textContent = text;
+        else {
+          const b = document.createElement("button");
+          b.textContent = text;
+          b.onclick = () => goTo(at);
+          li.append(b);
+        }
+        return li;
+      };
       $("ed-faults").replaceChildren(
-        ...(faults.length ? faults : [undefined]).map((f) => {
-          const li = document.createElement("li");
-          if (!f) li.textContent = "沒有發現問題";
-          else {
+        ...faults.map((f) =>
+          item(
+            `${FAULT[f.kind]}（${f.at[0].toFixed(0)}, ${f.at[1].toFixed(0)}）`,
+            f.at,
+          ),
+        ),
+        ...warnings.map((w) => {
+          const li = item(w.text, w.at);
+          if (w.drop) {
             const b = document.createElement("button");
-            b.textContent = `${FAULT[f.kind]}（${f.at[0].toFixed(0)}, ${f.at[1].toFixed(0)}）`;
+            b.textContent = "捨棄這筆修改";
             b.onclick = () => {
-              Object.assign(view, {
-                cx: f.at[0],
-                cz: f.at[1],
-                scale: Math.max(view.scale, 30),
-              });
-              redraw();
+              if (!confirm("捨棄這筆修改？儲存後就無法取回。")) return;
+              const edits = { ...stored.edits };
+              delete edits[w.drop!];
+              stored = { version: 1, edits };
+              check();
+              refresh();
             };
-            li.append(b);
+            li.append(" ", b);
           }
           return li;
         }),
+        ...(all ? [] : [item("沒有發現問題")]),
       );
       redraw();
     }, 120);
   }
+  let savedStored = stored;
   function status() {
-    const unsaved = history.now !== saved;
+    const unsaved = history.now !== saved || stored !== savedStored;
     $("ed-source").textContent =
       (hasDraft ? "遊戲目前使用：瀏覽器暫存" : "遊戲目前使用：專案檔") +
       (unsaved ? "　●尚未儲存" : "");
@@ -519,7 +635,7 @@ export async function run() {
             ? pen.c.message ||
               (pen.c.tool === "pen"
                 ? "點一下放尖角，按住拖出把手；點起點閉合；Enter 結束"
-                : "拖錨點或把手；Shift 加選；Esc 清除")
+                : "拖錨點或把手；Shift 加選（原有標線的同一條線上為選取整段）；Esc 清除")
             : tool === "align"
               ? [
                   "點底圖上的特徵點 A",
@@ -538,12 +654,86 @@ export async function run() {
     properties();
     redraw();
   }
+  /** Throws if the drawing, or the edits it stands for, could not be read
+   * back. */
+  function sound(next: P.PaintData) {
+    P.validate(next);
+    E.validate(editsNow(next));
+  }
+  /** Brings built-in lines into the drawing, in every step of its history: as
+   * they are there, they are no change to it. */
+  function take(ids: string[]) {
+    const lines = ids.flatMap((id) =>
+      layer!.taken.has(id) ? [] : [layer!.take(id)],
+    );
+    if (!lines.length) return;
+    const made = new Map<P.PaintData, P.PaintData>();
+    const add = (data: P.PaintData) => {
+      if (!made.has(data))
+        made.set(data, { ...data, lines: [...data.lines, ...lines] });
+      return made.get(data)!;
+    };
+    history = {
+      past: history.past.map(add),
+      now: add(history.now),
+      next: history.next.map(add),
+    };
+    saved = add(saved);
+    fileData = add(fileData);
+  }
+  /** A straight line of the data file at a place, held as a curve from now on
+   * in every step of the history: that is no change to it. */
+  function holdAt(at: Point) {
+    if (view.scale < PICK_SCALE) return;
+    const found = history.now.lines.find(
+      (l) =>
+        !l.curve &&
+        nearPath(at, l.points, false) - l.width / 2 < 6 / view.scale,
+    );
+    if (!found) return;
+    const made = new Map<P.PaintData, P.PaintData>(),
+      lines = new Map<P.Line, P.Line>();
+    const hold = (data: P.PaintData) => {
+      if (!made.has(data))
+        made.set(data, {
+          ...data,
+          lines: data.lines.map((l) => {
+            if (l.id !== found.id || l.curve) return l;
+            if (!lines.has(l)) lines.set(l, files.hold(l));
+            return lines.get(l)!;
+          }),
+        });
+      return made.get(data)!;
+    };
+    history = {
+      past: history.past.map(hold),
+      now: hold(history.now),
+      next: history.next.map(hold),
+    };
+    saved = hold(saved);
+    fileData = hold(fileData);
+    return found.id;
+  }
+  /** Takes up the built-in line at a place, if there is one and the view is
+   * near enough to mean it. */
+  function pickUp(at: Point) {
+    if (!layer || view.scale < PICK_SCALE) return;
+    const line = layer.near(at, 6 / view.scale, stored);
+    if (line) take([line.id]);
+    return line?.id;
+  }
+  const surround = () => {
+    const [w, h] = size(),
+      [x0, z0] = toWorld(view, w, h, [0, 0]),
+      [x1, z1] = toWorld(view, w, h, [w, h]);
+    pen.surroundings(history.now, layer?.around([x0, z0, x1, z1]));
+  };
   /** Takes a new drawing into the history, if it is sound. */
   function change(next: P.PaintData) {
     preview = undefined;
     if (next !== history.now) {
       try {
-        P.validate(next);
+        sound(next);
         history = P.commit(history, next);
         check();
       } catch (e: any) {
@@ -596,7 +786,7 @@ export async function run() {
     const next = pen.result(history.now, look());
     if (next !== history.now) {
       try {
-        P.validate(next);
+        sound(next);
         history = repeat ? { ...history, now: next } : P.commit(history, next);
         pen.taken(next);
         check();
@@ -736,9 +926,15 @@ export async function run() {
           .map((i) => i.id)
       : [item.id];
   /** Adds what lies wholly in a box on the screen, with the rest of its group. */
-  function take(from: Point, to: Point) {
+  function boxTake(from: Point, to: Point) {
     const x = [from[0], to[0]].sort((a, b) => a - b),
       y = [from[1], to[1]].sort((a, b) => a - b);
+    if (layer && view.scale >= PICK_SCALE) {
+      const [a, b] = toMap([x[0], y[0]]),
+        [c, d] = toMap([x[1], y[1]]);
+      // Fitting takes a moment a line: not for half the lake at once.
+      take(layer.inside([a, b, c, d], stored).slice(0, 40));
+    }
     const inside = P.itemsOf(history.now).filter((item) =>
       outlineOf(item).every((o) =>
         o.points.every((p) => {
@@ -770,7 +966,26 @@ export async function run() {
     }
     if (tool === "curve") {
       pen.c.size = size() as Point;
-      pen.surroundings(history.now);
+      surround();
+      // A built-in line under the pointer is taken up first, so that its
+      // points may be pressed. Not while a line is being drawn.
+      const on = pen.c.hit(screen);
+      if (!pen.c.first && !pen.c.penEnd() && !on.anchor && !on.segment) {
+        const id = holdAt(at) ?? pickUp(at);
+        if (id) {
+          pen.sync(history.now);
+          // A first press on its line only shows its points: it neither bends
+          // it nor adds to it. On a point, or with a tool meant for the line,
+          // it goes on.
+          if (
+            !pen.c.hit(screen).anchor &&
+            ["pen", "direct", "convert"].includes(pen.c.tool)
+          ) {
+            chosen = [id];
+            return refresh();
+          }
+        }
+      }
       // With Shift on a point already there, the pen is choosing, not drawing.
       if (
         e.shiftKey &&
@@ -858,6 +1073,13 @@ export async function run() {
       }
     grip = undefined;
     const item = hit(at);
+    const picked = !item && pickUp(at);
+    if (picked) {
+      // Chosen by the press; dragging from here moves the view, not the line.
+      chosen = e.shiftKey ? [...new Set([...chosen, picked])] : [picked];
+      drag = { kind: "pan", from: screen, cx: view.cx, cz: view.cz };
+      return refresh();
+    }
     if (!item) {
       if (e.shiftKey) {
         drag = { kind: "box", from: screen, to: screen };
@@ -887,7 +1109,7 @@ export async function run() {
     cursor = at;
     if (tool === "curve" && !drag) {
       pen.c.size = size() as Point;
-      if (!pen.c.drag) pen.surroundings(history.now);
+      if (!pen.c.drag) surround();
       pen.c.move(screen, mods(e));
       if (pen.c.drag) settle();
       else redraw();
@@ -951,7 +1173,7 @@ export async function run() {
     drag = undefined;
     if (preview) change(preview);
     else if (was?.kind === "box") {
-      if (event.type === "pointerup") take(was.from, was.to);
+      if (event.type === "pointerup") boxTake(was.from, was.to);
       refresh();
     }
   };
@@ -989,6 +1211,11 @@ export async function run() {
   canvas.oncontextmenu = (e) => e.preventDefault();
 
   function erase() {
+    // A run chosen on a line is what goes, not the whole line.
+    if (tool === "curve" && pen.c.chosenRun()) {
+      pen.c.remove();
+      return settle();
+    }
     if (grip && chosen.length === 1) {
       const next = P.deletePoint(history.now, chosen[0], grip.ring, grip.index);
       if (next === history.now) say("節點已是最少數量，請刪除整個物件");
@@ -1159,8 +1386,9 @@ export async function run() {
       return;
     }
     const first: any = items[0];
-    const name =
-      "char" in first
+    const name = first.base
+      ? `原有標線（${nameOf(first.base)}）`
+      : "char" in first
         ? "路面文字"
         : "points" in first
           ? first.role === "stop"
@@ -1203,7 +1431,12 @@ export async function run() {
       input.value =
         value === undefined ? "" : String(+(value / scale).toFixed(3));
       field(label, input, (v) => {
-        if (v !== "") set(ids, { [key]: Number(v) * scale });
+        // Measured dashes give way to even ones when those are set.
+        if (v !== "")
+          set(ids, {
+            [key]: Number(v) * scale,
+            ...(key === "dash" || key === "gap" ? { spans: undefined } : {}),
+          });
       });
     };
     if (items.every((i) => "color" in i)) {
@@ -1212,7 +1445,7 @@ export async function run() {
         '<option value="white">白</option><option value="orange">橘</option><option value="worn">磨損（灰）</option>';
       // Nothing shows where they differ.
       select.value = common("color") ?? "";
-      field("顏色", select, (color) => set(ids, { color }));
+      field("顏色", select, (color) => set(ids, { color, tint: undefined }));
     }
     if (items.every((i) => "points" in i)) {
       number("線寬（公尺）", common("width"), "width", 0.05);
@@ -1225,7 +1458,12 @@ export async function run() {
           ids,
           dashed.checked
             ? { dash: 5, gap: 5, role: undefined }
-            : { dash: undefined, gap: undefined },
+            : {
+                dash: undefined,
+                gap: undefined,
+                phase: undefined,
+                spans: undefined,
+              },
         ),
       );
       if (items.every((i: any) => i.dash)) {
@@ -1293,8 +1531,57 @@ export async function run() {
       $(id).blur();
       redraw();
     };
+  const places = [...PLACES];
+  /** The whole lake and places round it, from the ring itself. */
+  function addPlaces() {
+    if (!road) return;
+    const pts = road.ring.pts,
+      xs = pts.map((p) => p.x),
+      zs = pts.map((p) => p.z),
+      [w, h] = size();
+    const group = document.createElement("optgroup");
+    group.label = "環湖";
+    const add = (name: string, cx: number, cz: number, scale: number) => {
+      group.append(new Option(name, String(places.length)));
+      places.push({ name, cx, cz, scale });
+    };
+    add(
+      "環湖全覽",
+      (Math.min(...xs) + Math.max(...xs)) / 2,
+      (Math.min(...zs) + Math.max(...zs)) / 2,
+      0.9 *
+        Math.min(
+          w / (Math.max(...xs) - Math.min(...xs)),
+          h / (Math.max(...zs) - Math.min(...zs)),
+        ),
+    );
+    const at = (name: string, i: number) => add(name, pts[i].x, pts[i].z, 4);
+    const nearest = (x: number, z: number) =>
+      pts.reduce(
+        (best, p, i) =>
+          Math.hypot(p.x - x, p.z - z) <
+          Math.hypot(pts[best].x - x, pts[best].z - z)
+            ? i
+            : best,
+        0,
+      );
+    for (const [name, x, z] of [
+      ["大石公園", -384, -321],
+      ["長崎公園", 684, -382],
+      ["船津", 1650, 1770],
+      ["八木崎", 537, 1027],
+      ["勝山", -1870, 2020],
+    ] as const)
+      at(name, nearest(x, z));
+    const length = road.ring.lengthM;
+    for (let s = 0; s < length; s += 1000) {
+      const i = road.ring.stations.findIndex((v) => v >= s);
+      at(`環線 ${s / 1000} km`, i);
+    }
+    $<HTMLSelectElement>("ed-go").append(group);
+  }
   $("ed-go").onchange = () => {
-    const place = PLACES[Number($<HTMLSelectElement>("ed-go").value)];
+    const place = places[Number($<HTMLSelectElement>("ed-go").value)];
     Object.assign(view, {
       cx: place.cx,
       cz: place.cz,
@@ -1315,11 +1602,29 @@ export async function run() {
   button("ed-undo", () => travel(P.undo(history)));
   button("ed-redo", () => travel(P.redo(history)));
   button("ed-delete", erase);
+  /** Whether the data file's own markings are not as in the file. */
+  const written = (data = history.now) => P.serialise(files.plain(data));
+  const changedNorth = () => written() !== written(fileData);
+  const keep = () => {
+    fileStored = editsNow();
+    E.clearEdits(localStorage);
+  };
+  const settled = (data: P.PaintData) => {
+    saved = data;
+    savedStored = stored;
+  };
   button("ed-save", () => {
     try {
-      P.saveDraft(localStorage, history.now);
+      const edits = editsNow(),
+        own = changedEdits();
+      if (own) E.saveEdits(localStorage, edits);
+      else E.clearEdits(localStorage);
+      // A draft of the data file that changes nothing would only go stale.
+      if (changedNorth() || !own)
+        P.saveDraft(localStorage, files.plain(history.now));
+      else P.clearDraft(localStorage);
       hasDraft = true;
-      saved = history.now;
+      settled(history.now);
       say("已存到瀏覽器暫存，重新整理遊戲即套用（僅此裝置）。");
     } catch (e: any) {
       say(`無法暫存：${e.message}`);
@@ -1330,26 +1635,40 @@ export async function run() {
     if (!confirm("丟棄瀏覽器暫存，回到專案檔的標線？（可再按復原取回）"))
       return;
     P.clearDraft(localStorage);
+    E.clearEdits(localStorage);
     hasDraft = false;
-    saved = fileData;
+    const data = layer ? layer.compose(fileData, fileStored) : fileData;
+    stored = fileStored;
+    fileData = data;
+    settled(data);
     say("已丟棄暫存。");
-    change(fileData);
+    change(data);
   });
-  // Only the dev server can write the file; the built game has none of this.
+  // Only the dev server can write the files; the built game has none of this.
+  const post = async (route: string, body: string) => {
+    const res = await fetch(route, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body,
+    });
+    const reply = await res.json();
+    if (!res.ok) throw new Error(reply.message || `HTTP ${res.status}`);
+  };
   const writeBack = async () => {
-    const data = history.now;
+    const data = history.now,
+      edits = editsNow(),
+      own = changedEdits();
     try {
-      const res = await fetch("/__paint", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: P.serialise(data),
-      });
-      const reply = await res.json();
-      if (!res.ok) throw new Error(reply.message || `HTTP ${res.status}`);
+      await post("/__paint", written(data));
+      if (own) await post("/__paintedits", E.serialise(edits));
       P.clearDraft(localStorage);
+      keep();
       hasDraft = false;
-      fileData = saved = data;
-      say("已寫回 src/road-data/north-paint.json，請跑 npm test 後提交。");
+      fileData = data;
+      settled(data);
+      say(
+        `已寫回 src/road-data/north-paint.json${own ? " 與 paint-edits.json" : ""}，請跑 npm test 後提交。`,
+      );
     } catch (e: any) {
       say(`寫回失敗：${e.message}`);
     }
@@ -1358,33 +1677,68 @@ export async function run() {
   if (import.meta.env.DEV) {
     button("ed-write", writeBack);
     button("ed-commit", async () => {
-      const data = history.now;
+      const data = history.now,
+        edits = editsNow(),
+        own = changedEdits(),
+        north = changedNorth();
       const { saveAndCommit } = await import("./savecommit");
-      const result = await saveAndCommit("paint", data);
-      if (!result?.saved) return;
+      const messages: string[] = [];
+      if (north || !own) {
+        const result = await saveAndCommit("paint", files.plain(data));
+        if (!result?.saved) return;
+        P.clearDraft(localStorage);
+        fileData = data;
+        messages.push(result.message);
+      }
+      if (own) {
+        const result = await saveAndCommit("edits", edits);
+        if (!result?.saved) return;
+        keep();
+        messages.push(result.message);
+      }
       P.clearDraft(localStorage);
       hasDraft = false;
-      fileData = saved = data;
-      say(result.message);
+      settled(data);
+      say(messages.join("　"));
       status();
     });
   }
-  button("ed-export", () => {
+  const download = (name: string, text: string) => {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(
-      new Blob([P.serialise(history.now)], { type: "application/json" }),
+      new Blob([text], { type: "application/json" }),
     );
-    a.download = "north-paint.json";
+    a.download = name;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  });
+  };
+  button("ed-export", () => download("north-paint.json", written()));
+  button("ed-export-edits", () =>
+    download("paint-edits.json", E.serialise(editsNow())),
+  );
   $("ed-import").onchange = async () => {
     const chosenFile = $("ed-import").files?.[0];
     $("ed-import").value = "";
     if (!chosenFile) return;
     try {
-      if (chosenFile.size > 1e6) throw new Error("檔案太大");
-      change(P.validate(JSON.parse(await chosenFile.text())));
+      if (chosenFile.size > 2e6) throw new Error("檔案太大");
+      const read = JSON.parse(await chosenFile.text());
+      if (read?.edits) {
+        if (!layer) throw new Error("原有標線尚未載入");
+        const edits = E.validate(read);
+        // Every line they name is taken up, then changed as they say.
+        take(
+          Object.keys(edits.edits).filter(
+            (id) => layer!.lines.get(id)?.fp === edits.edits[id].fp,
+          ),
+        );
+        stored = edits;
+        change(layer.compose(history.now, edits));
+      } else {
+        const data = P.validate(read);
+        change(layer ? layer.compose(data, editsNow()) : data);
+      }
+      check();
       say("已匯入，確認後請儲存。");
     } catch (e: any) {
       say(`匯入失敗：${e.message}`);
@@ -1431,11 +1785,39 @@ export async function run() {
 
   window.onresize = redraw;
   window.onbeforeunload = (e) => {
-    if (history.now !== saved) e.preventDefault();
+    if (history.now !== saved || stored !== savedStored) e.preventDefault();
   };
+  // Shown first, then the built-in markings are collected: it takes seconds.
+  let collected = 0,
+    held: ReturnType<typeof E.readEdits> = {};
+  if (road) {
+    say("正在收集全地圖的原有標線…");
+    refresh();
+    await new Promise((done) =>
+      requestAnimationFrame(() => requestAnimationFrame(done)),
+    );
+    const began = performance.now();
+    try {
+      layer = new BaseLayer(
+        collectPaint(road.map, road.profile, road.stretches),
+      );
+      held = E.readEdits(localStorage);
+      stored = savedStored = held.data ?? fileStored;
+      hasDraft ||= !!held.data;
+      // The file's edits first, so that every line they name is at hand.
+      fileData = layer.compose(fileData, fileStored);
+      history = P.history(layer.compose(history.now, stored));
+      saved = history.now;
+      say("");
+    } catch (e: any) {
+      say(`原有標線載入失敗：${e.message}`);
+    }
+    collected = performance.now() - began;
+    addPlaces();
+  }
   refresh();
   check();
-  if (broken)
+  if (broken || held.broken)
     say("瀏覽器裡的暫存無法使用，已改開專案檔；再按「瀏覽器暫存」會蓋掉它。");
   // For the browser test.
   if (new URLSearchParams(location.search).has("check"))
@@ -1454,5 +1836,10 @@ export async function run() {
         redraw();
       },
       pen: () => ({ tool: pen.c.tool, anchors: pen.c.state.anchors }),
+      /** For the browser test of the built-in markings. */
+      base: () => [...layer!.lines.values()],
+      edits: () => editsNow(),
+      warnings: () => warnings,
+      timing: () => ({ collected, frame }),
     };
 }

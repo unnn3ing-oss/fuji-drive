@@ -26,6 +26,12 @@ import { readDraft as readRoutes } from "./airoutesdata";
 import { DRAFT, clearDraft, readDraft } from "./paintdata";
 import { buildPaint } from "./paintdraw";
 import { usePaint } from "./northpaint";
+import {
+  DRAFT_EDITS,
+  clearEdits,
+  readEdits,
+  usePaintEdits,
+} from "./paintedits";
 import { recall, remember, stage, startMenu } from "./menu";
 import { miniMap } from "./minimap";
 import { isTouch, portrait, touchControls, type TouchInput } from "./touch";
@@ -41,6 +47,7 @@ function useDraft() {
     { getItem: (k) => localStorage.getItem(k) },
     (data) => buildPaint(data, () => 0),
   );
+  const edits = readEdits({ getItem: (k) => localStorage.getItem(k) });
   const note = document.createElement("div");
   note.id = "paint-draft";
   const show = (text: string) => {
@@ -48,16 +55,18 @@ function useDraft() {
     note.querySelector("span")!.textContent = text;
     note.querySelector("button")!.onclick = () => {
       clearDraft(localStorage);
+      clearEdits(localStorage);
       location.reload();
     };
     document.body.append(note);
   };
-  if (draft) {
-    usePaint(draft);
-    show("使用本機暫存標線（僅此裝置）");
-  } else if (broken) show("暫存標線無法使用，已改用專案檔的標線");
+  if (draft) usePaint(draft);
+  if (edits.data) usePaintEdits(edits.data);
+  if (broken || edits.broken) show("暫存標線無法使用，已改用專案檔的標線");
+  else if (draft || edits.data) show("使用本機暫存標線（僅此裝置）");
   window.addEventListener("storage", (e) => {
-    if (e.key === DRAFT) show("標線暫存已變更，重新整理後套用");
+    if (e.key === DRAFT || e.key === DRAFT_EDITS)
+      show("標線暫存已變更，重新整理後套用");
   });
 }
 /** Says on screen whose AI routes are being driven. */

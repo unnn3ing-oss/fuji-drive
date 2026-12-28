@@ -256,6 +256,7 @@ function floor() {
 
 function paint(from: number, to: number) {
   const flat = roadPaint((x, z) => road(local(x, z).s), 0.02);
+  flat.tag("oisaka/tunnel");
   for (const { w, color } of PAINT) {
     const points = steps(from, to, 3).map((s): [number, number] => {
       const p = place(s, w);

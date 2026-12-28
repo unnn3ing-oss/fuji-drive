@@ -7,6 +7,7 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { builder, canvas, nameplate } from "./furniture";
 import { inPolygon } from "./network";
 import { laneArrow, roadSign, type Face } from "./markings";
+import * as R from "./paintrecord";
 import { fromSouth, SOUTH, SOUTH_AXES, type Point } from "./rules";
 
 type Roof = { wall: number; roof: number; eaves: number; rise: number };
@@ -108,6 +109,24 @@ export function southJunction(
     color: 0xf1f0e8,
     side: T.DoubleSide,
   });
+  /** Whether an edit takes the place of this line. `at` as below. */
+  const claim = (
+    points: Point[],
+    width: number,
+    color = 0xf1f0e8,
+    follow = false,
+  ) => {
+    if (!R.watching()) return false;
+    const map = points.map((p) => fromSouth(node, p));
+    const up = (x: number, z: number) => height(x, z) + 0.022;
+    return R.claim(
+      "south/line",
+      R.trailOf(map, up),
+      { width, color },
+      height,
+      follow,
+    );
+  };
   const line = (a: Point, b: Point, width: number) => {
     const steps = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 2);
     const part = (k: number): Point => [
@@ -118,8 +137,11 @@ export function southJunction(
       beam(at(part(k)), at(part(k + 1)), 0.022, 0.006, width, white);
   };
   // Paint traced from the road scan (SOUTH in rules.ts).
-  const edge = (points: Point[], width = 0.15) =>
+  // Part of it is painted by junction.ts too: that goes the same way.
+  const edge = (points: Point[], width = 0.15) => {
+    if (claim(points, width, 0xf1f0e8, true)) return;
     points.slice(1).forEach((p, i) => line(points[i], p, width));
+  };
   const closed = (points: Point[]) => edge([...points, points[0]], 0.18);
   // Curved chains are drawn as short straight pieces.
   const [nw, corner, se, ...islands] = SOUTH.hatches;
@@ -131,14 +153,36 @@ export function southJunction(
   edge([[-72, 6.25], se.outline[0]]);
   const amber = new T.MeshBasicMaterial({ color: 0xe89a2c });
   const centre = SOUTH.curve(SOUTH.centre);
-  for (let i = 1; i < centre.length; i++) {
-    const [a, b] = [centre[i - 1], centre[i]];
-    beam(at(a), at(b), 0.045, 0.006, 0.3, amber);
-  }
+  if (!claim(centre, 0.3, 0xe89a2c))
+    for (let i = 1; i < centre.length; i++) {
+      const [a, b] = [centre[i - 1], centre[i]];
+      beam(at(a), at(b), 0.045, 0.006, 0.3, amber);
+    }
   // Left-turn lane: solid near the stop line, broken farther up. No line parts
   // the straight-on and right-turn traffic.
-  line([-46, SOUTH.left], [SOUTH.stopLine, SOUTH.left], 0.15);
-  for (let t = -66; t < -48; t += 10) line([t, 6.3], [t + 6, 6.3], 0.15);
+  const turnLane: [Point, Point] = [
+    [-46, SOUTH.left],
+    [SOUTH.stopLine, SOUTH.left],
+  ];
+  if (!claim(turnLane, 0.15)) line(...turnLane, 0.15);
+  const dashes: [Point, Point][] = [];
+  for (let t = -66; t < -48; t += 10)
+    dashes.push([
+      [t, 6.3],
+      [t + 6, 6.3],
+    ]);
+  const gone = R.claimPieces(
+    "south/dash",
+    dashes.map((d) => ({
+      points: d.map((p) => fromSouth(node, p)),
+      width: 0.15,
+      color: 0xf1f0e8,
+    })),
+    (x, z) => height(x, z) + 0.022,
+  );
+  dashes.forEach((d, i) => {
+    if (!gone[i]) line(...d, 0.15);
+  });
   const yaw = new T.Quaternion().setFromAxisAngle(
     new T.Vector3(0, 1, 0),
     Math.atan2(-along.x, -along.z),
@@ -152,13 +196,18 @@ export function southJunction(
     [-35, 2.5, "R"],
     [-46.5, 7.8, "L"],
     [-46.5, 4.5, "SR"],
-  ] as [number, number, string][])
-    add(
-      laneArrow(at([t, w]), along, ways).geometry.applyMatrix4(
-        new T.Matrix4().compose(at([t, w], 0.035), yaw, new T.Vector3(1, 1, 1)),
-      ),
-      white,
+  ] as [number, number, string][]) {
+    const g = laneArrow(at([t, w]), along, ways).geometry.applyMatrix4(
+      new T.Matrix4().compose(at([t, w], 0.035), yaw, new T.Vector3(1, 1, 1)),
     );
+    R.mesh(
+      "south/arrow",
+      g.getAttribute("position").array,
+      g.index?.array ?? null,
+      0xf1f0e8,
+    );
+    add(g, white);
+  }
   // Flexible posts along both of the long hatched zones: paint and posts only,
   // nothing to hit.
   const posts: T.BufferGeometry[] = [],
@@ -186,7 +235,13 @@ export function southJunction(
   }
   // Zebra over the side road at the south-east corner (road scan): bars
   // slant across it from the junction's edge to the far kerb.
-  for (let t = 10; t <= 18.5; t += 1.15)
+  for (let t = 10; t <= 18.5; t += 1.15) {
+    R.bar(
+      "south/zebra",
+      [fromSouth(node, [t, 15.3]), fromSouth(node, [t - 1.7, 12.1])],
+      0.5,
+      0xf1f0e8,
+    );
     beam(
       at([t, 15.3], 0.02),
       at([t - 1.7, 12.1], 0.02),
@@ -195,6 +250,7 @@ export function southJunction(
       0.5,
       white,
     );
+  }
   // Dark guard fences along both kerbs.
   const dark = flat(0x3a2f2b);
   const fence = (path: Point[]) => {

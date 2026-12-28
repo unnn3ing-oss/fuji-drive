@@ -21,13 +21,7 @@ import * as S from "./shape";
 import { findSnap, type Snap } from "./snap";
 
 export type Tool =
-  | "path"
-  | "direct"
-  | "pen"
-  | "insert"
-  | "remove"
-  | "convert"
-  | "scissors";
+  "path" | "direct" | "pen" | "insert" | "remove" | "convert" | "scissors";
 export type Mods = { shift: boolean; alt: boolean };
 export type PenState = { path: string; atStart: boolean; pending: Vec | null };
 /** One step of the history: the draft and what was chosen in it. */
@@ -137,6 +131,12 @@ export class Controller {
   /** The numbered operation open, whether or not it could be shown. */
   op: { kind: Kind; value: number } | null = null;
   private lastSide = new Map<string, M.Side>();
+  /** On the paths this says yes to, Shift+click on a second point chooses the
+   * whole run between the two, and Delete then takes that run away. */
+  ranges?: (path: string) => boolean;
+  /** The point a run would start from, and the run chosen. */
+  private lead: string | null = null;
+  private run: { path: string; ids: string[] } | null = null;
   /** What the drag under way was last refused for. */
   private refusal = "";
   private nudging = false;
@@ -376,6 +376,17 @@ export class Controller {
     if (hit.handle) return begin({ k: "handle", ...hit.handle });
     if (hit.anchor) {
       const on = chosen.includes(hit.anchor);
+      const between =
+        mods.shift && !on && this.lead && chosen.includes(this.lead)
+          ? O.between(this.state.doc, this.lead, hit.anchor)
+          : null;
+      const run = between && this.ranges?.(between.path) ? between : null;
+      this.run = run;
+      this.lead = hit.anchor;
+      if (run) {
+        this.choose({ anchors: [...new Set([...chosen, ...run.ids])] });
+        return begin({ k: "anchor", id: hit.anchor, click: "keep" });
+      }
       if (!on)
         this.choose({
           anchors: mods.shift ? [...chosen, hit.anchor] : [hit.anchor],
@@ -945,9 +956,9 @@ export class Controller {
     const s = this.state;
     return this.tool === "path"
       ? s.paths
-      : [...new Set(s.anchors.map((id) => M.locate(s.doc, id)?.path.id))].filter(
-          (x): x is string => !!x,
-        );
+      : [
+          ...new Set(s.anchors.map((id) => M.locate(s.doc, id)?.path.id)),
+        ].filter((x): x is string => !!x);
   }
   /** Shows a numbered operation on what is chosen, worked out anew from what
    * is committed each time. */
@@ -962,10 +973,7 @@ export class Controller {
     else if (kind === "offset") r = S.offset(doc, paths, value);
     else if (kind === "smooth") r = S.smooth(doc, points, value);
     else if (points.length !== 1)
-      return this.say(
-        `${KINDS[kind].name}要先用直接選取（A）選一個錨點`,
-        true,
-      );
+      return this.say(`${KINDS[kind].name}要先用直接選取（A）選一個錨點`, true);
     else
       r =
         kind === "fillet"
@@ -1015,6 +1023,16 @@ export class Controller {
     const end = (p: M.Path) => p.anchors.at(on.pen.atStart ? 0 : -1)!.id;
     return end(path) === end(on.path) ? on.pen : { ...on.pen, pending: null };
   }
+  /** The run chosen with Shift, if just that is still chosen. */
+  chosenRun() {
+    const { run } = this,
+      chosen = this.state.anchors;
+    return run &&
+      chosen.length === run.ids.length &&
+      run.ids.every((id) => chosen.includes(id))
+      ? run
+      : null;
+  }
   deleteAnchors(ids: string[]) {
     const r = O.deleteAnchors(this.state.doc, ids, this.state.born);
     if (r.error) return this.say(r.error, true);
@@ -1029,7 +1047,11 @@ export class Controller {
       const doc = O.removePaths(this.state.doc, this.state.paths);
       this.commit(doc, { paths: [], anchors: [], pen: this.penAfter(doc) });
     } else if (this.first) this.first = this.snap = null;
-    else this.deleteAnchors(this.state.anchors);
+    else if (this.chosenRun()) {
+      const doc = O.cutRun(this.state.doc, this.run!.path, this.run!.ids);
+      this.run = null;
+      this.commit(doc, { anchors: [], pen: null }, true);
+    } else this.deleteAnchors(this.state.anchors);
   }
   private selected() {
     return this.tool === "path"

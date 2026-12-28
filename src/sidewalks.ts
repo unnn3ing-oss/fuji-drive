@@ -7,6 +7,7 @@ import { INTERCHANGE } from "./interchange";
 import * as T from "three/webgpu";
 import type { Path } from "./network";
 import { LINES, WHITE, YELLOW, roadPaint } from "./roadpaint";
+import { claimPieces, shape } from "./paintrecord";
 import type { Point } from "./rules";
 import {
   edgeLineAt,
@@ -458,35 +459,59 @@ export function surveyPaint(path: Path) {
       const { i, j, t } = placeAt(path, stretch, s);
       return lerp(edgeLineAt(path, i, sign), edgeLineAt(path, j, sign), t);
     };
+    const lift = (x: number, z: number) => height(x, z) + 0.023;
+    paint.tag("survey/shape");
     const lines = (
+      name: string,
       spans: number[][],
       w: (s: number) => number,
       style: { width: number; color?: number },
     ) => {
-      for (const [a, b] of spans) {
-        const from = Math.max(0, a),
-          to = Math.min(total, b);
-        if (to - from > 0.05) paint.line(along(from, to, w), style);
-      }
+      const kept = spans
+        .map(([a, b]) => [Math.max(0, a), Math.min(total, b)])
+        .filter(([a, b]) => b - a > 0.05);
+      const gone = claimPieces(
+        name,
+        kept.map(([a, b]) => ({
+          points: along(a, b, w),
+          width: style.width,
+          color: style.color ?? WHITE,
+        })),
+        lift,
+        // A row of dashes is claimed as the line under them all.
+        (i, j) => along(kept[i][0], kept[j][1], w),
+      );
+      kept.forEach(([a, b], i) => {
+        if (!gone[i]) paint.line(along(a, b, w), style, "claimed");
+      });
     };
-    lines(data.centre, () => 0, { width: LINES.centre.width });
-    lines(data.left, edge(1), { width: LINES.edge.width });
-    lines(data.right, edge(-1), { width: LINES.edge.width });
+    lines("survey/centre", data.centre, () => 0, {
+      width: LINES.centre.width,
+    });
+    lines("survey/left", data.left, edge(1), { width: LINES.edge.width });
+    lines("survey/right", data.right, edge(-1), { width: LINES.edge.width });
     // What these mark was not checked; probably where bicycles ride.
-    lines(data.blue, (s) => edge(-1)(s) + 0.2, {
+    lines("survey/blue", data.blue, (s) => edge(-1)(s) + 0.2, {
       width: 0.18,
       color: PALE_BLUE,
     });
+    paint.tag("survey/curve");
     paint.line(data.curve.map(at), { width: LINES.edge.width });
+    paint.tag("survey/shape");
     for (const shape of [...data.hatch, ...data.marks])
       paint.polygon(shape.map(at), WHITE);
     for (const { barM, bars } of data.zebras)
-      for (const bar of bars) paint.line(fine(bar).map(at), { width: barM });
-    for (const { points, widthM, color } of data.lines)
-      paint.line(fine(points).map(at), {
-        width: widthM,
-        color: color === "yellow" ? YELLOW : WHITE,
-      });
+      for (const bar of bars)
+        paint.line(fine(bar).map(at), { width: barM }, "bar");
+    const painted = data.lines.map(({ points, widthM, color }) => ({
+      points: fine(points).map(at),
+      width: widthM,
+      color: color === "yellow" ? YELLOW : WHITE,
+    }));
+    const gone = claimPieces("survey/line", painted, lift);
+    painted.forEach(({ points, width, color }, i) => {
+      if (!gone[i]) paint.line(points, { width, color }, "claimed");
+    });
     for (const { at: tail, to, ways } of data.arrows) {
       const [p, q] = [at(tail), at(to)];
       paint.arrow(p, [q[0] - p[0], q[1] - p[1]], ways);
@@ -504,7 +529,9 @@ export function surveyPaint(path: Path) {
           paving.polygon(piece.map(at), PAVING[color]);
         }
     }
+    paint.tag("survey/stop");
     for (const [a, b] of data.stopLines) paint.stopLine(at(a), at(b));
+    paint.tag("survey/shape");
     for (const [s, w] of data.diamonds) {
       const [p, q] = [at([s - 1, w]), at([s + 1, w])];
       paint.diamond(at([s, w]), [q[0] - p[0], q[1] - p[1]]);
@@ -529,6 +556,12 @@ export function surveyLetters(path: Path) {
               at[1] + (direction * left * sizeM[0]) / 2,
             ),
           ),
+        );
+        shape(
+          "survey/letter",
+          [0, 1, 3, 2].map((k) => [corners[k].x, corners[k].z]),
+          WHITE,
+          char,
         );
         return { char, corners };
       });

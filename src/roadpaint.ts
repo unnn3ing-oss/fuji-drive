@@ -6,6 +6,7 @@ import * as T from "three/webgpu";
 import type { Point } from "./rules";
 import { JP_ROAD_MARKINGS } from "./roadstandards";
 import { roadPoint, type Path } from "./network";
+import * as R from "./paintrecord";
 
 type Height = (x: number, z: number) => number;
 
@@ -282,6 +283,43 @@ function clip(polygon: Point[], n: Point, c: number) {
 export function roadPaint(height: Height, lift = 0.025) {
   const position: number[] = [],
     color: number[] = [];
+  /** Under this name what is painted is taken down (paintrecord.ts). */
+  let source: string | undefined;
+  const tag = (name?: string) => {
+    source = name;
+  };
+  const surface: Height = (x, z) => height(x, z) + lift;
+
+  /** Claims a line in lengths of LONGEST; true for each segment left out. */
+  function claimed(points: Point[], style: Style) {
+    const skip: boolean[] = [];
+    if (!source || !R.watching()) return skip;
+    const { width, color = WHITE, dash, gap = dash, phase = 0 } = style;
+    let from = 0,
+      before = 0,
+      run = 0;
+    for (let i = 1; i < points.length; i++) {
+      run += length(add(points[i], points[i - 1], -1));
+      const next = points[i + 1];
+      if (next && run - before + length(add(next, points[i], -1)) <= R.LONGEST)
+        continue;
+      const taken = R.claim(
+        source,
+        R.trailOf(points.slice(from, i + 1), surface),
+        {
+          width,
+          color,
+          ...(dash
+            ? { dash, gap, phase: (before + phase) % (dash + gap!) }
+            : {}),
+        },
+        height,
+      );
+      for (let k = from; k < i; k++) skip[k] = taken;
+      [from, before] = [i, run];
+    }
+    return skip;
+  }
 
   function triangle(a: Point, b: Point, c: Point, hex: number) {
     const turn = (b[1] - a[1]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[1] - a[1]);
@@ -326,12 +364,13 @@ export function roadPaint(height: Height, lift = 0.025) {
         left: roadPoint(path, i, w + half),
       };
     });
+    const out = claimedRows(rows, style, keep, part, path);
     let start = 0;
     for (let i = 0; i < rows.length - (path.closed ? 0 : 1); i++) {
       const a = rows[i],
         b = rows[(i + 1) % rows.length];
       const span = Math.hypot(b.center.x - a.center.x, b.center.z - a.center.z);
-      if (keep(i))
+      if (keep(i) && !out[i])
         for (const [from, to] of paintedIntervals(
           start,
           span * part(i),
@@ -346,6 +385,67 @@ export function roadPaint(height: Height, lift = 0.025) {
         }
       start += span;
     }
+  }
+
+  /** Claims each unbroken run of a path's line, in lengths of LONGEST. */
+  function claimedRows(
+    rows: { center: T.Vector3 }[],
+    style: Style,
+    keep: (i: number) => boolean,
+    part: (i: number) => number,
+    path: Path,
+  ) {
+    const skip: boolean[] = [];
+    if (!source || !R.watching()) return skip;
+    const { width, color: hex = WHITE, dash, gap = dash, phase = 0 } = style;
+    const segments = rows.length - (path.closed ? 0 : 1);
+    let near: ((x: number, z: number) => number | undefined) | undefined;
+    const road = (x: number, z: number) => (near ??= R.roadSurface(path))(x, z);
+    let trail: R.Spot[] = [],
+      mine: number[] = [],
+      begun = 0,
+      start = 0,
+      run = 0;
+    const close = () => {
+      if (!mine.length) return;
+      const taken = R.claim(
+        source!,
+        trail,
+        {
+          width,
+          color: hex,
+          ...(dash
+            ? { dash, gap, phase: (begun + phase) % (dash + gap!) }
+            : {}),
+        },
+        road,
+      );
+      for (const k of mine) skip[k] = taken;
+      trail = [];
+      mine = [];
+      run = 0;
+    };
+    for (let i = 0; i < segments; i++) {
+      const a = rows[i].center,
+        b = rows[(i + 1) % rows.length].center;
+      const span = Math.hypot(b.x - a.x, b.z - a.z);
+      if (keep(i)) {
+        const share = part(i),
+          end = a.clone().lerp(b, share);
+        if (run + span * share > R.LONGEST) close();
+        if (!mine.length) {
+          begun = start;
+          trail.push([a.x, a.y + lift, a.z]);
+        }
+        trail.push([end.x, end.y + lift, end.z]);
+        mine.push(i);
+        run += span * share;
+        if (share < 1) close();
+      } else close();
+      start += span;
+    }
+    close();
+    return skip;
   }
 
   /** A triangle cut up until no side is over 1.2 m, to follow the road. */
@@ -367,6 +467,7 @@ export function roadPaint(height: Height, lift = 0.025) {
   /** A filled polygon, for small shapes, with any holes in it. */
   function polygon(points: Point[], hex = WHITE, holes: Point[][] = []) {
     if (points.length < 3) return;
+    if (source) R.shape(source, points, hex);
     const outline = points.map((p) => new T.Vector2(...p)),
       inner = holes.map((hole) => hole.map((p) => new T.Vector2(...p)));
     const flat = [outline, ...inner].flat();
@@ -379,8 +480,13 @@ export function roadPaint(height: Height, lift = 0.025) {
       );
   }
 
-  /** A solid or broken line with mitred corners. */
-  function line(stroke: Point[] | Stroke, style: Style = LINES.edge) {
+  /** A solid or broken line with mitred corners. `as`: a bar is taken down as
+   * a shape, and one claimed by its caller not at all. */
+  function line(
+    stroke: Point[] | Stroke,
+    style: Style = LINES.edge,
+    as: "line" | "bar" | "claimed" = "line",
+  ) {
     const { points: raw, ends = [] } = Array.isArray(stroke)
       ? { points: stroke }
       : stroke;
@@ -403,6 +509,8 @@ export function roadPaint(height: Height, lift = 0.025) {
       // Very sharp corners are limited so the point does not run away.
       return add([0, 0], sum, half / Math.max(0.25, dot(sum, n)));
     });
+    if (as === "bar" && source) R.bar(source, points, width, hex);
+    const out = as === "line" ? claimed(points, style) : [];
     let start = 0;
     dirs.forEach((dir, i) => {
       const a = points[i],
@@ -427,8 +535,9 @@ export function roadPaint(height: Height, lift = 0.025) {
           triangle(p, s, r, hex);
         }
       };
-      for (const [from, to] of paintedIntervals(start, span, style))
-        paint(from, to);
+      if (!out[i])
+        for (const [from, to] of paintedIntervals(start, span, style))
+          paint(from, to);
       start += span;
     });
   }
@@ -521,7 +630,11 @@ export function roadPaint(height: Height, lift = 0.025) {
       f = unit(road);
     for (const center of crossingBarCenters(0, span, bar, gap)) {
       const p = add(a, u, center);
-      line([add(p, f, -depth / 2), add(p, f, depth / 2)], { width: bar });
+      line(
+        [add(p, f, -depth / 2), add(p, f, depth / 2)],
+        { width: bar },
+        "bar",
+      );
     }
   }
 
@@ -536,7 +649,7 @@ export function roadPaint(height: Height, lift = 0.025) {
       add(at, f, -dimensions.lengthM / 2),
       add(at, r, -dimensions.widthM / 2),
     ];
-    line([...corners, corners[0]], { width: dimensions.strokeM });
+    line([...corners, corners[0]], { width: dimensions.strokeM }, "bar");
   }
 
   /**
@@ -565,6 +678,7 @@ export function roadPaint(height: Height, lift = 0.025) {
   }
 
   return {
+    tag,
     line,
     pathLine,
     hatch,
