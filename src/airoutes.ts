@@ -358,7 +358,7 @@ export function applyRoutes(
   // All are found on the lanes as built, then laid from the far end back, so
   // that one does not move another.
   const found = routes.flatMap((route) => {
-    const l = lanes[route.lane];
+    const l = Object.hasOwn(lanes, route.lane) ? lanes[route.lane] : undefined;
     const at = seat(place, l, route);
     if ("error" in at) {
       problems.push({ id: route.id, kind: "conflict", reason: at.error! });
@@ -384,7 +384,7 @@ export function applyRoutes(
     else taken.push(each);
   }
   for (const { route, a, b } of taken.sort((p, q) => q.a - p.a)) {
-    const l = lanes[route.lane];
+    const l = Object.hasOwn(lanes, route.lane) ? lanes[route.lane] : undefined;
     const made = spliced(place, l, route, a, b);
     const next: TrafficLane = {
       ...l,

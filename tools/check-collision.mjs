@@ -346,7 +346,28 @@ const L = flow.lanes;
 const into = (lane, points) => lane.pts.slice(-points);
 const from = (lane, points) => lane.pts.slice(0, points);
 const N = centers[0];
+// The old road past the museum: the AI no longer takes it southbound, the
+// player still may.
+const { sampleLane } = await import("../src/traffic.ts");
+const ringAt = (x, z) =>
+  ring.pts.reduce(
+    (b, q, i) =>
+      Math.hypot(q.x - x, q.z - z) <
+      Math.hypot(ring.pts[b].x - x, ring.pts[b].z - z)
+        ? i
+        : b,
+    0,
+  );
+const oldFrom = ringAt(1990.5, 146.5),
+  oldTo = ringAt(1832, 354);
+const oldRoad = Array.from(
+  { length: oldTo - oldFrom + 1 },
+  (_, k) =>
+    sampleLane(ring, oldFrom + k, 1, undefined, ring.sections && "forward").pos,
+);
+assert(oldRoad.length > 80, "old road southbound: " + oldRoad.length);
 const routes = {
+  "old road southbound past the museum": oldRoad,
   "ring south onto bridge": route(
     into(L.inF, 30),
     L.onF.pts,

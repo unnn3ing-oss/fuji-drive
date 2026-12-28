@@ -173,8 +173,8 @@ for (const [lane, plan] of [
       `${lane.id} to ${plan.id} is straight`,
     );
 // Out to the left-hand lane where the road widens.
-assert.equal(signal(L.ringF, L.throughF, span_of(L.ringF) - 25), -1);
-assert.equal(signal(L.ringF, L.throughF, span_of(L.ringF) - 35), 0);
+assert.equal(signal(L.ramp21, L.throughF, span_of(L.ramp21) - 25), -1);
+assert.equal(signal(L.ramp21, L.throughF, span_of(L.ramp21) - 35), 0);
 // Leaving by the slip road: signal again before the roads part, off beyond.
 const apart = L.throughF.at.find(
   (s, k) => s > 60 && L.inF.pts.every((p) => flat(p, L.throughF.pts[k]) > 5.5),

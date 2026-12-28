@@ -1068,7 +1068,7 @@ export function trafficModel(
       for (const p of obstacles) {
         // Nor what is on the deck above, or below.
         if (car.pos.distanceToSquared(p) > 1600) continue;
-        if (Math.abs(p.y - car.pos.y) > 3) continue;
+        if (Math.abs(p.y - car.pos.y) > 3.5) continue;
         const diff = p.clone().sub(car.pos);
         const d = diff.dot(car.forward);
         if (
