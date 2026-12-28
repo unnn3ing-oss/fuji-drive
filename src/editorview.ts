@@ -2,7 +2,6 @@
 // road as the game builds it. No DOM.
 import { roadNetwork } from "./elevation";
 import { roadEdge, roadPoint } from "./network";
-import type { RoadEdits } from "./roadeditsdata";
 import type { Stretch } from "./survey";
 
 export type XZ = [number, number];
@@ -35,13 +34,8 @@ export function zoomAt(
 
 /** The pavement of the ring and link roads as quads, from the game's own
  * geometry. */
-export function roadSurface(
-  map: any,
-  profile: any,
-  stretches: Stretch[],
-  edits?: RoadEdits, // road widths, if not the ones the game has
-) {
-  const network = roadNetwork(map, profile, stretches, edits);
+export function roadSurface(map: any, profile: any, stretches: Stretch[]) {
+  const network = roadNetwork(map, profile, stretches);
   const quads: XZ[][] = [];
   for (const path of [network.ring, ...network.links]) {
     const edge = (side: number) =>

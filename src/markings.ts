@@ -6,13 +6,7 @@ import { inSurvey, onSurvey, placeAt, sideNodes } from "./survey";
 import * as T from "three/webgpu";
 import { CROSSINGS, LIMITS, SIGNALS, span } from "./rules";
 import { JP_ROAD_MARKINGS } from "./roadstandards";
-import {
-  edgeShift,
-  roadEdge,
-  roadPoint,
-  laneAtPoint,
-  type Path,
-} from "./network";
+import { roadEdge, roadPoint, laneAtPoint, type Path } from "./network";
 import { arrowPolygons, crossingBarCenters } from "./roadpaint";
 
 const Y = 0.028;
@@ -392,7 +386,7 @@ export function markings(
     const beat = path.beat?.[wrap(i)] ?? wrap(i);
     if (Math.min(beat % 12, 12 - (beat % 12)) < 2) i += 3 * direction;
     const row = path.survey?.rows[wrap(i)];
-    let p = at(i, direction, 4.45 + edgeShift(path, i, direction));
+    let p = at(i, direction, 4.45);
     if (row && inSurvey(path, i)) {
       // On the surveyed walk, behind the kerb wherever that swings out.
       const place = placeAt(path, row.stretch, row.s),

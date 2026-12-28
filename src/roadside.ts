@@ -130,11 +130,7 @@ export function pavement(
         (w * Math.cos(angle)) / 3 + t * across,
         t * along - (w * Math.sin(angle)) / 3,
       );
-      // The wheel tracks, by their place in the row where the width changed.
-      const tracked = path?.edited?.has(k)
-        ? j % 2 === 1
-        : Math.abs(w) === 0.85 || Math.abs(w) === 2.55;
-      const wear = tracked ? 0.86 : 1;
+      const wear = Math.abs(w) === 0.85 || Math.abs(w) === 2.55 ? 0.86 : 1;
       const fade =
         wear *
         (0.91 +

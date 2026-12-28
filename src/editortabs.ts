@@ -8,7 +8,6 @@ const TABS = [
   ["paint", "?edit", "標線"],
   ["roads", "?editor=roads", "道路錨點"],
   ["ai", "?editor=ai", "AI 路線"],
-  ["edges", "?editor=edges", "邊界與分道"],
 ] as const;
 
 export function editorTabs(current: (typeof TABS)[number][0]) {

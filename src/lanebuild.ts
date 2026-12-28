@@ -4,7 +4,6 @@
 import * as T from "three/webgpu";
 import ROUTES from "./road-data/ai-routes.json" with { type: "json" };
 import { validate, type Route } from "./airoutesdata";
-import type { RoadEdits } from "./roadeditsdata";
 import { lift, roadNetwork } from "./elevation";
 import { flat, makePath, raiseDeck } from "./network";
 import { CROSSINGS, SIGNALS, setback } from "./rules";
@@ -14,13 +13,8 @@ import { trafficModel } from "./traffic";
 /** The routes saved in the project. */
 export const projectRoutes = () => validate(ROUTES).routes;
 
-export function buildRoads(
-  map: any,
-  profile: any,
-  stretches: Stretch[],
-  edits?: RoadEdits, // road widths, if not the ones the game has
-) {
-  const network = roadNetwork(map, profile, stretches, edits);
+export function buildRoads(map: any, profile: any, stretches: Stretch[]) {
+  const network = roadNetwork(map, profile, stretches);
   const curve = new T.CatmullRomCurve3(
     map.bridge.map(([x, z]: number[]) => new T.Vector3(x, 0, z)),
   );
@@ -30,9 +24,8 @@ export function buildRoads(
   );
   lift(bridge.pts, profile.paths.bridge);
   raiseDeck(bridge.pts, map.abutments);
-  const { ring, links, centers, problems } = network;
-  const paths = [ring, bridge, ...links];
-  return { ring, bridge, links, centers, paths, map, problems };
+  const { ring, links, centers } = network;
+  return { ring, bridge, links, centers, paths: [ring, bridge, ...links], map };
 }
 export type Roads = ReturnType<typeof buildRoads>;
 

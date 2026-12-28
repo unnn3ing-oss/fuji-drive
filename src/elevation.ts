@@ -16,8 +16,6 @@ import {
 } from "./survey";
 import { northGround } from "./junction";
 import { fromSouth, SOUTH } from "./rules";
-import { applyRoadEdits, roadEdits } from "./roadedits";
-import type { RoadEdits } from "./roadeditsdata";
 // Road heights and the ground around them, from tools/elevation.py. No
 // rendering here, so Node can test it.
 import * as T from "three/webgpu";
@@ -148,11 +146,9 @@ export function roadNetwork(
     paced?: { from: number; points: number[][] };
     nodes: { x: number; z: number }[];
     edges: { id: string; pts: number[][] }[];
-    bridge?: number[][];
   },
   profile: Profile,
   stretches: Stretch[], // none for the estimated road alone
-  edits: RoadEdits = roadEdits(), // the player's road widths
 ) {
   const vec = ([x, z]: number[]) => new T.Vector3(x, 0, z);
   const { curve, pts, beat, rejoin, before } = ringPoints(
@@ -199,9 +195,7 @@ export function roadNetwork(
   ring.slopes = surveySlopes(crossfalls(estimated, centers), survey);
   const bypass = links.find(({ id }) => id === "bypass");
   if (bypass) leave(ring, bypass);
-  const around = { links, centers, bridge: map.bridge ?? [] };
-  const problems = applyRoadEdits(ring, around, edits);
-  return { curve, ring, links, centers, around, problems };
+  return { curve, ring, links, centers };
 }
 
 /**
@@ -655,7 +649,7 @@ function connectRows(
 }
 
 /** Asks a surface for its height at a place, undefined off it. */
-export function surfaceAt(slab: T.BufferGeometry) {
+function surfaceAt(slab: T.BufferGeometry) {
   const p = slab.getAttribute("position").array,
     index = slab.index!.array,
     size = 8;

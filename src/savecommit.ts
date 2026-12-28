@@ -2,7 +2,7 @@
 // loaded behind import.meta.env.DEV, so the built game holds none of it.
 const headers = { "x-fuji-editor": "1", "content-type": "application/json" };
 
-export type Kind = "paint" | "anchors" | "routes" | "edges";
+export type Kind = "paint" | "anchors" | "routes";
 export type Result = { saved: boolean; committed: boolean; message: string };
 
 async function ask(route: string, body?: unknown) {

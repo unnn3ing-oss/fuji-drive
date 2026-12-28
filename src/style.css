@@ -754,8 +754,7 @@ body.touch.map-on main #dash {
 
 /* Paint from this browser's draft is on the road (the editor, ?edit). */
 #paint-draft,
-#ai-draft,
-#road-draft {
+#ai-draft {
   position: fixed;
   left: 50%;
   bottom: 8px;
@@ -774,12 +773,8 @@ body.touch.map-on main #dash {
 #paint-draft ~ #ai-draft {
   bottom: 46px;
 }
-#road-draft {
-  bottom: 84px;
-}
 #paint-draft a,
-#ai-draft a,
-#road-draft a {
+#ai-draft a {
   color: white;
 }
 #paint-draft button {
