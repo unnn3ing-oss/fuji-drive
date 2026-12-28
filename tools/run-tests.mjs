@@ -51,7 +51,7 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"])
   process.on(signal, () => process.exit(1));
 
 try {
-  if (Number(process.versions.node.split(".")[0]) < 24)
+  if (Number(process.versions.node.split(".")[0]) < 22)
     throw new Error(`Node ${process.versions.node} 太舊，請安裝 Node 24 LTS。`);
   let eol;
   try {
