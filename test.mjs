@@ -2,6 +2,7 @@ import { chromium } from "playwright";
 import assert from "node:assert/strict";
 import { sweep } from "./tools/sweep.mjs";
 import { editorTest } from "./tools/editor-ui.mjs";
+import { paintEditsTest } from "./tools/paintedits-ui.mjs";
 import { anchorTest } from "./tools/anchor-ui.mjs";
 import { commitTest } from "./tools/commit-ui.mjs";
 import { airoutesTest } from "./tools/airoutes-ui.mjs";
@@ -561,7 +562,7 @@ try {
     const loop = await page.evaluate(lampsInLoop);
     console.log("lamps in the loop", JSON.stringify(loop));
     assert.deepEqual(loop.wrong, []);
-    assert.match(await page.locator("header").innerText(), /v0\.5\.15/);
+    assert.match(await page.locator("header").innerText(), /v0\.5\.16/);
     await page.screenshot({ path: "/tmp/drive.png" });
     assert.equal(await page.locator("#car option").count(), 4);
     await page.locator("#level").fill("24");
@@ -789,6 +790,11 @@ try {
     await mapDesktopTest();
     await mapTouchTest();
     await editorTest(browser, process.env.URL || "http://localhost:5173/");
+    await paintEditsTest(
+      browser,
+      process.env.URL || "http://localhost:5173/",
+      process.env.SHOTS,
+    );
     await anchorTest(browser, process.env.URL || "http://localhost:5173/");
     await commitTest(browser, process.env.URL || "http://localhost:5173/");
     await airoutesTest(browser, process.env.URL || "http://localhost:5173/");

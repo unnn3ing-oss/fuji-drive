@@ -169,4 +169,6 @@ export function drawOisaka(
   add(lambert(0x5b5348), ...parts.sides.fence);
   add(lambert(0xc03a30), ...parts.barriers.red);
   add(lambert(0xe8e6de), ...parts.barriers.white);
+  // What the paint is drawn with, for lines drawn in its place.
+  return { lit, lines };
 }

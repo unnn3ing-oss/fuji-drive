@@ -22,6 +22,17 @@ export type Line = {
   curve?: Curve;
   group?: string;
   added?: boolean;
+  /** The built-in line this takes the place of (paintedits.ts): kept with the
+   * edits, never in the data file. */
+  base?: string;
+  /** Of such a line: its dashes' start, their measured places, and a colour
+   * that is none of the three. */
+  phase?: number;
+  spans?: [number, number][];
+  tint?: number;
+  /** A line of the data file held as a curve since a point of it was wanted:
+   * in the editor only. */
+  picked?: boolean;
 };
 export type Curve = { closed: boolean; anchors: A.Anchor[] };
 export type Shape = {
@@ -151,28 +162,29 @@ export function validate(v: any): PaintData {
   });
   const data: PaintData = {
     version: 1,
-    lines: list(v.lines, "lines", 1000).map((l): Line => {
-      const out: Line = {
-        id: id(l.id),
-        color: oneOf(l.color, COLORS, "顏色"),
-        width: num(l.width, 0.05, 1, "線寬"),
-        ...group(l),
-        points:
-          l.curve === undefined ? places(l.points, 2, "線") : [],
-      };
-      if (l.curve !== undefined) {
-        out.curve = curveOf(l.curve);
-        out.points = places(sample(out.curve), 2, "曲線");
-      }
-      if (lengthOf(out.points) < SHORTEST) fail("長度為零的線");
-      if (l.dash !== undefined || l.gap !== undefined) {
-        out.dash = num(l.dash, 0.1, 50, "虛線長");
-        out.gap = num(l.gap, 0.1, 50, "虛線間隔");
-      }
-      if (l.role !== undefined)
-        out.role = oneOf(l.role, ["zone", "edge", "stop"], "role");
-      return out;
-    }),
+    lines: list(v.lines, "lines", 3000)
+      .filter((l) => l?.base === undefined)
+      .map((l): Line => {
+        const out: Line = {
+          id: id(l.id),
+          color: oneOf(l.color, COLORS, "顏色"),
+          width: num(l.width, 0.05, 1, "線寬"),
+          ...group(l),
+          points: l.curve === undefined ? places(l.points, 2, "線") : [],
+        };
+        if (l.curve !== undefined) {
+          out.curve = curveOf(l.curve);
+          out.points = places(sample(out.curve), 2, "曲線");
+        }
+        if (lengthOf(out.points) < SHORTEST) fail("長度為零的線");
+        if (l.dash !== undefined || l.gap !== undefined) {
+          out.dash = num(l.dash, 0.1, 50, "虛線長");
+          out.gap = num(l.gap, 0.1, 50, "虛線間隔");
+        }
+        if (l.role !== undefined)
+          out.role = oneOf(l.role, ["zone", "edge", "stop"], "role");
+        return out;
+      }),
     shapes: list(v.shapes, "shapes", 3000).map((s): Shape => ({
       id: id(s.id),
       kind: oneOf(
@@ -263,6 +275,26 @@ export const curvePaths = (data: PaintData): A.Path[] =>
   );
 
 export type Look = Pick<Line, "color" | "width" | "dash" | "gap">;
+/** Metres along a line to the place on it nearest p. */
+function along(points: P[], p: A.Anchor["p"]) {
+  let best = Infinity,
+    found = 0,
+    run = 0;
+  for (let i = 1; i < points.length; i++) {
+    const [ax, az] = points[i - 1],
+      u = points[i][0] - ax,
+      v = points[i][1] - az,
+      l = Math.hypot(u, v),
+      t = Math.max(
+        0,
+        Math.min(1, ((p[0] - ax) * u + (p[1] - az) * v) / (l * l || 1)),
+      ),
+      d = Math.hypot(p[0] - ax - u * t, p[1] - az - v * t);
+    if (d < best) [best, found] = [d, run + l * t];
+    run += l;
+  }
+  return found;
+}
 /**
  * The drawing with its curves as the anchor tools now have them: changed ones
  * resampled, those gone removed, and new ones given `look`. The same drawing
@@ -292,22 +324,52 @@ export function setCurves(
       : [];
   });
   let next = { ...data, lines };
-  /** The look of the line a new path was cut from: one still there that
-   * shares a place with it. */
-  const parent = (path: A.Path): Look | undefined => {
+  const byPath = (id: string) =>
+    new Set(paths.find((p) => p.id === id)!.anchors.map((a) => a.id));
+  /** The look of the line a new path was cut from: the one still there that
+   * shares most places with it (pieces of one line share their ends). */
+  const parent = (path: A.Path): Partial<Line> | undefined => {
     const places = new Set(path.anchors.map((a) => `${point(a.p)}`));
-    const from = data.lines.find(
-      (l) =>
-        paths.some((other) => other.id === l.id) &&
-        l.curve?.anchors.some((a) => places.has(`${point(a.p)}`)),
-    );
-    return (
-      from && {
-        color: from.color,
-        width: from.width,
-        ...(from.dash ? { dash: from.dash, gap: from.gap } : {}),
-      }
-    );
+    const shared = (l: Line) =>
+      l.curve?.anchors.filter((a) => places.has(`${point(a.p)}`)).length ?? 0;
+    const [from] = data.lines
+      .filter((l) => shared(l) && paths.some((other) => other.id === l.id))
+      .sort((a, b) => shared(b) - shared(a));
+    if (!from) return;
+    // A piece of an existing line only if that line gave something up: a new
+    // line drawn from one of its points is the drawer's own.
+    if (from.base || from.picked) {
+      const left = byPath(from.id);
+      if (from.curve!.anchors.every((a) => left.has(a.id))) return;
+    }
+    const look = {
+      color: from.color,
+      width: from.width,
+      ...(from.dash ? { dash: from.dash, gap: from.gap } : {}),
+      // A piece of an existing line is still one.
+      ...(from.picked ? { picked: true, role: from.role } : {}),
+    };
+    if (!from.base) return look;
+    // A piece of a built-in line stays one, its dashes where they were.
+    const start = along(from.points, path.anchors[0].p);
+    return {
+      ...look,
+      base: from.base,
+      ...(from.tint === undefined ? {} : { tint: from.tint }),
+      ...(from.dash
+        ? { phase: ((from.phase ?? 0) + start) % (from.dash + from.gap!) }
+        : {}),
+      ...(from.spans
+        ? {
+            spans: from.spans
+              .map(([a, b]): [number, number] => [
+                Math.max(0, mm(a - start)),
+                mm(b - start),
+              ])
+              .filter(([a, b]) => b - a > 0.05),
+          }
+        : {}),
+    };
   };
   for (const path of byId.values()) {
     const curve = structuredClone({
@@ -319,11 +381,18 @@ export function setCurves(
     changed = true;
     // The line goes by its path's name, so that the tools keep hold of it.
     const id = find(next, path.id) ? freeId(next, "line") : path.id;
+    const from = parent(path);
     next = {
       ...next,
       lines: [
         ...next.lines,
-        { id, ...(parent(path) ?? look), added: true, curve, points },
+        {
+          id,
+          ...((from ?? look) as Look),
+          ...(from?.base ? {} : { added: true }),
+          curve,
+          points,
+        },
       ],
     };
   }
@@ -332,7 +401,11 @@ export function setCurves(
 
 /** Straight lines among `ids` become curves of corners, point for point. */
 export function toCurve(data: PaintData, ids: string[]): PaintData {
-  const taken = new Set(curvePaths(data).flatMap((p) => p.anchors).map((a) => a.id));
+  const taken = new Set(
+    curvePaths(data)
+      .flatMap((p) => p.anchors)
+      .map((a) => a.id),
+  );
   let n = 0;
   const next = () => {
     do n++;
@@ -349,7 +422,8 @@ export function toCurve(data: PaintData, ids: string[]): PaintData {
     const anchors = at
       .filter(
         (p, i) =>
-          !i || Math.hypot(p[0] - at[i - 1][0], p[1] - at[i - 1][1]) >= A.CLOSEST,
+          !i ||
+          Math.hypot(p[0] - at[i - 1][0], p[1] - at[i - 1][1]) >= A.CLOSEST,
       )
       .map((p) => ({
         id: next(),
@@ -374,16 +448,23 @@ export function duplicate(
   const made: string[] = [],
     groups = new Map<string, string>(),
     anchors = new Set(
-      curvePaths(data).flatMap((p) => p.anchors).map((a) => a.id),
+      curvePaths(data)
+        .flatMap((p) => p.anchors)
+        .map((a) => a.id),
     );
   let n = 0;
   for (const key of COLLECTIONS)
-    for (const item of (from[key] as Item[]).filter((i) => ids.includes(i.id))) {
+    for (const item of (from[key] as Item[]).filter((i) =>
+      ids.includes(i.id),
+    )) {
       const copy: any = {
         ...structuredClone(item),
         id: freeId(next, "points" in item ? "line" : "item"),
         added: true,
       };
+      // A copy of a built-in line is a line of one's own.
+      for (const own of ["base", "phase", "spans", "tint", "picked"])
+        delete copy[own];
       if (item.group) {
         if (!groups.has(item.group))
           groups.set(item.group, freeId(next, "group"));
@@ -401,6 +482,12 @@ export function duplicate(
   return { data: translate(next, made, dx, dz), ids: made };
 }
 
+/** The data file's part of a drawing: without the edits of built-in lines. */
+export const northOf = (data: PaintData): PaintData =>
+  data.lines.some((l) => l.base)
+    ? { ...data, lines: data.lines.filter((l) => !l.base) }
+    : data;
+
 /** One item to a line, so that changes read well in a diff. */
 export function serialise(data: PaintData): string {
   const block = (key: keyof PaintData) => {
@@ -409,6 +496,7 @@ export function serialise(data: PaintData): string {
       ? `"${key}": [\n${all.map((v) => JSON.stringify(v)).join(",\n")}\n]`
       : `"${key}": []`;
   };
+  data = northOf(data);
   const blocks = [...COLLECTIONS, "guides" as const, "outside" as const].map(
     block,
   );

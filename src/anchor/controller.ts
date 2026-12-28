@@ -21,13 +21,7 @@ import * as S from "./shape";
 import { findSnap, type Snap } from "./snap";
 
 export type Tool =
-  | "path"
-  | "direct"
-  | "pen"
-  | "insert"
-  | "remove"
-  | "convert"
-  | "scissors";
+  "path" | "direct" | "pen" | "insert" | "remove" | "convert" | "scissors";
 export type Mods = { shift: boolean; alt: boolean };
 export type PenState = { path: string; atStart: boolean; pending: Vec | null };
 /** One step of the history: the draft and what was chosen in it. */
@@ -137,6 +131,17 @@ export class Controller {
   /** The numbered operation open, whether or not it could be shown. */
   op: { kind: Kind; value: number } | null = null;
   private lastSide = new Map<string, M.Side>();
+  /** On the paths this says yes to, Shift+click on a second point chooses the
+   * whole run between the two, and Delete then takes that run away. */
+  ranges?: (path: string) => boolean;
+  /** Paths that are pieces of one line: their meeting ends are chosen and
+   * moved together, and a run goes on from one into the next. */
+  joined?: O.Joined;
+  /** Paths the pen passes over, as if they were not there. */
+  locked?: (path: string) => boolean;
+  /** The point a run would start from, and the run chosen. */
+  private lead: string | null = null;
+  private run: ReturnType<typeof O.between> = null;
   /** What the drag under way was last refused for. */
   private refusal = "";
   private nudging = false;
@@ -165,6 +170,18 @@ export class Controller {
   }
   /** Changes what is chosen. Choosing is not a step of the history. */
   private choose(values: Partial<State>) {
+    if (values.anchors && this.joined)
+      values = {
+        ...values,
+        anchors: [
+          ...new Set(
+            values.anchors.flatMap((id) => [
+              id,
+              ...O.twins(this.state.doc, id, this.joined),
+            ]),
+          ),
+        ],
+      };
     this.history = { ...this.history, now: { ...this.state, ...values } };
   }
   /** Puts away what was being shown. */
@@ -237,7 +254,7 @@ export class Controller {
     }
     // Later paths are drawn on top; the active one goes before all.
     const order = doc.paths
-      .slice()
+      .filter((p) => !(this.tool === "pen" && this.locked?.(p.id)))
       .reverse()
       .sort((a, b) => Number(b.id === active) - Number(a.id === active));
     let best = Infinity;
@@ -376,6 +393,17 @@ export class Controller {
     if (hit.handle) return begin({ k: "handle", ...hit.handle });
     if (hit.anchor) {
       const on = chosen.includes(hit.anchor);
+      const between =
+        mods.shift && !on && this.lead && chosen.includes(this.lead)
+          ? O.between(this.state.doc, this.lead, hit.anchor, this.joined)
+          : null;
+      const run = between && this.ranges?.(between.path) ? between : null;
+      this.run = run;
+      this.lead = hit.anchor;
+      if (run) {
+        this.choose({ anchors: [...new Set([...chosen, ...run.ids])] });
+        return begin({ k: "anchor", id: hit.anchor, click: "keep" });
+      }
       if (!on)
         this.choose({
           anchors: mods.shift ? [...chosen, hit.anchor] : [hit.anchor],
@@ -391,6 +419,12 @@ export class Controller {
       return begin({ k: "segment", path, seg, t, toggle: mods.shift });
     }
     begin({ k: "marquee", union: mods.shift });
+  }
+
+  /** The chosen less one point, which at a joint is two anchors. */
+  private without(chosen: string[], id: string) {
+    const gone = [id, ...O.twins(this.state.doc, id, this.joined)];
+    return chosen.filter((x) => !gone.includes(x));
   }
 
   private press_path(s: Vec, mods: Mods, hit: Hit, begin: (i: Intent) => void) {
@@ -717,7 +751,7 @@ export class Controller {
       if (moved) this.commit(next!);
       else if (i.click === "only") this.choose({ anchors: [i.id] });
       else if (i.click === "off")
-        this.choose({ anchors: chosen.filter((x) => x !== i.id) });
+        this.choose({ anchors: this.without(chosen, i.id) });
     } else if (i.k === "paths") {
       if (moved) {
         // Copies are what is chosen afterwards.
@@ -945,9 +979,9 @@ export class Controller {
     const s = this.state;
     return this.tool === "path"
       ? s.paths
-      : [...new Set(s.anchors.map((id) => M.locate(s.doc, id)?.path.id))].filter(
-          (x): x is string => !!x,
-        );
+      : [
+          ...new Set(s.anchors.map((id) => M.locate(s.doc, id)?.path.id)),
+        ].filter((x): x is string => !!x);
   }
   /** Shows a numbered operation on what is chosen, worked out anew from what
    * is committed each time. */
@@ -962,10 +996,7 @@ export class Controller {
     else if (kind === "offset") r = S.offset(doc, paths, value);
     else if (kind === "smooth") r = S.smooth(doc, points, value);
     else if (points.length !== 1)
-      return this.say(
-        `${KINDS[kind].name}要先用直接選取（A）選一個錨點`,
-        true,
-      );
+      return this.say(`${KINDS[kind].name}要先用直接選取（A）選一個錨點`, true);
     else
       r =
         kind === "fillet"
@@ -1015,8 +1046,22 @@ export class Controller {
     const end = (p: M.Path) => p.anchors.at(on.pen.atStart ? 0 : -1)!.id;
     return end(path) === end(on.path) ? on.pen : { ...on.pen, pending: null };
   }
+  /** The run chosen with Shift, if just that is still chosen. */
+  /** The anchor pressed last: a run goes from it. */
+  get leading() {
+    return this.lead;
+  }
+  chosenRun() {
+    const { run } = this,
+      chosen = this.state.anchors;
+    return run &&
+      chosen.length === run.ids.length &&
+      run.ids.every((id) => chosen.includes(id))
+      ? run
+      : null;
+  }
   deleteAnchors(ids: string[]) {
-    const r = O.deleteAnchors(this.state.doc, ids, this.state.born);
+    const r = O.deleteJoined(this.state.doc, ids, this.state.born, this.joined);
     if (r.error) return this.say(r.error, true);
     this.commit(r.doc, { anchors: [], pen: this.penAfter(r.doc) }, r.exact);
   }
@@ -1029,7 +1074,15 @@ export class Controller {
       const doc = O.removePaths(this.state.doc, this.state.paths);
       this.commit(doc, { paths: [], anchors: [], pen: this.penAfter(doc) });
     } else if (this.first) this.first = this.snap = null;
-    else this.deleteAnchors(this.state.anchors);
+    else if (this.chosenRun()) {
+      const doc = this.run!.parts.reduce(
+        (doc, part) =>
+          part.ids.length > 1 ? O.cutRun(doc, part.path, part.ids) : doc,
+        this.state.doc,
+      );
+      this.run = null;
+      this.commit(doc, { anchors: [], pen: null }, true);
+    } else this.deleteAnchors(this.state.anchors);
   }
   private selected() {
     return this.tool === "path"

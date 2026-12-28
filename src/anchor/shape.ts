@@ -91,7 +91,7 @@ function finder(line: Vec[], reach: number) {
 }
 /** The larger of the two one-way distances. Past `limit` it is only said to
  * be past it. */
-function deviation(a: Vec[], b: Vec[], limit = Infinity) {
+export function deviation(a: Vec[], b: Vec[], limit = Infinity) {
   let most = 0;
   for (const [from, to] of [
     [a, b],
@@ -122,7 +122,7 @@ const arriving = (c: Cubic) =>
 /** The cubic through a line of points that keeps the given directions at both
  * ends: least squares for the two handle lengths, with the places of the
  * points along the curve bettered a few times. */
-function fit(line: Vec[], out: Vec, back: Vec): Cubic {
+export function fit(line: Vec[], out: Vec, back: Vec): Cubic {
   // Evenly spread, and no more than the two lengths need.
   const all = dense(line),
     every = Math.max(1, Math.ceil(all.length / 200)),

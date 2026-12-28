@@ -1,6 +1,7 @@
 // Museum, southbound 21 to 137. OSM stations, LP heights corrected to MMS.
 // The bore's shape, lining, clearances, lane offsets and wing walls are estimates.
 import * as T from "three/webgpu";
+import { claim, watching, type Spot } from "./paintrecord";
 import rows from "./road-data/ramp.json" with { type: "json" };
 import { LAKE, WATER_Y } from "./network";
 const line = new T.CatmullRomCurve3(
@@ -26,6 +27,14 @@ export function ramp(s: number, w = 0, h = 0) {
   return p.add(new T.Vector3(v.z * offset, h + fall * offset, -v.x * offset));
 }
 type Corner = [number, number];
+/** The light left on the descent at s, of 1. */
+const shadeAt = (s: number) =>
+  1 -
+  (0.57 - 0.2 * Math.cos(((s - 115) * Math.PI) / 3)) *
+    Math.min(
+      T.MathUtils.smoothstep(s, 109, 122),
+      1 - T.MathUtils.smoothstep(s, 138, 151),
+    );
 export function boxModel(at = ramp) {
   const group = new T.Group();
   const materials = new Map<number, T.MeshStandardMaterial>();
@@ -56,15 +65,7 @@ export function boxModel(at = ramp) {
           }
         }
         v.push(p.x, p.y, p.z);
-        const shade =
-          name === "roof"
-            ? 1
-            : 1 -
-              (0.57 - 0.2 * Math.cos(((s - 115) * Math.PI) / 3)) *
-                Math.min(
-                  T.MathUtils.smoothstep(s, 109, 122),
-                  1 - T.MathUtils.smoothstep(s, 138, 151),
-                );
+        const shade = name === "roof" ? 1 : shadeAt(s);
         colors.push(shade, shade, shade);
       }
       if (n) ids.push(n - 2, n, n - 1, n - 1, n, n + 1);
@@ -102,14 +103,31 @@ export function boxModel(at = ramp) {
   for (const side of [-1, 1]) {
     const w = W * side,
       out = w + 0.45 * side;
-    strip(
-      56,
-      264,
-      [side * 1.84, 0.013],
-      [side * 1.96, 0.013],
-      0xfbf9e9,
-      "edge",
-    );
+    const taken =
+      watching() &&
+      claim(
+        "ramp/edge",
+        Array.from({ length: 105 }, (_, k): Spot => {
+          const p = at(56 + k * 2, side * 1.9, 0.013);
+          return [p.x, p.y, p.z];
+        }),
+        { width: 0.12, color: 0xfbf9e9 },
+        undefined,
+        false,
+        {
+          look: "ramp",
+          shades: Array.from({ length: 105 }, (_, k) => shadeAt(56 + k * 2)),
+        },
+      );
+    if (!taken)
+      strip(
+        56,
+        264,
+        [side * 1.84, 0.013],
+        [side * 1.96, 0.013],
+        0xfbf9e9,
+        "edge",
+      );
     strip(68, 260, [w, 0], [w - 0.34 * side, 0.006], 0x81827c, "gutter");
     strip(a, b, [w, 0], [w, H], concrete, "wall");
     strip(a, b, [out, 0], [out, H + 0.46], 0x908f85, "outside");

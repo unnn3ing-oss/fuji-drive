@@ -254,8 +254,10 @@ function floor() {
   };
 }
 
-function paint(from: number, to: number) {
+/** `lit`: inside the tunnel, drawn by its lamps. */
+function paint(from: number, to: number, lit = false) {
   const flat = roadPaint((x, z) => road(local(x, z).s), 0.02);
+  flat.tag("oisaka/tunnel", lit ? "lit" : undefined);
   for (const { w, color } of PAINT) {
     const points = steps(from, to, 3).map((s): [number, number] => {
       const p = place(s, w);
@@ -479,7 +481,7 @@ export function oisaka(ground: (p: T.Vector3) => number) {
     ...lining(),
     floor: floor(),
     // In the bore it is lit by the lamps, day and night.
-    paint: [paint(START, END), paint(END, FAR)],
+    paint: [paint(START, END, true), paint(END, FAR)],
     // White by the museum, grey at the far end, as in the owner's photos.
     portals: [face(START, -1), face(END, 1)],
     mound: mound(ground),

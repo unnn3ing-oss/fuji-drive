@@ -3,12 +3,13 @@
 import { rename, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { serialise, validate } from "../src/paintdata.ts";
+import * as edits from "../src/paintedits.ts";
 
 const MOST = 1e6; // bytes
 const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 
 /** Writes `target`, whatever the request asks: nothing names a file. */
-export function paintHandler(target) {
+export function paintHandler(target, form = { serialise, validate }) {
   return (req, res) => {
     const end = (status, message = "") => {
       res.writeHead(status, {
@@ -41,7 +42,7 @@ export function paintHandler(target) {
       if (size > MOST) return end(413);
       let text;
       try {
-        text = serialise(validate(JSON.parse(Buffer.concat(chunks))));
+        text = form.serialise(form.validate(JSON.parse(Buffer.concat(chunks))));
       } catch (e) {
         return end(400, String(e.message));
       }
@@ -57,19 +58,21 @@ export function paintHandler(target) {
 }
 
 export function paintSave() {
-  const target = fileURLToPath(
-    new URL("../src/road-data/north-paint.json", import.meta.url),
-  );
+  const file = (name) =>
+    fileURLToPath(new URL(`../src/road-data/${name}`, import.meta.url));
+  const target = file("north-paint.json"),
+    changes = file("paint-edits.json");
   return {
     name: "paint-save",
     apply: "serve",
     configureServer(server) {
       server.middlewares.use("/__paint", paintHandler(target));
+      server.middlewares.use("/__paintedits", paintHandler(changes, edits));
     },
     // The editor saved it: do not reload the page under its feet. The next
     // load reads the new file.
     handleHotUpdate({ file, server, modules }) {
-      if (file !== target) return;
+      if (file !== target && file !== changes) return;
       for (const module of modules) server.moduleGraph.invalidateModule(module);
       return [];
     },

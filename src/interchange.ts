@@ -4,7 +4,8 @@
 // Geometry only, so Node can test it.
 import * as T from "three/webgpu";
 import DATA from "./road-data/interchange.json" with { type: "json" };
-import { roadPaint } from "./roadpaint";
+import { roadPaint, WHITE } from "./roadpaint";
+import { claimPieces } from "./paintrecord";
 
 export const INTERCHANGE = DATA;
 type Mesh = { vertices: number[][]; triangles: number[][] };
@@ -318,7 +319,7 @@ export function followPaving(vertices: number[], triangles: number[]) {
 }
 
 /** The traced paint, laid on the paving. */
-function paintGeometry() {
+export function museumPaint() {
   const height = (x: number, z: number) =>
     pavingHeight(x, z) ?? rimHeight(...nearest(x, z)) ?? 0;
   const nearest = (x: number, z: number): [number, number] => {
@@ -326,12 +327,30 @@ function paintGeometry() {
     return [p.x, p.z];
   };
   const paint = roadPaint(height, 0.023);
-  for (const { points, widthM } of DATA.paint.lines)
-    paint.line(points as [number, number][], { width: widthM });
+  const lines = DATA.paint.lines.map(({ points, widthM }) => ({
+    points: points as [number, number][],
+    width: widthM,
+    color: WHITE,
+  }));
+  const gone = claimPieces(
+    "museum/loop",
+    lines,
+    (x, z) => height(x, z) + 0.023,
+  );
+  paint.tag("museum/arrow");
+  lines.forEach(({ points, width }, i) => {
+    if (!gone[i]) paint.line(points, { width }, "claimed");
+  });
   for (const { at, to } of DATA.paint.arrows)
     paint.arrow(at as [number, number], [to[0] - at[0], to[1] - at[1]], "S");
   return paint.geometry();
 }
+
+/** Where trees, houses and the ring's own lines may not be. */
+export const museumAreas = () => [
+  DATA.outline,
+  [...DATA.kerb, ...[...DATA.back].reverse()],
+];
 
 export function interchange() {
   return {
@@ -339,8 +358,8 @@ export function interchange() {
     verge: verge(),
     walk: mesh(DATA.walk),
     faces: faces(),
-    paint: paintGeometry(),
+    paint: museumPaint(),
     /** Where trees and houses may not stand. */
-    areas: [DATA.outline, [...DATA.kerb, ...[...DATA.back].reverse()]],
+    areas: museumAreas(),
   };
 }

@@ -61,5 +61,6 @@ export async function loadRoad() {
       return res.json();
     }),
   );
-  return { map, profile, ...roadSurface(map, profile, survey.stretches) };
+  const stretches: Stretch[] = survey.stretches;
+  return { map, profile, stretches, ...roadSurface(map, profile, stretches) };
 }

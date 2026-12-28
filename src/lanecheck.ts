@@ -46,6 +46,76 @@ type P = number[];
 type Solid = [P, P, number, string];
 export type Fault = { lane: string; what: string; p: number[] };
 
+const HALF = Math.max(...Object.values(SPECS).map((s) => s.width)) / 2;
+const bodies = Object.keys(SPECS).map((id) => extent(id as ModelId));
+const LONG = Math.max(...bodies.map((b) => (b.rear - b.front) / 2));
+/** Whether a segment passes within `half` of a car's outline. */
+function meets([a, b, half]: Solid, [x, z]: P, [u, v]: P) {
+  // Along the car and across it.
+  const own = ([p, q]: P) => [
+    (p - x) * u + (q - z) * v,
+    (p - x) * v - (q - z) * u,
+  ];
+  const [p, q] = [own(a), own(b)];
+  let from = 0,
+    to = 1;
+  for (const [k, size] of [
+    [0, LONG + half],
+    [1, HALF + half],
+  ]) {
+    const d = q[k] - p[k];
+    if (Math.abs(d) < 1e-9) {
+      if (Math.abs(p[k]) > size) return false;
+      continue;
+    }
+    const s = (-size - p[k]) / d,
+      t = (size - p[k]) / d;
+    from = Math.max(from, Math.min(s, t));
+    to = Math.min(to, Math.max(s, t));
+  }
+  return from < to;
+}
+
+/** Where cars on these lanes would be on a line of this width: one place a
+ * lane, leaving out those already on `before` thereabouts. */
+export function carsOn(
+  lanes: [string, number[][]][],
+  line: number[][],
+  width: number,
+  before: number[][] = [],
+) {
+  const solid = (points: number[][]) =>
+    points
+      .slice(1)
+      .map((b, i) => [points[i], b, width / 2, ""] as unknown as Solid);
+  const now = solid(line),
+    was = solid(before);
+  const xs = line.map((p) => p[0]),
+    zs = line.map((p) => p[1]);
+  const [x0, x1, z0, z1] = [
+    Math.min(...xs) - 8,
+    Math.max(...xs) + 8,
+    Math.min(...zs) - 8,
+    Math.max(...zs) + 8,
+  ];
+  const found: { lane: string; p: number[] }[] = [];
+  for (const [lane, pts] of lanes)
+    for (let i = 1; i < pts.length; i++) {
+      const [a, b] = [pts[i - 1], pts[i]];
+      if (a[0] < x0 || a[0] > x1 || a[1] < z0 || a[1] > z1) continue;
+      const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1,
+        way = [(b[0] - a[0]) / l, (b[1] - a[1]) / l] as P;
+      if (
+        now.some((s) => meets(s, a as P, way)) &&
+        !was.some((s) => meets(s, a as P, way))
+      ) {
+        found.push({ lane, p: a });
+        break;
+      }
+    }
+  return found;
+}
+
 export function lanePaint({ ring, bridge, links, centers, paths }: Roads) {
   const n = ring.pts.length;
   const closest = (p: any) =>
@@ -218,36 +288,6 @@ export function lanePaint({ ring, bridge, links, centers, paths }: Roads) {
       cells.get(key)!.push(s);
     }
   }
-  const HALF = Math.max(...Object.values(SPECS).map((s) => s.width)) / 2;
-  const bodies = Object.keys(SPECS).map((id) => extent(id as ModelId));
-  const LONG = Math.max(...bodies.map((b) => (b.rear - b.front) / 2));
-  /** Whether a segment passes within `half` of a car's outline. */
-  function meets([a, b, half]: Solid, [x, z]: P, [u, v]: P) {
-    // Along the car and across it.
-    const own = ([p, q]: P) => [
-      (p - x) * u + (q - z) * v,
-      (p - x) * v - (q - z) * u,
-    ];
-    const [p, q] = [own(a), own(b)];
-    let from = 0,
-      to = 1;
-    for (const [k, size] of [
-      [0, LONG + half],
-      [1, HALF + half],
-    ]) {
-      const d = q[k] - p[k];
-      if (Math.abs(d) < 1e-9) {
-        if (Math.abs(p[k]) > size) return false;
-        continue;
-      }
-      const s = (-size - p[k]) / d,
-        t = (size - p[k]) / d;
-      from = Math.max(from, Math.min(s, t));
-      to = Math.min(to, Math.max(s, t));
-    }
-    return from < to;
-  }
-
   // OSM draws a few corners of the ring as bends of 3 to 6 m radius, tighter than
   // any car can steer (about 4.5 m to its outer wheel). What a car overhangs
   // there says nothing about its lane; within 15 m of them, where the lane is

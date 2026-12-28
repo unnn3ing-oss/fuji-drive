@@ -4,9 +4,16 @@ import { rise, type Crossfall } from "./crossfall";
 import * as T from "three/webgpu";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { flat, inPolygon, roadway, type Path } from "./network";
-import { LINES, roadPaint, snapLines, paintedIntervals } from "./roadpaint";
+import {
+  LINES,
+  WHITE,
+  roadPaint,
+  snapLines,
+  paintedIntervals,
+} from "./roadpaint";
 import { roadPaintData } from "./northpaint";
 import { buildPaint } from "./paintdraw";
+import * as R from "./paintrecord";
 import { roadPavement } from "./roadside";
 import { ISLAND_TOP, WALK_TOP } from "./northdata";
 import { fromSouth, NORTH, SOUTH, type Point } from "./rules";
@@ -86,6 +93,12 @@ function abreast(paths: Path[]) {
 }
 
 /** The outlines of both junctions as map polygons. */
+// The height of a road's paint beside its centre line, for edited lines.
+R.useRoadSurface((path) => {
+  const near = nearRoad([path]);
+  return (x, z) => near(x, z)?.h;
+});
+
 export function junctionAreas(south: { x: number; z: number }) {
   return [
     NORTH.paving,
@@ -298,6 +311,21 @@ export function area(
 /** White paint as unit boxes, gathered into one instanced mesh. */
 export function painter(height: Height, lift = 0.025) {
   const out: T.Matrix4[] = [];
+  /** Under this name what is painted is taken down (paintrecord.ts). */
+  let source: string | undefined;
+  const tag = (name?: string) => {
+    source = name;
+  };
+  /** Whether an edit takes the place of this line of paint. */
+  const claim = (points: Point[], width: number, dash = 0) =>
+    !!source &&
+    R.watching() &&
+    R.claim(
+      source,
+      R.trailOf(points, (x, z) => height(x, z) + lift),
+      { width, color: WHITE, ...(dash ? { dash, gap: dash } : {}) },
+      height,
+    );
   function bar(a: Point, b: Point, width: number) {
     // Laid in short pieces, so a long stripe does not cut under a crown.
     const length = Math.hypot(b[0] - a[0], b[1] - a[1]),
@@ -327,6 +355,7 @@ export function painter(height: Height, lift = 0.025) {
   }
   /** A line through the points, broken into dashes when `dash` is given. */
   function line(points: Point[], width = 0.14, dash = 0) {
+    if (claim(points, width, dash)) return;
     let along = 0;
     points.slice(1).forEach((b, i) => {
       const a = points[i],
@@ -382,12 +411,14 @@ export function painter(height: Height, lift = 0.025) {
       if (
         (to - from) * Math.hypot(u, v) > least &&
         inPolygon(a[0] + u * t, a[1] + v * t, outline)
-      )
-        bar(
+      ) {
+        const ends: [Point, Point] = [
           [a[0] + u * from, a[1] + v * from],
           [a[0] + u * to, a[1] + v * to],
-          width,
-        );
+        ];
+        if (source) R.bar(source, ends, width, WHITE);
+        bar(...ends, width);
+      }
     }
   }
   const close = (outline: Point[], width = 0.15) =>
@@ -415,7 +446,7 @@ export function painter(height: Height, lift = 0.025) {
     }
     close(outline);
   }
-  return { out, bar, line, hatch };
+  return { out, bar, line, hatch, tag, claim };
 }
 
 export function junctions(
@@ -450,6 +481,7 @@ export function junctions(
   // South junction: hatched zones, stop line and zebra crossing.
   const at = (t: number, w: number) => fromSouth(south, [t, w]);
   const southPaint = painter(over, 0.045);
+  southPaint.tag("south/hatch");
   for (const { outline, lean } of SOUTH.hatches)
     southPaint.hatch(
       outline.map((p) => fromSouth(south, p)),
@@ -471,16 +503,22 @@ export function junctions(
     solid.push(part.map((p) => fromSouth(south, p)));
   const { centre, edge, bars, arrows } = SOUTH.beyond;
   const there = roadPaint(over, 0.03);
+  there.tag("south/beyond");
   const place = (p: Point) => fromSouth(south, p);
   there.line(centre.map(place), LINES.noPassing);
   there.line(edge.map(place), LINES.edge);
-  for (const bar of bars) there.line(bar.map(place), { width: 0.45 });
+  for (const bar of bars) there.line(bar.map(place), { width: 0.45 }, "bar");
   for (const { ways, from, to } of arrows) {
     const [a, b] = [place(from), place(to)];
     there.arrow(a, [b[0] - a[0], b[1] - a[1]], ways);
   }
-  southPaint.bar(at(SOUTH.stopLine, 1.2), at(SOUTH.stopLine, 8.9), 0.45);
-  southPaint.bar(at(SOUTH.northStop, -3.4), at(SOUTH.northStop, 1.3), 0.45);
+  southPaint.tag("south/stop");
+  for (const ends of [
+    [at(SOUTH.stopLine, 1.2), at(SOUTH.stopLine, 8.9)],
+    [at(SOUTH.northStop, -3.4), at(SOUTH.northStop, 1.3)],
+  ] as [Point, Point][])
+    if (!southPaint.claim(ends, 0.45)) southPaint.bar(...ends, 0.45);
+  paint.tag("south/ring-stop");
   // The ring crosses here and gives way: a stop line on each of its arms.
   let node = 0;
   ring.pts.forEach((p, i) => {
@@ -492,22 +530,26 @@ export function junctions(
       s = ring.side[i],
       // The left half for traffic heading to the node.
       left = k < 0 ? 1 : -1;
-    paint.bar(
+    const ends: [Point, Point] = [
       [p.x + s.x * 0.15 * left, p.z + s.z * 0.15 * left],
       [p.x + s.x * 3.3 * left, p.z + s.z * 3.3 * left],
-      LINES.stopLine.width,
-    );
+    ];
+    if (!paint.claim(ends, LINES.stopLine.width))
+      paint.bar(...ends, LINES.stopLine.width);
   }
   // Zebra, from kerb to kerb; the bars shorten at the south-east corner.
-  for (let w = -5.3; w <= 10.6; w += 0.9)
-    southPaint.bar(
+  for (let w = -5.3; w <= 10.6; w += 0.9) {
+    const ends: [Point, Point] = [
       at(SOUTH.crossing - 2.2, w),
       at(SOUTH.crossing + Math.min(2.2, (10.9 - w) * 1.6 - 2.2), w),
-      0.45,
-    );
+    ];
+    R.bar("south/zebra", ends, 0.45, WHITE);
+    southPaint.bar(...ends, 0.45);
+  }
 
   paint.out.push(...southPaint.out);
 
+  dashes.tag("south/edge");
   for (const stroke of snapLines(solid, 0.6)) dashes.line(stroke, LINES.edge);
   scene.add(
     new T.Mesh(
