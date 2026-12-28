@@ -34,7 +34,8 @@ function copy() {
     '{"version":1,"routes":[]}\n',
   );
   for (const name of ["public", "node_modules"])
-    symlinkSync(realpathSync(name), join(root, name));
+    // A junction on Windows: a plain directory link needs extra rights there.
+    symlinkSync(realpathSync(name), join(root, name), "junction");
   writeFileSync(join(root, ".gitignore"), "node_modules\npublic\n.vite\n");
   const env = { ...process.env };
   for (const k of Object.keys(env)) if (k.startsWith("GIT_")) delete env[k];
