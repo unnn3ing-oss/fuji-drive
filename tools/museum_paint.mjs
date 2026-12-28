@@ -1,13 +1,14 @@
-// Lays the outlines and hatching round the museum of art again from
-// tools/survey-traces/museum.json, and writes only those into
-// public/ring-survey.json. Needs no scan. Run it after survey_photo.py:
+// Lays the paint round the museum of art into the game's two sets of data,
+// from tools/survey-traces/museum-paint-traced.json (tools/museum_trace.py).
+// Needs no scan:
 //
 //   node tools/museum_paint.mjs
 //
-// survey_photo.py cut paint off where the drawn sides end, at whole points, so
-// that outlines stopped metres short of their hatching. Here a line is cut
-// exactly at that limit, and not at all where the interchange paves beyond it.
-// The hatching also stops at the gutter and short of the crossings.
+// Inside AREA that file is the only source: whatever else is there in
+// public/ring-survey.json and src/road-data/interchange.json is taken out.
+// Run it again after survey_photo.py or interchange.py. What lies on the
+// interchange's paving goes into its file, in map coordinates; the rest into
+// the road survey, in metres along and across.
 import { readFileSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 registerHooks({
@@ -15,102 +16,37 @@ registerHooks({
     next(/^\.{1,2}\/[a-z0-9/]+$/.test(name) ? name + ".ts" : name, context),
 });
 const { roadNetwork } = await import("../src/elevation.ts");
-const { onSurveyCurve, placeAt, sideNodes, lengthOf } =
-  await import("../src/survey.ts");
+const { onSurveyCurve, placeAt, lengthOf } = await import("../src/survey.ts");
 const { inPolygon } = await import("../src/network.ts");
 const read = (name) => JSON.parse(readFileSync(name));
-const FILE = "public/ring-survey.json";
-const world = read("public/world.json"),
-  book = read(FILE),
-  trace = read("tools/survey-traces/museum.json"),
-  museum = read("src/road-data/interchange.json");
+const FILE = "public/ring-survey.json",
+  OTHER = "src/road-data/interchange.json";
+const book = read(FILE),
+  museum = read(OTHER),
+  traced = read("tools/survey-traces/museum-paint-traced.json");
 const { ring } = roadNetwork(
-  world,
+  read("public/world.json"),
   read("public/profile.json"),
   book.stretches,
 );
 const { stretch } = ring.survey.runs[0],
-  data = book.stretches[0],
-  total = lengthOf(stretch);
-const EDGE = 10.4 - 0.25; // as survey_photo.py
-const GUTTER = 0.5;
+  total = lengthOf(stretch),
+  paint = book.stretches[0].paint;
+
+/** The ground whose paint comes from the trace and from nowhere else. */
+const AREA = read("tools/survey-traces/museum-paint.json").area;
+const within = ([x, z]) => inPolygon(x, z, AREA);
 const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
 const length = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
-
-// --- the strip the trace was read off, as tools/survey_strip.py lays it ------
-function strip() {
-  const [first, last] = [527, 578],
-    MARGIN = 45;
-  const p = world.road.slice(first - 6, last + 7),
-    dense = [];
-  for (let s = 1; s < p.length - 2; s++) {
-    const [p0, p1, p2, p3] = p.slice(s - 1, s + 3);
-    const [d0, d1, d2] = [
-      [p0, p1],
-      [p1, p2],
-      [p2, p3],
-    ].map(([a, b]) => ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.25);
-    const [t1, t2] = [0, 1].map((end) =>
-      [0, 1].map((k) =>
-        end
-          ? ((p2[k] - p1[k]) / d1 -
-              (p3[k] - p1[k]) / (d1 + d2) +
-              (p3[k] - p2[k]) / d2) *
-            d1
-          : ((p1[k] - p0[k]) / d0 -
-              (p2[k] - p0[k]) / (d0 + d1) +
-              (p2[k] - p1[k]) / d1) *
-            d1,
-      ),
-    );
-    for (let i = 0; i < 200; i++) {
-      const t = i / 200;
-      dense.push(
-        [0, 1].map(
-          (k) =>
-            p1[k] +
-            t1[k] * t +
-            (-3 * p1[k] + 3 * p2[k] - 2 * t1[k] - t2[k]) * t * t +
-            (2 * p1[k] - 2 * p2[k] + t1[k] + t2[k]) * t * t * t,
-        ),
-      );
-    }
-  }
-  dense.push(p.at(-2));
-  const run = [0];
-  for (let i = 1; i < dense.length; i++)
-    run.push(run[i - 1] + length(dense[i - 1], dense[i]));
-  const at = (v) => {
-    let best = 0;
-    dense.forEach((q, i) => {
-      if (length(q, world.road[v]) < length(dense[best], world.road[v]))
-        best = i;
-    });
-    return run[best];
-  };
-  const line = [];
-  for (let s = at(first) - MARGIN, i = 0; s < at(last) + MARGIN; s += 0.5) {
-    while (i < run.length - 2 && run[i + 1] < s) i++;
-    const t = Math.max(0, Math.min(1, (s - run[i]) / (run[i + 1] - run[i])));
-    line.push(mix(dense[i], dense[i + 1], t));
-  }
-  const normal = line.map((_, i) => {
-    const a = line[Math.max(0, i - 1)],
-      b = line[Math.min(line.length - 1, i + 1)];
-    const long = length(a, b);
-    return [(b[1] - a[1]) / long, -(b[0] - a[0]) / long];
+const dense = (points, step = 1) =>
+  points.flatMap((a, i) => {
+    if (!i) return [a];
+    const b = points[i - 1],
+      n = Math.max(1, Math.ceil(length(a, b) / step));
+    return Array.from({ length: n }, (_, k) => mix(b, a, (k + 1) / n));
   });
-  return ([s, w]) => {
-    const u = Math.max(0, Math.min((s + MARGIN) / 0.5, line.length - 1.001)),
-      i = Math.floor(u);
-    const q = mix(line[i], line[i + 1], u - i),
-      n = mix(normal[i], normal[i + 1], u - i);
-    return [q[0] + n[0] * w, q[1] + n[1] * w];
-  };
-}
-const toMap = strip();
 
-// --- the game's own frame ----------------------------------------------------
+// --- the survey's frame ------------------------------------------------------
 const map = ([s, w]) => {
   const { x, z } = onSurveyCurve(ring, placeAt(ring, stretch, s), w);
   return [x, z];
@@ -120,10 +56,10 @@ for (let s = 0; s <= total; s++) coarse.push([s, map([s, 0])]);
 /** [s, w] of a map place. */
 function station(q) {
   let [s] = coarse.reduce((a, b) =>
-    length(b[1], q) < length(a[1], q) ? b : a,
-  );
-  let w = 0;
-  for (let i = 0; i < 60; i++) {
+      length(b[1], q) < length(a[1], q) ? b : a,
+    ),
+    w = 0;
+  for (let i = 0; i < 80; i++) {
     const f = map([s, w]),
       ds = map([s + 0.05, w]),
       dw = map([s, w + 0.05]);
@@ -136,228 +72,194 @@ function station(q) {
     const det = a * d - b * c,
       x = q[0] - f[0],
       z = q[1] - f[1];
-    s += (0.7 * (x * d - b * z)) / det;
-    w += (0.7 * (a * z - c * x)) / det;
+    s += (0.6 * (x * d - b * z)) / det;
+    w += (0.6 * (a * z - c * x)) / det;
+    s = Math.max(0, Math.min(total, s));
   }
-  if (length(map([s, w]), q) > 0.05) throw new Error("no station for " + q);
-  return [s, w];
+  if (!(length(map([s, w]), q) < 0.03)) throw new Error("no station for " + q);
+  return [s, w].map((v) => Math.round(v * 1000) / 1000);
 }
+const round = (p) => p.map((v) => Math.round(v * 1000) / 1000);
 
-/** Whether paint may lie here: on the drawn sides, or on the interchange. */
-const paved = (p) =>
-  p[0] < total - 0.4 &&
-  (Math.abs(p[1]) < EDGE || inPolygon(...map(p), museum.outline));
-/** The run of a dense line that may be painted, cut exactly at its ends. */
-function cut(points) {
-  const from = points.findIndex(paved);
-  if (from < 0) return [];
-  const edge = (inside, outside) => {
-    for (let i = 0; i < 20; i++) {
-      const m = mix(inside, outside, 0.5);
-      if (paved(m)) inside = m;
-      else outside = m;
+// --- take the old paint out --------------------------------------------------
+const MINE = "museum"; // marks what this script wrote, to be laid anew
+/** The runs of a line that lie outside the area, given its place on the map. */
+function outside(points, at) {
+  if (!dense(points).some((p) => within(at(p)))) return [points];
+  const fine = dense(points, 0.1),
+    runs = [];
+  let run = [];
+  for (const p of fine) {
+    if (!within(at(p))) run.push(p);
+    else {
+      if (run.length) runs.push(run);
+      run = [];
     }
-    return inside;
-  };
-  let to = from;
-  while (to + 1 < points.length && paved(points[to + 1])) to++;
-  return [
-    ...(from ? [edge(points[from], points[from - 1])] : []),
-    ...points.slice(from, to + 1),
-    ...(to + 1 < points.length ? [edge(points[to], points[to + 1])] : []),
-  ];
-}
-/** Fewer points for the same line, and never more than 4 m apart. */
-function thin(p) {
-  if (p.length < 3) return p;
-  const a = p[0],
-    b = p.at(-1),
-    e = [b[0] - a[0], b[1] - a[1]];
-  let k = 0,
-    most = -1;
-  p.forEach((q, i) => {
-    const d =
-      Math.abs(e[0] * (q[1] - a[1]) - e[1] * (q[0] - a[0])) /
-      (Math.hypot(...e) || 1);
-    if (d > most) [most, k] = [d, i];
-  });
-  if (most < 0.02) {
-    if (length(a, b) <= 4) return [a, b];
-    k = p.length >> 1;
   }
-  return [...thin(p.slice(0, k + 1)).slice(0, -1), ...thin(p.slice(k))];
-}
-const round = (p) => p.map((v) => Math.round(v * 100) / 100);
-/** Points a metre apart along a traced polyline, its corners kept. */
-const dense = (points) =>
-  points.flatMap((a, i) => {
-    if (!i) return [a];
-    const b = points[i - 1],
-      n = Math.max(1, Math.ceil(length(a, b)));
-    return Array.from({ length: n }, (_, k) => mix(b, a, (k + 1) / n));
-  });
-function away([x, z], points) {
-  let best = Infinity;
-  for (let i = 1; i < points.length; i++) {
-    const [ax, az] = points[i - 1],
-      u = points[i][0] - ax,
-      v = points[i][1] - az;
-    const t = Math.max(
-      0,
-      Math.min(1, ((x - ax) * u + (z - az) * v) / (u * u + v * v || 1)),
-    );
-    best = Math.min(best, Math.hypot(x - ax - u * t, z - az - v * t));
-  }
-  return best;
-}
-
-// --- the outlines ------------------------------------------------------------
-const OUTLINES = [
-  "rampMergeRight",
-  "goreLeft",
-  "goreRight",
-  "loopLeft",
-  "loopIsland",
-  "r137NorthLeft",
-  "r137MedianLeft",
-];
-const lines = data.paint.lines;
-const changed = [];
-for (const name of OUTLINES) {
-  const q = trace.lines.find((l) => l.name === name);
-  const along = dense(q.points).map(toMap);
-  const share = lines.map((l) => {
-    const on = dense(l.points).map(map);
-    return on.filter((p) => away(p, along) < 0.5).length / on.length;
-  });
-  const i = share.indexOf(Math.max(...share));
-  if (share[i] < 0.6) throw new Error("no line for " + name);
-  const points = thin(cut(along.map(station))).map(round);
-  lines[i] = { ...lines[i], points };
-  changed.push(i);
-}
-// Two more end where the hatching of the crossing's corner does.
-const zebra = data.paint.zebras;
-const stripes = zebra
-  .filter((z) => z.id.startsWith("zebra"))
-  .flatMap((z) => z.bars.map((b) => ({ half: z.barM / 2, on: b.map(map) })));
-const clearOf = (p, half) =>
-  stripes.every((s) => away(p, s.on) > s.half + half);
-/** The longest part of a dense line that keeps off the crossings. */
-function offCrossings(points, half) {
-  let best = [],
-    run = [];
-  for (const p of points) {
-    if (clearOf(map(p), half)) run.push(p);
-    else run = [];
-    if (run.length > best.length) best = run;
-  }
-  return best;
-}
-const fineRun = (points) =>
-  points.flatMap((a, i) => {
-    if (!i) return [a];
-    const b = points[i - 1],
-      n = Math.max(1, Math.ceil(length(a, b) / 0.05));
-    return Array.from({ length: n }, (_, k) => mix(b, a, (k + 1) / n));
-  });
-lines.forEach((l, i) => {
-  if (!dense(l.points).some((p) => !clearOf(map(p), 0.1))) return;
-  const on = dense(l.points).map(map);
-  if (!on.some(([x, z]) => z > 125 && z < 145)) return; // the museum's crossing
-  const points = thin(offCrossings(fineRun(l.points), 0.1)).map(round);
-  lines[i] = { ...l, points };
-  changed.push(i);
-});
-
-// --- hatching, from one border towards the other ------------------------------
-function bars(q) {
-  const along = q.dir.map((v) => v / Math.hypot(...q.dir));
-  const u = [0];
-  for (let i = 1; i < q.from.length; i++)
-    u.push(u[i - 1] + length(q.from[i - 1], q.from[i]));
-  const out = [];
-  for (let d = q.start ?? 0.6; d < u.at(-1); d += q.pitchM) {
-    const i = Math.max(
-      1,
-      u.findIndex((v) => v >= d),
-    );
-    const p = mix(q.from[i - 1], q.from[i], (d - u[i - 1]) / (u[i] - u[i - 1]));
-    let best;
-    for (let j = 1; j < q.to.length; j++) {
-      const m = q.to[j - 1],
-        e = [q.to[j][0] - m[0], q.to[j][1] - m[1]],
-        det = along[0] * -e[1] + along[1] * e[0];
-      if (Math.abs(det) < 1e-9) continue;
-      const t = ((m[0] - p[0]) * -e[1] + (m[1] - p[1]) * e[0]) / det,
-        v = (along[0] * (m[1] - p[1]) - along[1] * (m[0] - p[0])) / det;
-      if (t > 0.15 && v >= 0 && v <= 1 && (best === undefined || t < best))
-        best = t;
-    }
-    if (best === undefined) continue;
-    const bar = cut(
-      Array.from({ length: 41 }, (_, k) =>
-        station(
-          toMap([
-            p[0] + (along[0] * best * k) / 40,
-            p[1] + (along[1] * best * k) / 40,
-          ]),
-        ),
-      ),
-    );
-    if (bar.length > 1) out.push([bar[0], bar.at(-1)]);
-  }
-  return out;
-}
-const long = ([a, b]) => length(map(a), map(b));
-const middle = ([a, b]) => map(mix(a, b, 0.5));
-// Where the interchange's own hatching takes over, the survey's stops.
-const theirs = museum.paint.lines
-  .filter((l) => l.widthM >= 0.3)
-  .map((l) => l.points);
-for (const [id, clear] of [
-  ["hatch-gore", 0.9],
-  ["hatch-r137", 1.3],
-  ["chevron-merge-b", 0.9],
-]) {
-  const i = zebra.findIndex((z) => z.id === id);
-  zebra[i] = {
-    ...zebra[i],
-    bars: bars(trace.hatches.find((h) => h.id === id))
-      .filter(
-        (b) =>
-          (id.startsWith("chevron") || long(b) >= 0.5) &&
-          theirs.every((t) => away(middle(b), t) > clear),
-      )
-      .map((b) => b.map(round)),
-  };
-}
-
-// Beside the kerb and at the crossings.
-const drawn = lines.map((l) => dense(l.points).map(map));
-for (const id of [
-  "hatch-south-left",
-  "hatch-north-left",
-  "hatch-north-right",
-]) {
-  const i = zebra.findIndex((z) => z.id === id);
-  const half = zebra[i].barM / 2;
-  const kept = zebra[i].bars.flatMap((bar) => {
-    let points = fineRun(bar).filter(([s, w]) => {
-      const side = w > 0 ? "left" : "right";
-      const foot = sideNodes(ring, placeAt(ring, stretch, s), side).foot[0];
-      return Math.abs(w) <= Math.abs(foot) - GUTTER + 0.01;
+  if (run.length) runs.push(run);
+  return runs
+    .filter((r) => r.length > 5)
+    .map((r) => {
+      // The line's own points, with the cut ends.
+      const a = fine.indexOf(r[0]),
+        b = fine.indexOf(r.at(-1));
+      const kept = points.filter((p) => {
+        const i = fine.findIndex((q) => length(p, q) < 1e-9);
+        return i > a && i < b;
+      });
+      return [r[0], ...kept, r.at(-1)].map(round);
     });
-    points = offCrossings(points, half);
-    if (points.length < 2) return [];
-    const out = [points[0], points.at(-1)].map(round);
-    const touches = out.some((p) => drawn.some((l) => away(map(p), l) <= 0.33));
-    return long(out) >= 0.5 && touches ? [out] : [];
-  });
-  zebra[i] = { ...zebra[i], bars: kept };
+}
+const middle = (points, at) => at(points[Math.floor((points.length - 1) / 2)]);
+const gone = (points, at) =>
+  within(
+    points.length === 2
+      ? mix(at(points[0]), at(points[1]), 0.5)
+      : middle(points, at),
+  );
+
+for (const key of ["lines", "arrows"]) {
+  paint[key] = paint[key].filter((l) => l.from !== MINE);
+  museum.paint[key] = museum.paint[key].filter((l) => l.from !== MINE);
+}
+paint.zebras = paint.zebras.filter((z) => !z.id.startsWith("museum-"));
+paint.lines = paint.lines.flatMap((l) =>
+  outside(l.points, map).map((points) => ({ ...l, points })),
+);
+if (paint.curve.length && paint.curve.some((p) => within(map(p))))
+  paint.curve = outside(paint.curve, map)[0] ?? [];
+for (const key of ["hatch", "marks"])
+  paint[key] = paint[key].filter((shape) => !shape.some((p) => within(map(p))));
+paint.zebras = paint.zebras
+  .map((z) => ({ ...z, bars: z.bars.filter((b) => !gone(b, map)) }))
+  .filter((z) => z.bars.length);
+paint.arrows = paint.arrows.filter((a) => !within(map(a.at)));
+paint.stopLines = paint.stopLines.filter((l) => !gone(l, map));
+paint.diamonds = paint.diamonds.filter((p) => !within(map(p)));
+for (const key of ["centre", "blue", "left", "right"])
+  for (const [a, b] of paint[key])
+    for (let s = Math.max(0, a); s <= Math.min(total, b); s += 1)
+      if (within(map([s, 0]))) throw new Error(`a ${key} span in the area`);
+
+const flat = (p) => p;
+const theirs = {
+  lines: museum.paint.lines.flatMap((l) =>
+    outside(l.points, flat).map((points) => ({ ...l, points })),
+  ),
+  arrows: museum.paint.arrows.filter((a) => !within(a.at)),
+};
+
+// --- lay the traced paint ----------------------------------------------------
+/** Metres from a place to the area's edge. */
+const fromEdge = (p) =>
+  Math.min(
+    ...AREA.map((a, i) => {
+      const b = AREA[(i + 1) % AREA.length],
+        u = b[0] - a[0],
+        v = b[1] - a[1];
+      const t = Math.max(
+        0,
+        Math.min(1, ((p[0] - a[0]) * u + (p[1] - a[1]) * v) / (u * u + v * v)),
+      );
+      return Math.hypot(p[0] - a[0] - u * t, p[1] - a[1] - v * t);
+    }),
+  );
+// Where paint that stays was cut off.
+const ends = [
+  ...paint.lines.flatMap((l) => [l.points[0], l.points.at(-1)].map(map)),
+  ...theirs.lines.flatMap((l) => [l.points[0], l.points.at(-1)]),
+].filter((p) => fromEdge(p) < 0.3);
+/** Whether the interchange paves a place. */
+const theirGround = ([x, z]) => inPolygon(x, z, museum.outline);
+/** Onto the paint that stays, where a new line meets its cut end. */
+function joined(points) {
+  for (const i of [0, points.length - 1]) {
+    const end = ends.find((e) => length(e, points[i]) < 1.2);
+    if (!end) continue;
+    const from = points[i],
+      d = [end[0] - from[0], end[1] - from[1]];
+    let run = 0,
+      last = from;
+    points = [...points];
+    const order = points.map((_, k) => (i ? points.length - 1 - k : k));
+    for (const k of order) {
+      const p = points[k];
+      run += length(last, p);
+      last = p;
+      const t = Math.max(0, 1 - run / 6);
+      points[k] = [p[0] + d[0] * t, p[1] + d[1] * t];
+    }
+  }
+  return points;
+}
+/** A line cut where it passes onto or off the interchange's paving. */
+function parts(points) {
+  const fine = dense(points, 0.75);
+  const side = fine.map(theirGround);
+  // No scraps: a short visit stays with its neighbours.
+  for (let i = 1; i < side.length; i++)
+    if (side[i] !== side[i - 1]) {
+      let j = i;
+      while (j < side.length && side[j] === side[i]) j++;
+      if (j - i < 5 && j < side.length) side.fill(side[i - 1], i, j);
+    }
+  const out = [];
+  let from = 0;
+  for (let i = 1; i <= side.length; i++)
+    if (i === side.length || side[i] !== side[from]) {
+      // Each part begins where the one before it ends: no gap between them.
+      out.push({
+        theirs: side[from],
+        points: fine.slice(Math.max(0, from - 1), i),
+      });
+      from = i;
+    }
+  return out.filter((p) => p.points.length > 1);
+}
+// The tunnel paints its own from its mouth on.
+const bore = read("src/road-data/oisaka.json");
+const past = ([x, z]) =>
+  (x - bore.origin[0]) * bore.direction[0] +
+  (z - bore.origin[1]) * bore.direction[1] -
+  bore.bore[0];
+function mouth(points) {
+  const i = points.findIndex((p) => past(p) > 0);
+  if (i < 0) return points;
+  if (!i) return [];
+  const a = points[i - 1],
+    cut = mix(a, points[i], -past(a) / (past(points[i]) - past(a)));
+  return [...points.slice(0, i), cut];
+}
+for (const { widthM, points, dash } of traced.lines)
+  for (const part of parts(mouth(dash ? points : joined(points)))) {
+    if (part.theirs)
+      theirs.lines.push({ widthM, points: part.points.map(round), from: MINE });
+    else
+      paint.lines.push({
+        widthM,
+        points: part.points.map(station),
+        from: MINE,
+      });
+  }
+const zebras = new Map();
+for (const { zone, widthM, points } of traced.bars) {
+  if (points.every(theirGround)) {
+    theirs.lines.push({ widthM, points: points.map(round), from: MINE });
+    continue;
+  }
+  const id = "museum-" + zone;
+  if (!zebras.has(id)) zebras.set(id, { id, barM: widthM, bars: [] });
+  zebras.get(id).bars.push(dense(points, 0.5).map(station));
+}
+paint.zebras = [...paint.zebras, ...zebras.values()];
+for (const { at, to, ways } of traced.arrows) {
+  if (theirGround(at) && theirGround(to))
+    theirs.arrows.push({ at, to, from: MINE });
+  else
+    paint.arrows.push({ at: station(at), to: station(to), ways, from: MINE });
 }
 
-// --- written in place, the rest of the file byte for byte ---------------------
+// --- written in place, the rest of the survey byte for byte ------------------
 /** As Python writes it: whole numbers keep their ".0". */
 const python = (v) =>
   Array.isArray(v)
@@ -380,21 +282,33 @@ function array(text, at) {
   }
 }
 let text = readFileSync(FILE, "utf8");
-const splice = ([a, b], value) => {
-  const out = python(value).replaceAll("],[", "],\n[");
-  const same = JSON.stringify(JSON.parse(text.slice(a, b)));
-  if (same !== JSON.stringify(value))
-    text = text.slice(0, a) + out + text.slice(b);
-};
-for (const z of zebra) {
-  const at = text.indexOf(`"id":${JSON.stringify(z.id)}`);
-  splice(array(text, text.indexOf('"bars":', at) + 7), z.bars);
+const start = text.indexOf('"paint":');
+for (const key of [
+  "hatch",
+  "zebras",
+  "stopLines",
+  "diamonds",
+  "marks",
+  "lines",
+  "arrows",
+  "curve",
+]) {
+  const found = text.indexOf(`"${key}":[`, start);
+  const [a, b] = array(text, found + key.length + 3);
+  if (
+    JSON.stringify(JSON.parse(text.slice(a, b))) !== JSON.stringify(paint[key])
+  )
+    text =
+      text.slice(0, a) +
+      python(paint[key]).replaceAll("],[", "],\n[") +
+      text.slice(b);
 }
-const paint = text.indexOf('"paint":');
-for (const i of [...new Set(changed)]) {
-  let at = text.indexOf('"lines":', paint);
-  for (let k = 0; k <= i; k++) at = text.indexOf('"points":', at + 1);
-  splice(array(text, at + 9), lines[i].points);
-}
+JSON.parse(text);
 writeFileSync(FILE, text);
-console.log("laid", new Set(changed).size, "lines");
+museum.paint = theirs;
+writeFileSync(OTHER, JSON.stringify(museum) + "\n");
+console.log({
+  survey: { lines: paint.lines.length, zebras: paint.zebras.length },
+  interchange: { lines: theirs.lines.length, arrows: theirs.arrows.length },
+  joins: ends.length,
+});

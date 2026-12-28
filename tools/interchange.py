@@ -6,12 +6,15 @@ Usage: python3 -I tools/interchange.py <scan.las or cloud.npy>...
 
 --paint lays only the paint again from the trace, which needs no scan.
 
+Round the museum the paint is not from this trace: tools/museum_paint.mjs lays
+it from the scan, and is run at the end of either way.
+
 Reads tools/survey-traces/interchange.json. A .npy holds x, z (map metres) and
 altitude in its first three columns. The result is in map coordinates, heights
 in the game's units, so it can be edited as it is. The scans stay out of
 version control.
 """
-import json, pathlib, sys
+import json, pathlib, subprocess, sys
 import numpy as np
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -200,3 +203,4 @@ def repaint():
 
 
 repaint() if sys.argv[1:] == ["--paint"] else main()
+subprocess.run(["node", "tools/museum_paint.mjs"], cwd=ROOT, check=True)

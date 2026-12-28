@@ -89,6 +89,7 @@ CHROMIUM="$(node -p "require('playwright').chromium.executablePath()")" URL=http
 - 北端路口與國道 137 號的標線在 `src/road-data/north-paint.json`（使用者自行修改，不要代改），由 paintdraw.ts 繪製。`?edit` 是俯視標線編輯器，`?editor=roads` 是道路錨點編輯器；「存檔＋本機 commit」只在 dev server 可用。道路實測路段內，檔案的線讓位給實測標線，文字隨改線後的道路平移（northpaint.ts 的 `roadPaintData`），檔案本身不動。
 - 標線編輯器可在全地圖新增標線。帶 `added` 的物件是新畫的：由 addedpaint.ts 另成一層（高度取追坂隧道、交流道、路口、道路、地面），道路實測不移動也不裁切它，check-paint 等不檢查它。帶 `curve` 的線由錨點取樣出 points，用 paintpen.ts 接上 anchor/controller.ts 編輯，復原只用 P.history。改這些後跑 check-editor、check-added。
 - 河口湖美術館旁的国道 137 支道與小迴圈（src/interchange.ts，tools/interchange.py）和追坂隧道（src/oisaka.ts、oisakadraw.ts，tools/oisaka.py）依車載掃描建置，尺寸與未見部分為估計。AI 車流不走這些道路；例外是 v0.5.13 的 137 下穿匝道（src/rampway.ts），v0.5.15 起南向 AI 車走它（src/airoutes.ts 的 `ramp21`，舊 21 S 彎實際只供北向）。環線在美術館彎道改線，樹木、電桿、標誌仍依原編號放置（`ring.beat`）；ground.ts 的 `REJUDGED` 是配合改線的手列清單，改地形或道路後要重查。
+- 美術館一帶（tools/survey-traces/museum-paint.json 的 `area` 內）的標線只有一個來源：該檔的引導點經 `python3 -I tools/museum_trace.py <08LE7681.las>` 貼到掃描的白線並平滑，再由 `node tools/museum_paint.mjs` 寫進 ring-survey.json 與 interchange.json（帶 `from: "museum"`）。不要手改這些項目；改引導點後兩支依序重跑，再跑 check-museum-paint（平順、不中斷、貼合掃描）。樹蔭下看不到的段落是推定（museum-paint-traced.json 的 `unseenShare`）。
 - 道路錨點編輯器的委託書與 M4、M5 驗收依據：[規格](docs/superpowers/specs/2026-12-26-road-anchor-editor-spec.md)。
 - 車子放回規則在 src/reset.ts，由 car.ts 與測試共用。
 - 新增檢查：check-interchange、check-oisaka、check-offroad（駛離道路後只倒車也要能脫困；長掃描可傳環線起訖點與間隔）、check-editor、check-anchor、check-commit、check-overpaint。

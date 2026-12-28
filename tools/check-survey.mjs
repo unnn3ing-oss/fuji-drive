@@ -633,7 +633,24 @@ for (const { s, at, left, kerbs, shrubs, open, base, cm } of scan.sections) {
 // The same where only the airborne scan and the aerial photo show the road
 // (tools/survey_sections_air.py). Its points lie further apart and scatter more.
 const air = read("tools/survey-traces/museum-sections.json");
-const line = overhead(soup(surveyPaint(ring).paint));
+const stroke = overhead(soup(surveyPaint(ring).paint));
+// Where the road by the museum was rebuilt, the paint on its paving is kept in
+// src/road-data/interchange.json.
+const beside = read("src/road-data/interchange.json").paint.lines;
+const onBeside = ([x, z]) =>
+  beside.some(({ points, widthM }) =>
+    points.slice(1).some(([bx, bz], i) => {
+      const [ax, az] = points[i],
+        u = bx - ax,
+        v = bz - az;
+      const t = Math.max(
+        0,
+        Math.min(1, ((x - ax) * u + (z - az) * v) / (u * u + v * v || 1)),
+      );
+      return Math.hypot(x - ax - u * t, z - az - v * t) <= widthM / 2;
+    }),
+  );
+const line = (x, z) => stroke(x, z) ?? (onBeside([x, z]) ? 0 : undefined);
 Object.assign(against, { airLevel: 0, airShape: 0, airLine: 0 });
 const offsets = [];
 for (const { s, at, left, lines, base, cm } of air.sections) {
