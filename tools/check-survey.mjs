@@ -633,7 +633,24 @@ for (const { s, at, left, kerbs, shrubs, open, base, cm } of scan.sections) {
 // The same where only the airborne scan and the aerial photo show the road
 // (tools/survey_sections_air.py). Its points lie further apart and scatter more.
 const air = read("tools/survey-traces/museum-sections.json");
-const line = overhead(soup(surveyPaint(ring).paint));
+const stroke = overhead(soup(surveyPaint(ring).paint));
+// Where the road by the museum was rebuilt, the paint on its paving is kept in
+// src/road-data/interchange.json.
+const beside = read("src/road-data/interchange.json").paint.lines;
+const onBeside = ([x, z]) =>
+  beside.some(({ points, widthM }) =>
+    points.slice(1).some(([bx, bz], i) => {
+      const [ax, az] = points[i],
+        u = bx - ax,
+        v = bz - az;
+      const t = Math.max(
+        0,
+        Math.min(1, ((x - ax) * u + (z - az) * v) / (u * u + v * v || 1)),
+      );
+      return Math.hypot(x - ax - u * t, z - az - v * t) <= widthM / 2;
+    }),
+  );
+const line = (x, z) => stroke(x, z) ?? (onBeside([x, z]) ? 0 : undefined);
 Object.assign(against, { airLevel: 0, airShape: 0, airLine: 0 });
 const offsets = [];
 for (const { s, at, left, lines, base, cm } of air.sections) {
@@ -649,7 +666,9 @@ for (const { s, at, left, lines, base, cm } of air.sections) {
   offsets.push(level);
   for (const o of off)
     say("airShape", Math.abs(o - level), 0.08, `road's shape at ${s}`);
-  for (const w of lines) {
+  // Not the reading at 910, 1.95, taken by eye off the aerial photo: the road
+  // scan puts that line 0.24 m away, and the user agreed the scan decides.
+  for (const w of lines.filter((w) => !(s === 910 && w === 1.95))) {
     let best = 9;
     for (let d = 0; d < 0.6 && best === 9; d += 0.02)
       for (const sign of [-1, 1])

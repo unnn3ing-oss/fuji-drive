@@ -22,6 +22,7 @@ import { vehicle } from "./car";
 import type { ModelId } from "./vehicles";
 import { eye } from "./cockpit";
 import { db, download, album } from "./photo";
+import { readDraft as readRoutes } from "./airoutesdata";
 import { DRAFT, clearDraft, readDraft } from "./paintdata";
 import { buildPaint } from "./paintdraw";
 import { usePaint } from "./northpaint";
@@ -59,11 +60,32 @@ function useDraft() {
     if (e.key === DRAFT) show("標線暫存已變更，重新整理後套用");
   });
 }
+/** Says on screen whose AI routes are being driven. */
+function routeNotice(
+  draft: ReturnType<typeof readRoutes>,
+  problems: { id: string }[],
+) {
+  const note = document.createElement("div");
+  note.id = "ai-draft";
+  note.innerHTML = `<span></span><a href="?editor=ai">AI 路線編輯器</a>`;
+  const left = new Set(problems.map((p) => p.id)).size;
+  note.querySelector("span")!.textContent = draft.data
+    ? left
+      ? `AI 路線草稿：${left} 段衝突或未通過檢查，未套用`
+      : "使用本機 AI 路線草稿（僅此裝置）"
+    : draft.broken
+      ? "AI 路線草稿無法讀取，改用專案檔"
+      : "沒有 AI 路線草稿，使用專案檔";
+  document.body.append(note);
+}
 async function start() {
-  if (param.has("underpass")) return (await import("./underpassview")).previewBox();
+  if (param.has("underpass"))
+    return (await import("./underpassview")).previewBox();
   // The road anchor editor: its own page, with none of the game's controls.
   if (param.get("editor") === "roads")
     return (await import("./anchor/mode")).run();
+  // The AI route editor, the third tab of the editor page.
+  if (param.get("editor") === "ai") return (await import("./aieditor")).run();
   // The road marking editor, fetched only when asked for.
   if (param.has("edit")) return (await import("./editor")).run();
   useDraft();
@@ -132,12 +154,19 @@ async function start() {
   await stage(0.9, "配置車流…");
   const lamps = new LampField();
   scene.add(lamps);
+  // The routes of the project, or for a test drive the editor's draft.
+  const drafted =
+    param.get("airoutes") === "draft"
+      ? readRoutes({ getItem: (k) => localStorage.getItem(k) })
+      : undefined;
   const traffic = installTraffic(
     scene,
     road,
     road.closest(vec(-384, 0, -321)),
     lamps,
+    drafted?.data?.routes,
   );
+  if (drafted) routeNotice(drafted, traffic.flow.problems);
   road.flow = traffic.flow;
   const picker = $("#car") as HTMLSelectElement;
   let chosen = param.get("car");

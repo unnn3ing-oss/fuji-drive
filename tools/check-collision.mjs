@@ -4,7 +4,12 @@ import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import R from "@dimforge/rapier3d-compat";
-import { CatmullRomCurve3, Triangle, Vector3 } from "three/webgpu";
+import {
+  CatmullRomCurve3,
+  Triangle,
+  Vector3,
+  MeshBasicMaterial,
+} from "three/webgpu";
 // The sources import each other without extensions, as the bundler allows.
 registerHooks({
   resolve: (name, context, next) =>
@@ -80,6 +85,10 @@ drawn(roadPavement(ring));
 drawn(roadPavement(bridge));
 for (const link of links) drawn(roadPavement(link), -0.003);
 slabs.forEach((s) => drawn(s));
+// The ramp under Route 137, which one lane of cars takes.
+const { buildRamp, withRamp } = await import("../src/rampway.ts");
+const rampFloor = buildRamp(new MeshBasicMaterial()).floor;
+drawn(rampFloor);
 /** Height of the highest drawn road over a place, near the height `y`. */
 function visible(x, z, y) {
   let top;
@@ -107,6 +116,10 @@ const colliders = [
     [bridge],
   ),
   deckCollider(bridge),
+  withRamp(
+    { vertices: new Float32Array(), triangles: new Uint32Array() },
+    rampFloor,
+  ),
 ];
 function ground() {
   const world = new R.World({ x: 0, y: -9.81, z: 0 });
@@ -333,7 +346,28 @@ const L = flow.lanes;
 const into = (lane, points) => lane.pts.slice(-points);
 const from = (lane, points) => lane.pts.slice(0, points);
 const N = centers[0];
+// The old road past the museum: the AI no longer takes it southbound, the
+// player still may.
+const { sampleLane } = await import("../src/traffic.ts");
+const ringAt = (x, z) =>
+  ring.pts.reduce(
+    (b, q, i) =>
+      Math.hypot(q.x - x, q.z - z) <
+      Math.hypot(ring.pts[b].x - x, ring.pts[b].z - z)
+        ? i
+        : b,
+    0,
+  );
+const oldFrom = ringAt(1990.5, 146.5),
+  oldTo = ringAt(1832, 354);
+const oldRoad = Array.from(
+  { length: oldTo - oldFrom + 1 },
+  (_, k) =>
+    sampleLane(ring, oldFrom + k, 1, undefined, ring.sections && "forward").pos,
+);
+assert(oldRoad.length > 80, "old road southbound: " + oldRoad.length);
 const routes = {
+  "old road southbound past the museum": oldRoad,
   "ring south onto bridge": route(
     into(L.inF, 30),
     L.onF.pts,
@@ -365,9 +399,11 @@ const routes = {
   ),
   "ring southbound bypass": route(into(L.throughF, 40), from(L.ringF, 40)),
   // Where Route 137 parts into two lanes south-west, at the survey's end.
-  "ring south to the bridge lane": route(into(L.ringF, 30), from(L.inF, 45)),
+  // From where the ramp's lane is back on the ring's paving; the interchange
+  // under the rest is not built here (check-ramp holds that lane to it).
+  "ring south to the bridge lane": route(into(L.ramp21, 12), from(L.inF, 45)),
   "ring south to the bypass lane": route(
-    into(L.ringF, 30),
+    into(L.ramp21, 12),
     from(L.throughF, 45),
   ),
   // Through the surveyed stretches in both lanes, joins included.

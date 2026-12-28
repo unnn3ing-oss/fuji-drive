@@ -2,6 +2,7 @@
 // north-east arm seen from straight above, north up. Loaded only when asked
 // for. It draws with the game's own paint geometry (paintdraw.ts).
 import "./editor.css";
+import { editorTabs } from "./editortabs";
 import * as P from "./paintdata";
 import { PaintPen } from "./paintpen";
 import type { Tool as PenTool } from "./anchor/controller";
@@ -135,7 +136,6 @@ export async function run() {
         (p, i) => `<option value="${i}">${p.name}</option>`,
       ).join("")}
     </select>
-    <a href="?editor=roads">道路錨點</a>
     <a href="./">回到遊戲</a>
   </header>
   <canvas id="ed-map"></canvas>
@@ -176,6 +176,7 @@ export async function run() {
   </aside>
   <div id="ed-hint"></div>
 </div>`;
+  editorTabs("paint");
   const $ = <T extends HTMLElement = HTMLInputElement>(id: string) =>
     document.getElementById(id) as unknown as T;
   const canvas = $<HTMLCanvasElement>("ed-map"),
@@ -336,9 +337,7 @@ export async function run() {
     ground ??= background.map(({ fill, outlines }) => {
       const path = new Path2D();
       for (const o of outlines) {
-        o.forEach(([x, z], i) =>
-          i ? path.lineTo(x, z) : path.moveTo(x, z),
-        );
+        o.forEach(([x, z], i) => (i ? path.lineTo(x, z) : path.moveTo(x, z)));
         path.closePath();
       }
       return [fill, path] as [string, Path2D];
@@ -522,13 +521,13 @@ export async function run() {
                 ? "點一下放尖角，按住拖出把手；點起點閉合；Enter 結束"
                 : "拖錨點或把手；Shift 加選；Esc 清除")
             : tool === "align"
-            ? [
-                "點底圖上的特徵點 A",
-                "點地圖上 A 應在的位置",
-                "點底圖上的特徵點 B",
-                "點地圖上 B 應在的位置",
-              ][aligning.length]
-            : "";
+              ? [
+                  "點底圖上的特徵點 A",
+                  "點地圖上 A 應在的位置",
+                  "點底圖上的特徵點 B",
+                  "點地圖上 B 應在的位置",
+                ][aligning.length]
+              : "";
   }
   /** After any change of what is shown. */
   function refresh() {
@@ -598,9 +597,7 @@ export async function run() {
     if (next !== history.now) {
       try {
         P.validate(next);
-        history = repeat
-          ? { ...history, now: next }
-          : P.commit(history, next);
+        history = repeat ? { ...history, now: next } : P.commit(history, next);
         pen.taken(next);
         check();
       } catch (e: any) {

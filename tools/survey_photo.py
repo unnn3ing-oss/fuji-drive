@@ -8,8 +8,11 @@ without a join. The strip comes from tools/survey_strip.py with --lp and
 aerial photo elsewhere, within 0.35 m of the hand trace. Heights are those of
 the scan, or of the airborne scan's ground points less their usual difference
 (`lpBiasM`). See survey_trace.py for the frame of the result.
+
+Round the museum the paint is not this trace's: tools/museum_paint.mjs lays it
+from the scan, and is run at the end when the output is public/ring-survey.json.
 """
-import json, sys, warnings
+import json, pathlib, subprocess, sys, warnings
 
 import numpy as np
 from scipy.ndimage import gaussian_filter, median_filter
@@ -382,9 +385,21 @@ def thin(p, most=0.02):
 
 
 def clipped(p):
-    """The part of a polyline inside the drawn sides."""
-    q = p[(abs(p[:, 1]) < FAR - 0.25) & (p[:, 0] < TOTAL - 0.4)]
-    return q if len(q) > 1 else None
+    """The part of a polyline inside the drawn sides, cut at their limit and
+    not at the last whole point inside it."""
+    # How far inside each limit a point is; negative outside.
+    room = np.stack([FAR - 0.25 - p[:, 1], FAR - 0.25 + p[:, 1], TOTAL - 0.4 - p[:, 0]], 1)
+    out = []
+    for i, q in enumerate(p):
+        if (room[i] > 0).all():
+            out.append(q)
+        if i + 1 == len(p):
+            break
+        # Where the segment crosses a limit while within the others.
+        for t in sorted(a / (a - b) for a, b in zip(room[i], room[i + 1]) if (a > 0) != (b > 0)):
+            if (room[i] + (room[i + 1] - room[i]) * t > -1e-9).all():
+                out.append(q + (p[i + 1] - q) * t)
+    return np.array(out) if len(out) > 1 else None
 
 
 def soften(p, sigma=2.5):
@@ -517,3 +532,6 @@ book["stretches"] = [t for t in book["stretches"] if t is not base] + [data]
 text = json.dumps(book, ensure_ascii=False, separators=(",", ":"))
 open(out, "w").write(text.replace("],[", "],\n[").replace('"stretches"', '\n"stretches"') + "\n")
 print(json.dumps({"total": TOTAL, "heights": pieces[-1]["seen"]["heights"], "residual": round(float(np.median(levels[:, 3])), 3), "lines": sources, "sides": seen_share}, ensure_ascii=False))
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+if pathlib.Path(sys.argv[3]).resolve() == ROOT / "public/ring-survey.json":
+    subprocess.run(["node", "tools/museum_paint.mjs"], cwd=ROOT, check=True)

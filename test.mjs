@@ -4,6 +4,7 @@ import { sweep } from "./tools/sweep.mjs";
 import { editorTest } from "./tools/editor-ui.mjs";
 import { anchorTest } from "./tools/anchor-ui.mjs";
 import { commitTest } from "./tools/commit-ui.mjs";
+import { airoutesTest } from "./tools/airoutes-ui.mjs";
 import { beamOnWall, lampsInLoop, signsInBeam } from "./tools/night.mjs";
 const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM || "/usr/bin/chromium",
@@ -560,7 +561,7 @@ try {
     const loop = await page.evaluate(lampsInLoop);
     console.log("lamps in the loop", JSON.stringify(loop));
     assert.deepEqual(loop.wrong, []);
-    assert.match(await page.locator("header").innerText(), /v0\.5\.14/);
+    assert.match(await page.locator("header").innerText(), /v0\.5\.15/);
     await page.screenshot({ path: "/tmp/drive.png" });
     assert.equal(await page.locator("#car option").count(), 4);
     await page.locator("#level").fill("24");
@@ -790,6 +791,7 @@ try {
     await editorTest(browser, process.env.URL || "http://localhost:5173/");
     await anchorTest(browser, process.env.URL || "http://localhost:5173/");
     await commitTest(browser, process.env.URL || "http://localhost:5173/");
+    await airoutesTest(browser, process.env.URL || "http://localhost:5173/");
   }
   assert.deepEqual(errors, []);
 } finally {

@@ -1,8 +1,8 @@
-// "存檔加本機 commit" from either editor, under the dev server only: it is
+// "存檔加本機 commit" from any of the editors, under the dev server only: it is
 // loaded behind import.meta.env.DEV, so the built game holds none of it.
 const headers = { "x-fuji-editor": "1", "content-type": "application/json" };
 
-export type Kind = "paint" | "anchors";
+export type Kind = "paint" | "anchors" | "routes";
 export type Result = { saved: boolean; committed: boolean; message: string };
 
 async function ask(route: string, body?: unknown) {

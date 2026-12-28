@@ -272,3 +272,62 @@
 #ed.roads #rd-value {
   width: 80px;
 }
+/* The tabs that join the editors into one page, above each of them. */
+#ed-tabs {
+  position: fixed;
+  inset: 0 0 auto 0;
+  z-index: 3;
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  box-sizing: border-box;
+  height: 34px;
+  padding: 0 12px;
+  background: #0a1824;
+  border-bottom: 1px solid #ffffff30;
+  font: 14px system-ui;
+}
+#ed-tabs a {
+  padding: 5px 18px;
+  color: #c5d6e4;
+  text-decoration: none;
+  border-radius: 8px 8px 0 0;
+  background: #132b3f;
+}
+#ed-tabs a[aria-current="page"] {
+  color: white;
+  background: #2c7fb8;
+}
+body.has-tabs #ed {
+  top: 34px;
+}
+/* The AI route editor. */
+#ed.ai {
+  user-select: none;
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr) 300px;
+}
+#ed.ai canvas:focus {
+  outline: none;
+}
+#ed.ai aside select {
+  max-width: 100%;
+}
+#ed.ai #ai-routes li {
+  margin-bottom: 8px;
+}
+#ed.ai #ai-routes li button {
+  width: auto;
+  margin-right: 4px;
+  color: white;
+  border-color: #ffffff30;
+}
+#ed.ai .bad {
+  color: #ff9a9a;
+}
+#ed.ai a.drive {
+  margin-left: 0;
+  font-weight: bold;
+}
+#ai-clock {
+  font-variant-numeric: tabular-nums;
+}

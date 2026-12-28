@@ -67,7 +67,7 @@ CHROMIUM="$(node -p "require('playwright').chromium.executablePath()")" URL=http
 | tools/check-survey.mjs、tools/survey_sections.py | 改測量路段後必跑（已含在 npm test）。除了比對追描資料，也比對直接從點雲讀出的 30 個橫斷面（tools/survey-traces/old-r21-sections.json），可抓出追描錯誤。新增路段時要另外補橫斷面。原始點雲不進版控。資料檔目前打包進主程式（340 m 約 60 kB），擴到更多路段前要改成另外載入。 |
 | src/tunnels.ts | 隧道洞口座標。tools/elevation.py 有同一份清單，需同步修改。 |
 | src/network.ts、src/junction.ts、tools/network.py | 橋面標高、道路查詢與重置容許值、路口鋪面與導流線。network.py 只改寫 world.json 兩端路口，需傳入 OSM 區塊目錄。 |
-| src/bridge.ts、src/traffic.ts | 升高橋面、橋墩、護欄、號誌與雙向環湖車流。車流走車道圖（traffic.ts），兩端路口的車道沿描繪的車道中線（northdata.ts 的 lanes、rules.ts 的 SOUTH.bridgeLanes 與 ringLanes），停在描繪的停止線前；小匝道先完全停住再讓行。南端號誌燈與 AI 同週期，時相為推定。車輛索引按環線每約 3 m 一點換算，變更取樣密度需一起修改速度與停車距離。橋面不可首尾相接。 |
+| src/bridge.ts、src/traffic.ts、src/airoutes.ts | 升高橋面、橋墩、護欄、號誌與雙向環湖車流。車流走車道圖（traffic.ts），兩端路口的車道沿描繪的車道中線（northdata.ts 的 lanes、rules.ts 的 SOUTH.bridgeLanes 與 ringLanes），停在描繪的停止線前；小匝道先完全停住再讓行。南端號誌燈與 AI 同週期，時相為推定。車輛索引按環線每約 3 m 一點換算（匝道車道 `ramp21` 上的車沒有索引），變更取樣密度需一起修改速度與停車距離。橋面不可首尾相接。 |
 | src/worker.ts、src/terrain.ts | 背景讀取 world.json 和 dem.bin。地圖 X 向東，Y 向上，Z 向南，單位為公尺。標高為 801 × 801 小端序 uint16。 |
 | src/photo.ts | PNG 下載和 IndexedDB。本機照片依網頁來源隔離，localhost 與 GitHub Pages 不共用。 |
 | src/bench.ts、src/comparison.ts | 獨立合成效能測試。Babylon.js 是比較用途，實際遊戲走 Three.js。 |
@@ -88,11 +88,20 @@ CHROMIUM="$(node -p "require('playwright').chromium.executablePath()")" URL=http
 
 - 北端路口與國道 137 號的標線在 `src/road-data/north-paint.json`（使用者自行修改，不要代改），由 paintdraw.ts 繪製。`?edit` 是俯視標線編輯器，`?editor=roads` 是道路錨點編輯器；「存檔＋本機 commit」只在 dev server 可用。道路實測路段內，檔案的線讓位給實測標線，文字隨改線後的道路平移（northpaint.ts 的 `roadPaintData`），檔案本身不動。
 - 標線編輯器可在全地圖新增標線。帶 `added` 的物件是新畫的：由 addedpaint.ts 另成一層（高度取追坂隧道、交流道、路口、道路、地面），道路實測不移動也不裁切它，check-paint 等不檢查它。帶 `curve` 的線由錨點取樣出 points，用 paintpen.ts 接上 anchor/controller.ts 編輯，復原只用 P.history。改這些後跑 check-editor、check-added。
-- 河口湖美術館旁的国道 137 支道與小迴圈（src/interchange.ts，tools/interchange.py）和追坂隧道（src/oisaka.ts、oisakadraw.ts，tools/oisaka.py）依車載掃描建置，尺寸與未見部分為估計。AI 車流不走這些道路。環線在美術館彎道改線，樹木、電桿、標誌仍依原編號放置（`ring.beat`）；ground.ts 的 `REJUDGED` 是配合改線的手列清單，改地形或道路後要重查。
+- 河口湖美術館旁的国道 137 支道與小迴圈（src/interchange.ts，tools/interchange.py）和追坂隧道（src/oisaka.ts、oisakadraw.ts，tools/oisaka.py）依車載掃描建置，尺寸與未見部分為估計。AI 車流不走這些道路；例外是 v0.5.13 的 137 下穿匝道（src/rampway.ts），v0.5.15 起南向 AI 車走它（src/airoutes.ts 的 `ramp21`，舊 21 S 彎實際只供北向）。環線在美術館彎道改線，樹木、電桿、標誌仍依原編號放置（`ring.beat`）；ground.ts 的 `REJUDGED` 是配合改線的手列清單，改地形或道路後要重查。
+- 美術館一帶（tools/survey-traces/museum-paint.json 的 `area` 內）的標線只有一個來源：該檔的引導點經 `python3 -I tools/museum_trace.py <08LE7681.las>` 貼到掃描的白線並平滑，再由 `node tools/museum_paint.mjs` 寫進 ring-survey.json 與 interchange.json（帶 `from: "museum"`）。不要手改這些項目；改引導點後兩支依序重跑，再跑 check-museum-paint（平順、不中斷、貼合掃描）。樹蔭下看不到的段落是推定（museum-paint-traced.json 的 `unseenShare`）。
 - 道路錨點編輯器的委託書與 M4、M5 驗收依據：[規格](docs/superpowers/specs/2026-12-26-road-anchor-editor-spec.md)。
 - 車子放回規則在 src/reset.ts，由 car.ts 與測試共用。
 - 新增檢查：check-interchange、check-oisaka、check-offroad（駛離道路後只倒車也要能脫困；長掃描可傳環線起訖點與間隔）、check-editor、check-anchor、check-commit、check-overpaint。
 - 已知未修：美術館彎道附近一處岔路口遠端兩角有約 0.3 m 尖角；匝道下穿與箱涵未建置。check-paint、check-visual 中有依使用者標線放寬的指名例外，各附註解。
+
+## 編輯器分頁與 AI 路線編輯器
+
+- 三個編輯器是同一頁的分頁（src/editortabs.ts）：`?edit` 標線、`?editor=roads` 道路錨點、`?editor=ai` AI 路線，舊網址照舊。換分頁是換網址；道路錨點與 AI 路線自動暫存，標線編輯器有未存修改時瀏覽器會先詢問。
+- AI 路線編輯器（src/aieditor.ts）可跑真實車流、點車查看、跳到第一次違規、改既有車道的一段路徑。覆寫存在 `src/road-data/ai-routes.json`（目前是空的，空檔時車道與原本逐點相同），草稿在 localStorage 的 `fuji-ai-routes-draft`，`?airoutes=draft` 用草稿試駕。
+- 套用只有一個函式 `applyRoutes()`（src/airoutes.ts），遊戲、編輯器、測試共用：以地圖座標定位起訖、高度與側傾沿用原車道、停止線與號誌區間重投影、環線車道的里程與索引對應不變。原車道指紋不符就不套用（衝突）；太急、接合折角、逆箭頭、S 彎南向、撞匝道牆、環線長度差超過 25% 不套用（錯誤）。
+- 車道對標線的判定在 src/lanecheck.ts，check-lanes 與編輯器共用；不依賴場景的車流建置在 src/lanebuild.ts，check-airoutes 驗證它與遊戲逐點相同。改 world.ts／bridge.ts 傳給 trafficModel 的資料時要同步。
+- 改覆寫或車道後跑 check-airoutes、check-lanes。check-airoutes 也要求專案檔裡的覆寫全部可套用。瀏覽器測試是 tools/airoutes-ui.mjs（含在 test.mjs）。
 
 ## 驗收與部署
 

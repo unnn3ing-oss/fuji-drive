@@ -29,6 +29,10 @@ function copy() {
     cpSync(name, join(root, name));
   // The owner's own saved anchors, if any, are not part of the trial.
   rmSync(join(root, ANCHORS), { force: true });
+  writeFileSync(
+    join(root, "src/road-data/ai-routes.json"),
+    '{"version":1,"routes":[]}\n',
+  );
   for (const name of ["public", "node_modules"])
     symlinkSync(realpathSync(name), join(root, name));
   writeFileSync(join(root, ".gitignore"), "node_modules\npublic\n.vite\n");
@@ -227,6 +231,43 @@ async function devTests(browser) {
   assert.equal(JSON.parse(readFileSync(join(root, PAINT))).lines.length, drawn);
   await page.locator("#sc-cancel").click();
   assert.match(await page.locator("#ed-source").textContent(), /專案檔/);
+
+  // The AI route editor: its own file, and the page is not reloaded under it.
+  await page.goto(url + "?editor=ai&check");
+  await page.waitForFunction(() => window.__airoutes, null, {
+    timeout: 180000,
+  });
+  const air = (f, ...args) =>
+    page.evaluate(([f, args]) => window.__airoutes[f](...args), [f, args]);
+  const a = await air("lane", "ramp21", 80),
+    b = await air("lane", "ramp21", 150);
+  await air("view", (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 7);
+  await page.locator("#ai-stretch").click();
+  await page.mouse.click(...(await air("screen", a)));
+  await page.mouse.click(...(await air("screen", b)));
+  const routes = (await air("data")).routes;
+  assert.equal(routes.length, 1);
+  before = count();
+  await page.locator("#ai-commit").click();
+  await page.locator("#sc-ok:enabled").waitFor();
+  assert.match(await dialog.textContent(), /ai-routes\.json/);
+  assert.match(await dialog.textContent(), /改線區段 1 段/);
+  await page.locator("#sc-ok").click();
+  await page.locator("#sc-result", { hasText: "未推送" }).waitFor();
+  await page.waitForTimeout(1500);
+  assert.equal(await dialog.count(), 1, "the page was reloaded");
+  assert.equal(count(), before + 1);
+  assert.equal(
+    git("show", "--name-only", "--format=", "HEAD"),
+    "src/road-data/ai-routes.json",
+  );
+  assert.equal(git("diff", "--cached", "--name-only"), "staged.txt");
+  assert.deepEqual(
+    JSON.parse(readFileSync(join(root, "src/road-data/ai-routes.json"))).routes,
+    routes,
+  );
+  await page.locator("#sc-cancel").click();
+  await page.locator("#ai-source", { hasText: "專案檔" }).waitFor();
   assert.deepEqual(errors, []);
   await context.close();
   await server.close();

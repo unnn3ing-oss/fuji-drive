@@ -1,4 +1,4 @@
-// The dev server's "存檔加本機 commit" for the two editors: writes one fixed
+// The dev server's "存檔加本機 commit" for the three editors: writes one fixed
 // data file of the editor that asks and commits that file alone. Nothing is
 // ever pushed, staged beside it, checked out, reset or stashed. It is not part
 // of the built game.
@@ -16,14 +16,17 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as paint from "../src/paintdata.ts";
 import * as anchors from "../src/anchor/model.ts";
+import * as routes from "../src/airoutesdata.ts";
 
 export const FILES = {
   paint: "src/road-data/north-paint.json",
   anchors: "src/road-data/road-anchors.json",
+  routes: "src/road-data/ai-routes.json",
 };
 const MESSAGES = {
   paint: "Save the road markings from the editor",
   anchors: "Save the road anchors from the editor",
+  routes: "Save the AI routes from the editor",
 };
 const MOST = 5e6; // bytes
 const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
@@ -39,6 +42,7 @@ const IN_PROGRESS = [
 function textOf(kind, data) {
   if (kind === "paint") return paint.serialise(paint.validate(data));
   if (kind === "anchors") return anchors.serialise(anchors.validate(data));
+  if (kind === "routes") return routes.serialise(routes.validate(data));
   throw new Error("不認得的資料種類");
 }
 
@@ -97,7 +101,9 @@ const committed = async (run, file) => {
 const items = (kind, data) =>
   kind === "paint"
     ? [...data.lines, ...data.shapes, ...data.texts, ...data.hatches]
-    : data.paths;
+    : kind === "routes"
+      ? data.routes
+      : data.paths;
 /** A few words on how the text differs from what was last committed. */
 function summary(kind, before, after) {
   const now = JSON.parse(after);
@@ -116,7 +122,9 @@ function summary(kind, before, after) {
   const total =
     kind === "paint"
       ? `物件 ${items(kind, now).length} 個`
-      : `路徑 ${now.paths.length} 條、錨點 ${now.paths.reduce((n, p) => n + p.anchors.length, 0)} 個`;
+      : kind === "routes"
+        ? `改線區段 ${now.routes.length} 段`
+        : `路徑 ${now.paths.length} 條、錨點 ${now.paths.reduce((n, p) => n + p.anchors.length, 0)} 個`;
   return `${before === null ? "新檔案。" : ""}${total}（新增 ${added}、修改 ${altered}、刪除 ${old.size}）`;
 }
 
@@ -301,6 +309,13 @@ export function saveCommitPlugin() {
     apply: "serve",
     configureServer(server) {
       server.middlewares.use("/__save", saveHandler({ root }));
+    },
+    // The game reads the AI routes: saving them must not reload the editor
+    // under its feet. The next load reads the new file.
+    handleHotUpdate({ file, server, modules }) {
+      if (resolve(file) !== resolve(root, FILES.routes)) return;
+      for (const module of modules) server.moduleGraph.invalidateModule(module);
+      return [];
     },
   };
 }

@@ -3,6 +3,7 @@
 // editor: it shares its page styles, view, road underlay and undo history.
 // Loaded only when asked for.
 import "../editor.css";
+import { editorTabs } from "../editortabs";
 import { loadRoad, toScreen, zoomAt, type XZ } from "../editorview";
 import {
   add,
@@ -120,7 +121,6 @@ export async function run() {
       <button id="rd-go-all" title="顯示整條環湖道路">全圖</button>
     </span>
     <span id="rd-status" role="status"></span>
-    <a href="?edit">標線編輯</a>
     <a id="rd-leave" href="./">回到遊戲</a>
   </header>
   <nav id="rd-tools" aria-label="工具">
@@ -166,6 +166,7 @@ export async function run() {
     <button id="rd-download" hidden>下載 JSON</button>
   </footer>
 </div>`;
+  editorTabs("roads");
   const $ = <T extends HTMLElement = HTMLButtonElement>(id: string) =>
     document.getElementById(id) as unknown as T;
   const canvas = $<HTMLCanvasElement>("rd-map"),
@@ -847,11 +848,7 @@ export async function run() {
     );
     const picked =
       c.tool === "path" ? c.state.paths.length : c.state.anchors.length;
-    button(
-      "rd-reverse",
-      picked ? "" : "請先選取路徑或其上的錨點",
-      "反轉路徑",
-    );
+    button("rd-reverse", picked ? "" : "請先選取路徑或其上的錨點", "反轉路徑");
     button(
       "rd-join",
       c.tool !== "path" && c.state.anchors.length === 2
@@ -877,7 +874,11 @@ export async function run() {
                 ? ""
                 : "請先用直接選取（A）選一個錨點";
       b.disabled = deciding || !!off;
-      const title = deciding ? WAIT : off ? `${KINDS[kind].name}：${off}` : KINDS[kind].name;
+      const title = deciding
+        ? WAIT
+        : off
+          ? `${KINDS[kind].name}：${off}`
+          : KINDS[kind].name;
       b.title = b.parentElement!.title = title;
     }
     const op = c.op;

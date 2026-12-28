@@ -442,9 +442,12 @@ for (const [d, width, count] of [
   );
   assert.equal(laneAtOffset(row, width - 0.1), undefined);
 }
-const { throughF, inF, ringF } = full.lanes;
+const { throughF, inF, ringF, ramp21 } = full.lanes;
+// The ring lane gives way to the ramp by the museum, which leads to both.
+assert.deepEqual(ringF.next, [ramp21]);
+assert.ok(ramp21.pts[0].distanceTo(ringF.pts.at(-1)) < 1e-6);
 for (const approach of [throughF, inF]) {
-  assert.ok(approach.pts[0].distanceTo(ringF.pts.at(-1)) < 1e-6);
+  assert.ok(approach.pts[0].distanceTo(ramp21.pts.at(-1)) < 1e-6);
 }
 const offSegment = (p, [a, b], [c, d]) => {
   const u = c - a,
@@ -543,7 +546,7 @@ for (let step = 0; step < 60 * 900; step++) {
 }
 for (const id of [
   ...["onF", "onB", "offF", "offB", "slipF", "throughF", "inF"],
-  ...["northS", "northR"],
+  ...["northS", "northR", "ramp21"],
 ])
   assert(seen.has(id), "unused lane " + id);
 
