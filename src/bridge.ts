@@ -15,6 +15,8 @@ import {
 } from "./network";
 import { inSurvey, surveyedStop } from "./survey";
 import { trafficModel, turnSignal } from "./traffic";
+import ROUTES from "./road-data/ai-routes.json" with { type: "json" };
+import { validate } from "./airoutesdata";
 import { mount, type LampField } from "./lamps";
 import {
   buildExterior,
@@ -81,7 +83,13 @@ export function bridgeRoad(
   return { pts, side, path, group, barriers, collider };
 }
 
-export function installTraffic(scene, road, origin, field: LampField) {
+export function installTraffic(
+  scene,
+  road,
+  origin,
+  field: LampField,
+  routes = validate(ROUTES).routes,
+) {
   const bridge = road.bridge;
   // This sets the north junction's signal; south.ts has the south one's.
   const [north, , slipEnd] = road.junctions;
@@ -116,6 +124,7 @@ export function installTraffic(scene, road, origin, field: LampField) {
       join,
       slip: ramp,
     },
+    routes,
   );
   const surface = roadHeight(road.paths);
   const lamps = [...road.lamps];

@@ -1,4 +1,5 @@
-import { rampRoll, rampRoute } from "./airoutes";
+import { applyRoutes, rampRoll, rampRoute } from "./airoutes";
+import type { Route } from "./airoutesdata";
 import { roadRoll } from "./crossfall";
 import * as T from "three/webgpu";
 import { surveyed } from "./survey";
@@ -402,6 +403,9 @@ export function trafficModel(
   origin: number,
   detour?: Detour,
   branch?: Branch,
+  // The player's redrawn stretches; `force` drives rejected ones too.
+  routes: Route[] = [],
+  force = false,
 ) {
   const n = path.pts.length,
     spacing = 3;
@@ -895,6 +899,8 @@ export function trafficModel(
     }
   }
 
+  const overrides = applyRoutes(lanes, routes, locate, path as Path, force);
+
   /** A place so far along a ring lane; past the end of the southbound one it
    *  is on the ramp it leads to. */
   const onMain = (main: TrafficLane, s: number) => {
@@ -1114,6 +1120,7 @@ export function trafficModel(
     cars,
     lanes,
     advance,
+    ...overrides,
     phase: (bridge = false) => signalPhase(time, bridge),
   };
 }

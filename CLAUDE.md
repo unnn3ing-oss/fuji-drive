@@ -94,6 +94,14 @@ CHROMIUM="$(node -p "require('playwright').chromium.executablePath()")" URL=http
 - 新增檢查：check-interchange、check-oisaka、check-offroad（駛離道路後只倒車也要能脫困；長掃描可傳環線起訖點與間隔）、check-editor、check-anchor、check-commit、check-overpaint。
 - 已知未修：美術館彎道附近一處岔路口遠端兩角有約 0.3 m 尖角；匝道下穿與箱涵未建置。check-paint、check-visual 中有依使用者標線放寬的指名例外，各附註解。
 
+## 編輯器分頁與 AI 路線編輯器
+
+- 三個編輯器是同一頁的分頁（src/editortabs.ts）：`?edit` 標線、`?editor=roads` 道路錨點、`?editor=ai` AI 路線，舊網址照舊。換分頁是換網址；道路錨點與 AI 路線自動暫存，標線編輯器有未存修改時瀏覽器會先詢問。
+- AI 路線編輯器（src/aieditor.ts）可跑真實車流、點車查看、跳到第一次違規、改既有車道的一段路徑。覆寫存在 `src/road-data/ai-routes.json`（目前是空的，空檔時車道與原本逐點相同），草稿在 localStorage 的 `fuji-ai-routes-draft`，`?airoutes=draft` 用草稿試駕。
+- 套用只有一個函式 `applyRoutes()`（src/airoutes.ts），遊戲、編輯器、測試共用：以地圖座標定位起訖、高度與側傾沿用原車道、停止線與號誌區間重投影、環線車道的里程與索引對應不變。原車道指紋不符就不套用（衝突）；太急、接合折角、逆箭頭、S 彎南向、撞匝道牆、環線長度差超過 25% 不套用（錯誤）。
+- 車道對標線的判定在 src/lanecheck.ts，check-lanes 與編輯器共用；不依賴場景的車流建置在 src/lanebuild.ts，check-airoutes 驗證它與遊戲逐點相同。改 world.ts／bridge.ts 傳給 trafficModel 的資料時要同步。
+- 改覆寫或車道後跑 check-airoutes、check-lanes。check-airoutes 也要求專案檔裡的覆寫全部可套用。瀏覽器測試是 tools/airoutes-ui.mjs（含在 test.mjs）。
+
 ## 驗收與部署
 
 1. 確認版本號同步更新 package.json、package-lock.json、index.html 和 test.mjs 的版本檢查。維持 Vite 相對基底，避免部署到 /fuji-drive/ 後找不到資料。

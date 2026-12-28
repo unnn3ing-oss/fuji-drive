@@ -22,6 +22,7 @@ registerHooks({
 const { saveHandler, saveCommit, FILES } = await import("./save-commit.mjs");
 const P = await import("../src/paintdata.ts");
 const M = await import("../src/anchor/model.ts");
+const R = await import("../src/airoutesdata.ts");
 
 // The suite must not leave a mark on the repository it runs in.
 const here = () => {
@@ -113,6 +114,46 @@ const save = (r, data = changed, more = {}) =>
   );
   assert.deepEqual(r.status(), MINE);
   assert.equal(r.read(ANCHORS), M.serialise(M.sample()));
+}
+// The AI routes: their own file alone is written and committed, checked first.
+{
+  const ROUTES = "src/road-data/ai-routes.json";
+  assert.equal(FILES.routes, ROUTES);
+  const r = repo();
+  const route = {
+    id: "r1",
+    lane: "ramp21",
+    from: [0, 0],
+    to: [10, 0],
+    anchors: [
+      { id: "a", p: [0, 0], in: null, out: [3, 0], mode: "smooth" },
+      { id: "b", p: [10, 0], in: [-3, 0], out: null, mode: "smooth" },
+    ],
+    base: [
+      [0, 0],
+      [10, 0],
+    ],
+    length: 10,
+  };
+  const data = { version: 1, routes: [route] };
+  const commit = (d) => saveCommit({ root: r.root, kind: "routes", data: d });
+  for (const bad of [
+    M.sample(),
+    { version: 1, routes: [{ ...route, to: [11, 0] }] },
+    { version: 1, routes: [{ ...route, base: [] }] },
+  ])
+    await assert.rejects(commit(bad));
+  assert(!existsSync(join(r.root, ROUTES)));
+  const out = await commit(data);
+  assert.equal(out.committed, true, out.message);
+  assert.equal(
+    r.git("show", "--name-only", "--format=", "HEAD").trim(),
+    ROUTES,
+  );
+  assert.equal(r.read(ROUTES), R.serialise(data));
+  assert.equal(r.read(PAINT), P.serialise(paint));
+  assert.deepEqual(r.status(), MINE);
+  assert.match((await commit(data)).message, /沒有變更/);
 }
 // Saved but not committed, with the reason.
 const refused = async (r, reason, options = {}) => {

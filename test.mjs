@@ -4,6 +4,7 @@ import { sweep } from "./tools/sweep.mjs";
 import { editorTest } from "./tools/editor-ui.mjs";
 import { anchorTest } from "./tools/anchor-ui.mjs";
 import { commitTest } from "./tools/commit-ui.mjs";
+import { airoutesTest } from "./tools/airoutes-ui.mjs";
 import { beamOnWall, lampsInLoop, signsInBeam } from "./tools/night.mjs";
 const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM || "/usr/bin/chromium",
@@ -790,6 +791,7 @@ try {
     await editorTest(browser, process.env.URL || "http://localhost:5173/");
     await anchorTest(browser, process.env.URL || "http://localhost:5173/");
     await commitTest(browser, process.env.URL || "http://localhost:5173/");
+    await airoutesTest(browser, process.env.URL || "http://localhost:5173/");
   }
   assert.deepEqual(errors, []);
 } finally {
