@@ -331,3 +331,47 @@ body.has-tabs #ed {
 #ai-clock {
   font-variant-numeric: tabular-nums;
 }
+/* The road width editor. */
+#ed.edges {
+  user-select: none;
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr) 320px;
+}
+#ed.edges canvas:focus {
+  outline: none;
+}
+#ed.edges a.drive {
+  margin-left: 0;
+  font-weight: bold;
+}
+#ed.edges #re-list li {
+  margin-bottom: 8px;
+}
+#ed.edges #re-list li.on {
+  color: #ffd24a;
+}
+#ed.edges #re-list button {
+  width: auto;
+  margin-right: 4px;
+  color: white;
+  border-color: #ffffff30;
+}
+#ed.edges table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: right;
+}
+#ed.edges table input[type="number"] {
+  width: 62px;
+}
+#ed.edges section #re-add.on,
+#ed.edges section #re-pick.on {
+  background: #2c7fb8;
+}
+#ed.edges .bad {
+  color: #ff9a9a;
+}
+#re-source.draft {
+  background: #b9540f;
+  border-radius: 6px;
+  padding: 2px 8px;
+}

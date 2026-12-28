@@ -31,6 +31,7 @@ import {
   roadEdge,
   roadPoint,
   laneDividerAt,
+  edgeShift,
 } from "./network";
 import { LINES, roadPaint } from "./roadpaint";
 import {
@@ -191,6 +192,18 @@ export function build(
   scene.add(new T.Mesh(roadPavement(under), asphalt));
   // Nothing stands on a carriageway or a junction surface.
   const paved = roadway([...paths, under], areas);
+  // Where the player changed the width, what stood clear of the road before
+  // is still decided by it, so that the chance that places things runs on.
+  const before = ring.edited
+    ? roadway(
+        [
+          { ...ring, sections: ring.unedited!, edited: undefined },
+          ...paths.slice(1),
+          under,
+        ],
+        areas,
+      )
+    : paved;
   const junction = (p) => centers.some((c, i) => flat(c, p) < [14, 12, 8][i]);
   const nearBridge = (p) =>
     [bridge.path, ...links].some((path) =>
@@ -202,7 +215,9 @@ export function build(
       idx = [];
     for (let i = 0; i < n; i++) {
       for (const w of [a, b]) {
-        const p = roadPoint(ring, i, w);
+        // The shoulder goes with a kerb that was moved.
+        const side = Math.sign(w),
+          p = roadPoint(ring, i, w + side * edgeShift(ring, i, side));
         uv.push((w + 3.7) / 7.4, i / 3);
         pos.push(p.x, p.y + y, p.z);
       }
@@ -373,6 +388,7 @@ export function build(
     end,
     ring.slopes,
     ring.beat,
+    (i, s) => edgeShift(ring, i, s),
   );
   const gate = scenery(scene, paths, closest, inLake, model, profile.grid);
   const far = farHeight(new Uint16Array(dem));
@@ -403,8 +419,9 @@ export function build(
     const s = 4 + random() * 7;
     if (r137.keepClear(x, z, s * 0.4)) return;
     if (model.height(x, z) < -0.3) return; // under water
-    if (paved(x, z, s * 0.36 + 0.3)) return; // the crown clears the road
+    if (before(x, z, s * 0.36 + 0.3)) return; // the crown clears the road
     if (
+      paved(x, z, s * 0.36 + 0.3) || // a widened road
       Math.abs(locateRamp(x, z)?.w ?? Infinity) < 8 ||
       besideWalk(x, z, 0.8) ||
       inPolygon(x, z, NORTH.apron)
@@ -472,7 +489,11 @@ export function build(
   // Where walks were surveyed a pole stands behind them, and moves along to
   // keep out of the drives. Where the real ones stand was not traced.
   function polePlace(i: number) {
-    if (!inSurvey(ring, i)) return poleFrame(pts[i], side[i]);
+    if (!inSurvey(ring, i))
+      return poleFrame(
+        pts[i].clone().addScaledVector(side[i], edgeShift(ring, i, 1)),
+        side[i],
+      );
     for (const step of [0, 1, -1, 2, -2, 3, -3, 4, -4]) {
       const k = i + step;
       if (!inSurvey(ring, k)) continue;
@@ -557,7 +578,9 @@ export function build(
         tree(t.x, t.z);
     }
     if (beat[i] % 2 === 0) {
-      const r = p.clone().addScaledVector(side[i], -4);
+      const r = p
+        .clone()
+        .addScaledVector(side[i], -4 - edgeShift(ring, i, -1));
       if (
         !nearBridge(r) &&
         !inSurvey(ring, i) &&
@@ -602,7 +625,11 @@ export function build(
       const heights = spots.map(([a, b]) => top(a, b)),
         low = Math.min(...heights),
         high = Math.max(...heights);
-      if (high - low > 3 || spots.some(([a, b]) => paved(a, b, 0.5))) continue;
+      if (
+        high - low > 3 ||
+        spots.some(([a, b]) => paved(a, b, 0.5) || before(a, b, 0.5))
+      )
+        continue;
       if (spots.some(([a, b]) => besideWalk(a, b, 0.3))) continue;
       const wall = h + high - low;
       add(2, x, low - 0.5 + wall / 2, z, 9, wall, 7);

@@ -1,6 +1,6 @@
 {
   "name": "fuji-drive",
-  "version": "0.5.15",
+  "version": "0.5.16",
   "description": "",
   "scripts": {
     "test:quick": "node tools/check-sun.mjs && node tools/check.mjs && node tools/check-standards.mjs && node tools/check-editor.mjs && node tools/check-commit.mjs && node tools/check-test-helper.mjs && node tools/check-minimap.mjs",

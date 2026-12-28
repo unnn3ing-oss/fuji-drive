@@ -23,6 +23,8 @@ import type { ModelId } from "./vehicles";
 import { eye } from "./cockpit";
 import { db, download, album } from "./photo";
 import { readDraft as readRoutes } from "./airoutesdata";
+import { useRoadEdits } from "./roadedits";
+import { readDraft as readWidths } from "./roadeditsdata";
 import { DRAFT, clearDraft, readDraft } from "./paintdata";
 import { buildPaint } from "./paintdraw";
 import { usePaint } from "./northpaint";
@@ -60,6 +62,35 @@ function useDraft() {
     if (e.key === DRAFT) show("標線暫存已變更，重新整理後套用");
   });
 }
+/** For a test drive: the road widths of the editor's draft, without the
+ * stretches that do not pass its checks, and a note that says so. */
+async function useWidthDraft(world: any) {
+  const draft = readWidths({ getItem: (k) => localStorage.getItem(k) });
+  const note = document.createElement("div");
+  note.id = "road-draft";
+  note.innerHTML = `<span></span><a href="?editor=edges">邊界與分道編輯器</a>`;
+  let words = draft.broken
+    ? "路寬草稿無法讀取，改用專案檔"
+    : "沒有路寬草稿，使用專案檔";
+  if (draft.data) {
+    let data = draft.data;
+    try {
+      const { judge } = await import("./roadeditjudge");
+      const judging = judge(world);
+      const bad = new Set((await judging.ask(data)).map((p) => p.id));
+      judging.close();
+      data = { ...data, edits: data.edits.filter((e) => !bad.has(e.id)) };
+      words = bad.size
+        ? `路寬草稿：${bad.size} 段衝突或未通過檢查，未套用`
+        : "使用本機路寬草稿（僅此裝置）";
+      useRoadEdits(data);
+    } catch {
+      words = "路寬草稿無法檢查，改用專案檔";
+    }
+  }
+  note.querySelector("span")!.textContent = words;
+  document.body.append(note);
+}
 /** Says on screen whose AI routes are being driven. */
 function routeNotice(
   draft: ReturnType<typeof readRoutes>,
@@ -86,6 +117,9 @@ async function start() {
     return (await import("./anchor/mode")).run();
   // The AI route editor, the third tab of the editor page.
   if (param.get("editor") === "ai") return (await import("./aieditor")).run();
+  // The road width editor, the fourth.
+  if (param.get("editor") === "edges")
+    return (await import("./edgeeditor")).run();
   // The road marking editor, fetched only when asked for.
   if (param.has("edit")) return (await import("./editor")).run();
   useDraft();
@@ -120,6 +154,10 @@ async function start() {
   const { map, profile, survey, dem, ground, roadside } = await data;
   worker.terminate();
   if (param.has("bench")) return (await import("./bench")).run(map, dem, param);
+  if (param.get("roadedits") === "draft") {
+    await stage(0.4, "檢查路寬草稿…");
+    await useWidthDraft({ map, profile, stretches: survey.stretches });
+  }
   await stage(0.45, "啟動繪圖…");
   const adapter = param.has("gl")
     ? null

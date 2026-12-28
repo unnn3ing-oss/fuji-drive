@@ -10,6 +10,8 @@ import {
   legacyCrossSection,
   northApproach,
   legacySections,
+  LEGACY_HALF_WIDTH,
+  ROUTE137_NORTH,
   sectionAt,
   type RoadSection,
   type CrossSection,
@@ -30,6 +32,10 @@ export type Path = {
   sections: RoadSection[];
   slopes?: Crossfall[];
   northStation?: number; // Route 137, north bridge junction
+  /** Points whose width the player changed (roadedits.ts), and the sections
+   * as they were before. */
+  edited?: Map<number, { left: number; right: number }>;
+  unedited?: RoadSection[];
   survey?: Survey; // stretches laid out from the road scan
   /** The ring only: see `ringPoints` in elevation.ts. */
   beat?: number[];
@@ -245,6 +251,22 @@ export function sectionAtPoint(path: Path, i: number): CrossSection {
   if (!section)
     throw new Error("Missing cross section: " + path.id + " at " + i);
   return section;
+}
+
+/** Metres along the north-east arm at which Route 137 is two lanes again. */
+export const ROUTE_WIDTH_END = ROUTE137_NORTH.wideToM + ROUTE137_NORTH.taperM;
+
+/** How far the player moved the kerb of a side (1 left, -1 right) outwards at
+ * point i, for what stands beside it to move as far. */
+export function edgeShift(
+  path: Pick<Path, "pts"> & Partial<Pick<Path, "edited">>,
+  i: number,
+  side: number,
+) {
+  if (!path.edited) return 0;
+  const n = path.pts.length,
+    w = path.edited.get(((i % n) + n) % n);
+  return w ? (side > 0 ? w.left : w.right) - LEGACY_HALF_WIDTH : 0;
 }
 
 /** Signed extent of the base pavement or bridge deck with sidewalks. */
