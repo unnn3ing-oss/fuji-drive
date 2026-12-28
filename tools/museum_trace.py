@@ -272,6 +272,313 @@ def score(v, has, shape):
     return (total / cover, cover) if cover >= 4 else (np.nan, 0)
 
 
+def clear(zone, p, margin=0.2):
+    """Which places are clear of the zone's outlines, which are painted too."""
+    p = np.atleast_2d(p)
+    out = np.ones(len(p), bool)
+    for line in (zone.a, zone.b):
+        a, e = line[:-1], np.diff(line, axis=0)
+        t = np.clip(((p[:, None, :] - a) * e).sum(2) / np.maximum((e * e).sum(1), 1e-12), 0, 1)
+        out &= np.hypot(*np.moveaxis(p[:, None, :] - a - e * t[..., None], 2, 0)).min(1) > margin
+    return out
+
+
+def centres(v, has, zone, a, b, reach):
+    """The middle of the paint across a straight bar from a to b, place by
+    place, and how wide it is there."""
+    L = np.hypot(*(b - a))
+    u = (b - a) / max(L, 1e-9)
+    n = np.array([u[1], -u[0]])
+    margin = 0.22 if L > 0.9 else 0.14
+    off = np.arange(-0.95, 0.9501, 0.025)
+    along = np.array([-0.05, 0, 0.05])
+    inner = np.abs(off) <= reach
+    found = []
+    for t in np.arange(margin, L - margin + 1e-9, 0.08):
+        q = a + u * (t + along[:, None, None]) + n * off[None, :, None]
+        h = sample(has, q).min(0)
+        if h[inner].mean() < 0.6:
+            continue
+        y = sample(v, q).mean(0)
+        base = np.percentile(y[h > 0.5], 30)
+        top = np.where(inner & (h > 0.5), y - base, 0).max()
+        if top < 0.12:
+            continue
+        on = (y - base > 0.5 * top) & (h > 0.3)
+        edges = np.flatnonzero(np.diff(np.r_[0, on.astype(int), 0]))
+        bands = []
+        for i, j in zip(edges[::2], edges[1::2]):
+            wide = (j - i) * 0.025
+            middle = (off[i] + off[j - 1]) / 2
+            if 0.17 <= wide <= 0.7 and abs(middle) <= reach and (y[i:j] - base).max() > 0.6 * top:
+                bands.append((abs(middle), middle, wide))
+        if bands:
+            _, middle, wide = min(bands)
+            found.append((*(a + u * t + n * middle), wide))
+    return np.array(found).reshape(-1, 3)
+
+
+def straight(found, along):
+    """The straight line most of the places lie on, near the direction along."""
+    p = found[:, :2]
+    best = None
+    for i in range(len(p)):
+        for j in range(i + 1, len(p)):
+            d = p[j] - p[i]
+            long = np.hypot(*d)
+            if long < 0.35:
+                continue
+            d /= long
+            if abs(d @ along) < np.cos(np.radians(16)):
+                continue
+            off = np.abs((p - p[i]) @ np.array([d[1], -d[0]]))
+            use = off < 0.07
+            merit = use.sum() - off[use].sum() * 5
+            if best is None or merit > best[0]:
+                best = (merit, use)
+    if best is None:
+        return None
+    use = best[1]
+    c = p[use].mean(0)
+    d = np.linalg.svd(p[use] - c)[2][0]
+    if d @ along < 0:
+        d = -d
+    return c, d, use
+
+
+def fit_arm(v, has, zone, a, b):
+    """The painted line of one bar, or None where too little of it is seen."""
+    u = (b - a) / np.hypot(*(b - a))
+    first = u
+    line = None
+    for reach in (0.6, 0.3, 0.2):
+        found = centres(v, has, zone, a, b, reach)
+        if len(found):
+            found = found[clear(zone, found[:, :2])]
+        if len(found) < 4:
+            return None
+        line = straight(found, first)
+        if line is None:
+            return None
+        c, d, use = line
+        a, b = c + d * ((a - c) @ d), c + d * ((b - c) @ d)
+    L = np.hypot(*(b - a))
+    seen = (found[use, :2] - c) @ d
+    if use.sum() < 5 or np.ptp(seen) < max(0.35, 0.35 * (L - 0.4)) or use.mean() < 0.55:
+        return None
+    return c, d, found[use]
+
+
+def contrast(v, has, zone, a, b, width=0.3):
+    """Brightness along a short bar above the asphalt beside it, and how much
+    of it the scan has."""
+    L = np.hypot(*(b - a))
+    u = (b - a) / max(L, 1e-9)
+    n = np.array([u[1], -u[0]])
+    t = np.arange(min(0.1, L / 4), L - min(0.1, L / 4) + 1e-9, 0.04)
+    at = lambda off: a + u * t[:, None, None] + n * np.array(off)[None, :, None]
+    on, out = at([-width / 3, 0, width / 3]), at([-width / 2 - 0.22, width / 2 + 0.22])
+    h = sample(has, on).min(1) * sample(has, out).max(1) * clear(zone, a + u * t[:, None], 0.17)
+    if h.sum() < 5:
+        return None, 0
+    y = np.minimum(sample(v, on).mean(1) - sample(v, out).min(1), 0.8)
+    return float((y * h).sum() / h.sum()), float(h.mean())
+
+
+def nudge(v, has, zone, lines, arms):
+    """A bar too short or faint to fit place by place: move it whole, turning
+    each arm a little, to where it is brightest. None where nothing shows."""
+    best = None
+    steps = np.arange(-0.55, 0.551, 0.05)
+    turns = range(-18, 19, 3)
+    for dx in steps:
+        for dz in steps:
+            move = np.array([dx, dz])
+            score_, rows = 0.0, []
+            for k, (c, d) in enumerate(lines):
+                top = None
+                for turn in turns:
+                    dd = rotate(d, turn)
+                    if arms == 1:
+                        r = [zone.reach(c + move, dd), zone.reach(c + move, -dd)]
+                        if None in r:
+                            continue
+                        a, b = c + move + dd * r[0], c + move - dd * r[1]
+                    else:
+                        r = zone.reach(c + move, dd)
+                        if r is None:
+                            continue
+                        a, b = c + move, c + move + dd * r
+                    y, seen = contrast(v, has, zone, a, b)
+                    if y is not None and seen > 0.6 and (top is None or y - abs(turn) * 0.002 > top[0]):
+                        top = (y - abs(turn) * 0.002, dd)
+                if top is None:
+                    break
+                score_ += top[0]
+                rows.append((c + move, top[1]))
+            if len(rows) == len(lines):
+                # Near its neighbours' place unless the paint says otherwise.
+                merit = score_ / len(lines) - 0.12 * np.hypot(dx, dz)
+                if best is None or merit > best[0]:
+                    best = (merit, score_ / len(lines), rows)
+    return best[2] if best and best[1] > 0.2 else None
+
+
+def steady(zone, bars):
+    """Bars turn evenly along a zone. One well off that trend was read off
+    something else, worn patches mostly: turn it back about its middle."""
+    way = np.array([np.arctan2(*(a - b)[::-1]) for (a, b), _ in bars])
+    way = np.degrees(np.unwrap(way * 2) / 2)
+    i = np.arange(len(bars))
+    use = np.ones(len(bars), bool)
+    for _ in range(5):
+        trend = np.polyval(np.polyfit(i[use], way[use], 3), i)
+        off = np.abs(way - trend)
+        use = off < max(4, 2.5 * np.median(off))
+    out = []
+    for k, ((a, b), guessed) in enumerate(bars):
+        if not use[k] and abs(way[k] - trend[k]) > 7:
+            d = np.array([np.cos(np.radians(trend[k])), np.sin(np.radians(trend[k]))])
+            c = (a + b) / 2
+            r = [zone.reach(c, d), zone.reach(c, -d)]
+            if None not in r:
+                a, b, guessed = c + d * r[0], c - d * r[1], True
+        out.append((np.array([a, b]), guessed))
+    return out
+
+
+def place_bars(v, has, zone, kind, angle, combs):
+    """Each bar of a zone laid on its own paint. The shape and width are the
+    template's; a bar with too little paint takes its neighbours' place."""
+    arms = 1 if kind == "bars" else 2
+    out = [[None] * arms for _ in combs]
+    widths, samples = [], []
+    seen = [dict() for _ in range(arms)]
+    fits = {}
+    for i, (s, shape) in enumerate(combs):
+        ends = [(shape[1], shape[0])] if kind == "bars" else [(shape[1], shape[0]), (shape[1], shape[2])]
+        for k, (a, b) in enumerate(ends):
+            fit = fit_arm(v, has, zone, a, b)
+            if fit is None:
+                continue
+            c, d, found = fit
+            t = crossings(c, d, zone.mid)
+            if not len(t):
+                continue
+            q = c + d * t[np.abs(t).argmin()]
+            j = np.hypot(*(zone.mid - q).T).argmin()
+            tangent = zone.t[j]
+            turn = np.degrees(np.arctan2(tangent[0] * d[1] - tangent[1] * d[0], tangent @ d))
+            fits[i, k] = (c, d, found, zone.s[j] - s, turn)
+    # The bars of a zone lie alike: a line at its own angle has caught
+    # something else.
+    for k in range(arms):
+        turns = [f[4] for key, f in fits.items() if key[1] == k]
+        usual = np.median(turns) if turns else 0
+        for key in [key for key, f in fits.items() if key[1] == k]:
+            if abs((fits[key][4] - usual + 180) % 360 - 180) > 11:
+                del fits[key]
+    for (i, k), (c, d, found, shift, turn) in fits.items():
+        seen[k][i] = (shift, turn)
+        out[i][k] = (c, d)
+        widths += list(found[:, 2])
+        samples += list(found[::3, :2])
+    # The template's own angle where the zone shows none at all.
+    for k in range(arms):
+        if not seen[k]:
+            seen[k][0] = (0.0, (angle if k == 0 else -angle))
+    bars = []
+    for i, (s, shape) in enumerate(combs):
+        lines, own = [], 0
+        for k in range(arms):
+            if out[i][k] is not None:
+                lines.append(out[i][k])
+                own += 1
+                continue
+            at = sorted(seen[k])
+            shift = np.interp(i, at, [seen[k][j][0] for j in at])
+            turn = np.interp(i, at, np.unwrap([seen[k][j][1] for j in at], period=360))
+            p, t = zone.at(s + shift)
+            lines.append((p, rotate(t, turn)))
+
+        def meet(lines):
+            """The apex of a chevron whose arms lie on these lines."""
+            (c0, d0), (c1, d1) = lines
+            det = d0[0] * -d1[1] + d0[1] * d1[0]
+            if abs(det) <= 0.1:
+                return None
+            t = ((c1 - c0)[0] * -d1[1] + (c1 - c0)[1] * d1[0]) / det
+            return c0 + d0 * t
+
+        if own < arms:
+            start = lines
+            if kind == "chevrons":
+                apex = meet(lines)
+                start = None if apex is None else [(apex, lines[0][1]), (apex, lines[1][1])]
+            moved = None if start is None else nudge(v, has, zone, start, arms)
+            if moved is not None:
+                # What was fitted stays; the rest goes where the paint shows.
+                lines = [out[i][k] if out[i][k] is not None else moved[k] for k in range(arms)]
+                own = arms
+        if kind == "bars":
+            c, d = lines[0]
+            r = [zone.reach(c, d), zone.reach(c, -d)]
+            built = None if None in r else np.array([c + d * r[0], c - d * r[1]])
+        else:
+            built, apex = None, meet(lines)
+            if apex is not None:
+                r = [zone.reach(apex, lines[0][1]), zone.reach(apex, lines[1][1])]
+                if None not in r:
+                    built = np.array([apex + lines[0][1] * r[0], apex, apex + lines[1][1] * r[1]])
+        if built is None:
+            built, own = shape, 0
+        bars.append((built, own == 0))
+    if kind == "bars" and len(bars) > 5:
+        bars = steady(zone, bars)
+    return bars, widths, samples
+
+
+def fit_arrow(v, has, tail, tip, stem):
+    """Lay the 5 m straight-on arrow on the paint near where it was marked."""
+    def cells(inside):
+        x, y = np.meshgrid(np.arange(-0.7, 0.701, 0.04), np.arange(-0.3, 5.301, 0.04))
+        def arrow(grow):
+            return ((np.abs(x) <= stem / 2 + grow) & (y >= -grow) & (y <= 3.4)) | (
+                (y >= 3.4 - grow) & (y <= 5 + grow) & (np.abs(x) <= 0.4 * (5 - y) / 1.6 + grow))
+        m = arrow(0) if inside else arrow(0.24) & ~arrow(0.08)
+        return np.stack([x[m], y[m]], 1)
+
+    on, off = cells(True), cells(False)
+    head = on[:, 1] > 3.4
+
+    def merit(p):
+        u = np.array([np.cos(p[2]), np.sin(p[2])])
+        r = np.array([-u[1], u[0]])
+        place = lambda q: p[:2] - u * 5 + q[:, :1] * r + q[:, 1:] * u
+        a, b = place(on), place(off)
+        y = np.where(sample(has, a) > 0.5, sample(v, a), np.nan)
+        back = np.nanmedian(np.where(sample(has, b) > 0.5, sample(v, b), np.nan))
+        if np.isnan(y[head]).all() or np.isnan(y[~head]).all():
+            return -1e9
+        # Head and stem count alike: the stem is small and often faint.
+        return np.nanmean(np.minimum(y[head] - back, 0.8)) + np.nanmean(np.minimum(y[~head] - back, 0.8))
+
+    u = tip - tail
+    best = np.array([*tip, np.arctan2(u[1], u[0])])
+    top = merit(best)
+    for step, turn, reach in ((0.1, 1.5, 7), (0.04, 0.5, 3), (0.02, 0.25, 2)):
+        centre = best.copy()
+        for dx in range(-reach, reach + 1):
+            for dz in range(-reach, reach + 1):
+                for da in range(-3, 4):
+                    p = centre + [dx * step, dz * step, np.radians(da * turn)]
+                    m = merit(p)
+                    if m > top:
+                        top, best = m, p
+    u = np.array([np.cos(best[2]), np.sin(best[2])])
+    return best[:2] - u * 5, best[:2]
+
+
 def fit_zone(v, has, item, lines):
     zone = Zone(item, lines)
     kind = item["kind"]
@@ -338,8 +645,8 @@ def fit_zone(v, has, item, lines):
     floor = np.percentile(mean, 15)
     above = mean > floor + (mean.max() - floor) * 0.5
     width = above.sum() * 0.05 * abs(np.sin(np.radians(angle)))
-    width = float(np.clip(round(width / 0.05) * 0.05, 0.3, 0.45))
-    bars, snapped = [], 0
+    width = float(np.clip(round(width / 0.05) * 0.05, 0.35, 0.45))
+    bars = []
     for s in np.arange(start % slope, zone.s[-1], slope):
         # Each bar where it is painted; the comb only where none is seen.
         near = (np.abs(ss - s) < 0.5) & ok
@@ -354,7 +661,7 @@ def fit_zone(v, has, item, lines):
                     i -= 1
                 while j < len(ss) - 1 and near[j + 1] and high[j + 1] > half:
                     j += 1
-                s, snapped = float((ss[i] + ss[j]) / 2), snapped + 1
+                s = float((ss[i] + ss[j]) / 2)
         shape = zone.shape(s, kind, angle)
         if shape is None:
             continue
@@ -362,11 +669,14 @@ def fit_zone(v, has, item, lines):
         # Only where the zone is wide enough to hold one.
         if long < 0.6 or (kind == "chevrons" and min(np.hypot(*(shape[0] - shape[1])), np.hypot(*(shape[2] - shape[1]))) < 0.2):
             continue
-        bars.append(shape)
+        bars.append((s, shape))
+    bars, widths, samples = place_bars(v, has, zone, kind, angle, bars)
+    if widths:
+        width = float(np.clip(round(float(np.percentile(widths, 65)) / 0.05) * 0.05, 0.35, 0.45))
     info = {"angleDeg": float(angle), "pitchM": round(float(slope), 3), "widthM": width,
-            "barsSeen": int(use.sum()), "bars": len(bars), "ownPlace": snapped,
+            "bars": len(bars), "barsEstimated": sum(e for _, e in bars),
             "residualM": round(float(np.sqrt(np.mean(off[use] ** 2))), 3)}
-    return bars, width, info
+    return bars, width, info, samples
 
 
 def main():
@@ -412,7 +722,7 @@ def main():
            "source": "MMS 08LE7681, 山梨県点群データ (CC BY 4.0)",
            "lines": [{"id": i["id"], "widthM": i["width"], "unseenShare": estimated[i["id"]],
                       "points": r2(resample(lines[i["id"]], OUT_STEP))} for i in guides["lines"]],
-           "bars": [], "arrows": [], "zones": {}, "samples": samples}
+           "bars": [], "arrows": [], "zones": {}, "samples": samples, "barSamples": {}}
     for item in guides["dashes"]:
         a, b = np.array(item["from"], float), np.array(item["to"], float)
         u = (b - a) / np.hypot(*(b - a))
@@ -437,12 +747,14 @@ def main():
         out["lines"].append({"id": item["id"], "widthM": item["width"], "dash": True,
                              "points": r2(resample(np.array([a + u * ends[0] + n * d, a + u * ends[1] + n * d]), OUT_STEP))})
     for item in guides["zones"]:
-        bars, width, info = fit_zone(v, has, item, lines)
+        bars, width, info, found = fit_zone(v, has, item, lines)
         out["zones"][item["id"]] = info
-        for k, shape in enumerate(bars):
-            out["bars"].append({"zone": item["id"], "widthM": width, "points": r2(shape)})
+        out["barSamples"][item["id"]] = r2(np.array(found))
+        for shape, guessed in bars:
+            out["bars"].append({"zone": item["id"], "widthM": width, "points": r2(shape), **({"estimated": True} if guessed else {})})
+    stem = json.loads((ROOT / "src/road-data/jp-road-markings.json").read_text())["arrowDimensions"]["stemWidthM"]
     for item in guides["arrows"]:
-        tail, tip = np.array(item["tail"], float), np.array(item["tip"], float)
+        tail, tip = fit_arrow(v, has, np.array(item["tail"], float), np.array(item["tip"], float), stem)
         u = (tip - tail) / np.hypot(*(tip - tail))
         out["arrows"].append({"id": item["id"], "ways": item["ways"], "at": r2(tip - 5 * u), "to": r2(tip)})
     text = json.dumps(out, ensure_ascii=False, separators=(",", ":"))

@@ -341,10 +341,33 @@ for (const [id, samples] of Object.entries(scan.samples)) {
 }
 spread.sort((a, b) => a - b);
 
+// Bar by bar too: the middle of each bar's paint, as the scan shows it, lies
+// within 0.08 m of a bar.
+const bars = HATCHES.flatMap((z) => z.bars);
+const barSpread = [];
+for (const [id, samples] of Object.entries(scan.barSamples)) {
+  const offs = samples
+    .map((p) => Math.min(...bars.map((bar) => away(p, bar))))
+    .sort((a, b) => a - b);
+  barSpread.push(...offs);
+  const most = offs[Math.floor(offs.length * 0.9)];
+  if (!offs.length) faults.push(`${id}: no bar was read off the scan`);
+  else if (most > 0.08)
+    faults.push(
+      `${id}: a tenth of the bar readings lie over ${most.toFixed(2)} off`,
+    );
+}
+barSpread.sort((a, b) => a - b);
+
 assert(!faults.length, `${faults.length} faults\n` + faults.join("\n"));
 console.log(
   "museum paint ok, scan to line median",
   spread[spread.length >> 1].toFixed(3),
   "95%",
   spread[Math.floor(spread.length * 0.95)].toFixed(3),
+  "bars",
+  barSpread[barSpread.length >> 1].toFixed(3),
+  barSpread[Math.floor(barSpread.length * 0.95)].toFixed(3),
+  "of",
+  barSpread.length,
 );

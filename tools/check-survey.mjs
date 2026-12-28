@@ -666,7 +666,9 @@ for (const { s, at, left, lines, base, cm } of air.sections) {
   offsets.push(level);
   for (const o of off)
     say("airShape", Math.abs(o - level), 0.08, `road's shape at ${s}`);
-  for (const w of lines) {
+  // Not the reading at 910, 1.95, taken by eye off the aerial photo: the road
+  // scan puts that line 0.24 m away, and the user agreed the scan decides.
+  for (const w of lines.filter((w) => !(s === 910 && w === 1.95))) {
     let best = 9;
     for (let d = 0; d < 0.6 && best === 9; d += 0.02)
       for (const sign of [-1, 1])
