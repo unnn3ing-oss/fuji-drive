@@ -551,10 +551,9 @@ export function build(
   // after them keep their heights.
   const at1 = ([x, z], [a, b]) => Math.hypot(x - a, z - b) < 1;
   // On the measured alignment these are judged otherwise than before it: the
-  // first still stands, the next drew their heights without standing, and the
-  // others did not stand at all.
-  const kept = [[-500, -453]],
-    stood = [
+  // first list still stands, the others did not stand at all.
+  const kept = [
+      [-500, -453],
       [1286, -529],
       [1218, -579],
     ],
@@ -569,7 +568,6 @@ export function build(
     list.some((p) => at1([x, z], p as [number, number]));
   for (let [x, z] of map.homes)
     if (at1([x, z], [1942, -105])) random();
-    else if (listed(stood, x, z)) random();
     else if (
       !listed(absent, x, z) &&
       wasSafe(x, z) &&

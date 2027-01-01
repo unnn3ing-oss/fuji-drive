@@ -13,6 +13,7 @@ const { roadNetwork, toY } = await import("../src/elevation.ts");
 const { roadEdge, roadPoint, sectionAtPoint } =
   await import("../src/network.ts");
 const { roadPavement } = await import("../src/roadside.ts");
+const { rise } = await import("../src/crossfall.ts");
 
 const read = (name) => JSON.parse(readFileSync(name));
 const map = read("public/world.json"),
@@ -53,7 +54,11 @@ for (let i = 0; i < n; i++) {
   assert.deepEqual(ring.slopes[i], before.slopes[i], "crossfall at " + i);
 }
 const aligned = ring.aligned.flatMap((a, i) => (a ? [i] : []));
-assert(aligned.length > 1200 && outside > n - aligned.length - 20, "coverage");
+// The alignment stays on the segment it was measured for.
+assert(
+  aligned.length > 1200 && aligned[0] >= 2340 && aligned.at(-1) <= 3630,
+  "coverage",
+);
 
 // The road as built, against the measurement itself: read here from the trace,
 // so that a fault in the generator cannot hide itself.
@@ -94,6 +99,8 @@ function crossing(row, k, near) {
 const rows = new Map(align.rows.map((row) => [row[col("s")], row]));
 const from = align.rows[0][col("s")] + align.blendM;
 const off = { centre: [], left: [], right: [], height: [] };
+// Per cent the built road's crossfall is from the scan's.
+const tilt = [];
 for (const r of raw) {
   const row = rows.get(r.s);
   if (!row || r.s < from) continue;
@@ -130,6 +137,16 @@ for (const r of raw) {
       r[side + "Q"] === 2
     )
       off[side].push([Math.abs(hit.w - r[side]), r.s]);
+  if (centreBasis === "lines")
+    for (const [side, w] of [
+      ["left", 1],
+      ["right", -1],
+    ]) {
+      if (r[side + "Slope"] === null || r[side + "Q"] !== 2) continue;
+      const built =
+        100 * w * (rise(ring.slopes[i], 2 * w) - rise(ring.slopes[i], w));
+      tilt.push([Math.abs(built - r[side + "Slope"]), r.s]);
+    }
   // The height of the scan, at its crown.
   if (centreBasis === "lines" && Math.abs(middle.w - r.crown) < 0.5) {
     const y =
@@ -152,6 +169,13 @@ for (const [name, list] of Object.entries(off)) {
   };
 }
 console.log(report);
+tilt.sort((a, b) => a[0] - b[0]);
+const high = tilt[Math.floor((tilt.length - 1) * 0.99)][0],
+  [most, there] = tilt.at(-1);
+console.log("crossfall", { places: tilt.length, p99: high, worst: most, there });
+// The generator smooths the scan's crossfall over about 12 m.
+assert(tilt.length > 300, "places compared: crossfall");
+assert(high <= 2 && most <= 4, `crossfall: ${most} % at s ${there}`);
 for (const name of ["centre", "left", "right", "height"]) {
   assert(report[name].places > 300, "places compared: " + name);
   const limit = name === "height" ? HEIGHT : LINE;
