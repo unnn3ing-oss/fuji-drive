@@ -172,7 +172,12 @@ console.log(report);
 tilt.sort((a, b) => a[0] - b[0]);
 const high = tilt[Math.floor((tilt.length - 1) * 0.99)][0],
   [most, there] = tilt.at(-1);
-console.log("crossfall", { places: tilt.length, p99: high, worst: most, there });
+console.log("crossfall", {
+  places: tilt.length,
+  p99: high,
+  worst: most,
+  there,
+});
 // The generator smooths the scan's crossfall over about 12 m.
 assert(tilt.length > 300, "places compared: crossfall");
 assert(high <= 2 && most <= 4, `crossfall: ${most} % at s ${there}`);
