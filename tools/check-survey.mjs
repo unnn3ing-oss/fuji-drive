@@ -25,11 +25,17 @@ const read = (name) => JSON.parse(readFileSync(name));
 const map = read("public/world.json"),
   profile = read("public/profile.json"),
   // Read here as well, so that a fault in survey.ts cannot hide itself.
-  book = read("public/ring-survey.json");
+  book = read("public/ring-survey.json"),
+  align = read("public/ring-align.json");
 const LINE = 0.3, // metres, for the centre line and the kerbs
   HEIGHT = 0.1;
-const { ring, links, centers } = roadNetwork(map, profile, book.stretches),
-  { ring: before } = roadNetwork(map, profile, []);
+const { ring, links, centers } = roadNetwork(
+    map,
+    profile,
+    book.stretches,
+    align,
+  ),
+  { ring: before } = roadNetwork(map, profile, [], align);
 const n = ring.pts.length;
 // The stretches hold just these vertices of `road`, and no more.
 assert.deepEqual(
@@ -736,7 +742,7 @@ for (const stretch of book.stretches) {
 
 // Where the level strips beside the road hand over to the surveyed sides, no
 // place that carried the car before is without ground.
-const plain = roadNetwork(map, profile, []);
+const plain = roadNetwork(map, profile, [], align);
 const old = overhead(
   near(
     ((c) =>

@@ -19,6 +19,7 @@ const roads = buildRoads(
   read("world.json"),
   read("profile.json"),
   read("ring-survey.json").stretches,
+  read("ring-align.json"),
 );
 /** Everything a lane is, as plain data. */
 const plain = (lanes) =>

@@ -21,7 +21,7 @@ registerHooks({resolve:(name,c,next)=>next(/^\\.{1,2}\\/[a-z0-9/]+$/.test(name)?
 const {roadNetwork}=await import('./src/elevation.ts');
 const {TUNNELS}=await import('./src/tunnels.ts');
 const read=name=>JSON.parse(readFileSync('public/'+name+'.json'));
-const {ring}=roadNetwork(read('world'),read('profile'),read('ring-survey').stretches);
+const {ring}=roadNetwork(read('world'),read('profile'),read('ring-survey').stretches,read('ring-align'));
 console.log(JSON.stringify([TUNNELS,ring.pts.map(({x,z},i)=>[x,z,ring.survey.rows[i]?.k||0])]));
 """
 portals, ring = json.loads(subprocess.check_output(['node','--input-type=module','-e',js]))

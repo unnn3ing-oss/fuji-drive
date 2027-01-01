@@ -38,6 +38,7 @@ const world = (taking) => {
     json("profile.json"),
     bytes("ground.bin"),
     json("ring-survey.json").stretches,
+    json("ring-align.json"),
     undefined,
     taking,
   );
@@ -94,6 +95,7 @@ const collected = collectPaint(
   json("world.json"),
   json("profile.json"),
   json("ring-survey.json").stretches,
+  json("ring-align.json"),
 );
 const forms = (all) => all.map((l) => `${l.id} ${l.fp}`).sort();
 assert.deepEqual(forms(collected.lines), forms(lines), "the editor's lines");
@@ -861,6 +863,7 @@ for (const [aside, past] of [
       json("world.json"),
       json("profile.json"),
       json("ring-survey.json").stretches,
+      json("ring-align.json"),
     ),
   );
   const lanes = Object.entries(flow.lanes).map(([id, l]) => [id, sampleOf(l)]);

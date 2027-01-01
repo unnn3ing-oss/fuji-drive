@@ -24,7 +24,12 @@ const read = (name) => JSON.parse(readFileSync("public/" + name));
 const map = read("world.json"),
   profile = read("profile.json"),
   book = read("ring-survey.json");
-const { ring, links, centers } = roadNetwork(map, profile, book.stretches);
+const { ring, links, centers } = roadNetwork(
+  map,
+  profile,
+  book.stretches,
+  read("ring-align.json"),
+);
 const museum = interchange(),
   walks = sidewalkGeometry(ring);
 for (const g of Object.values(walks)) drape(g, -0.015);

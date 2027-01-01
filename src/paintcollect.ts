@@ -16,16 +16,18 @@ import { route137Layout } from "./route137";
 import { southJunction } from "./south";
 import { surveyLetters, surveyPaint } from "./sidewalks";
 import type { Stretch } from "./survey";
+import type { Align } from "./ringalign";
 
 export function collectPaint(
   map: any,
   profile: Profile,
   stretches: Stretch[],
+  align: Align,
 ) {
   beginPaint([], true);
   const scene = new T.Scene(),
     plain = new T.MeshBasicMaterial();
-  const { ring, links, centers } = roadNetwork(map, profile, stretches);
+  const { ring, links, centers } = roadNetwork(map, profile, stretches, align);
   // As world.ts finds it, heights and all.
   const closest = (p: T.Vector3Like) => {
     let best = Infinity,

@@ -60,6 +60,8 @@ export function lakeside(
   end: number,
   slopes?: Crossfall[],
   beat?: number[], // each point's number on the line as first paced
+  // How much further out the posts stand where the road was measured wider.
+  wider: (i: number, side: number) => number = () => 0,
 ) {
   const group = new T.Group();
   scene.add(group);
@@ -67,6 +69,7 @@ export function lakeside(
     barriers = [];
   // Heights follow the banked road, like the ground the posts stand on.
   const shift = (i, w) => {
+    w += Math.sign(w) * wider(i, w);
     const p = pts[i].clone().addScaledVector(side[i], w);
     p.y += rise(slopes?.[i], w);
     return p;

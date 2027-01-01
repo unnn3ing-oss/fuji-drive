@@ -21,6 +21,7 @@ const roads = buildRoads(
   read("world.json"),
   read("profile.json"),
   read("ring-survey.json").stretches,
+  read("ring-align.json"),
 );
 const paint = C.lanePaint(roads);
 const { solid, doubled, arrows } = paint;

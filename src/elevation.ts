@@ -14,6 +14,7 @@ import {
   surveySlopes,
   type Stretch,
 } from "./survey";
+import { alignRing, alignSlopes, type Align } from "./ringalign";
 import { northGround } from "./junction";
 import { fromSouth, SOUTH } from "./rules";
 // Road heights and the ground around them, from tools/elevation.py. No
@@ -149,6 +150,7 @@ export function roadNetwork(
   },
   profile: Profile,
   stretches: Stretch[], // none for the estimated road alone
+  align: Align,
 ) {
   const vec = ([x, z]: number[]) => new T.Vector3(x, 0, z);
   const { curve, pts, beat, rejoin, before } = ringPoints(
@@ -163,8 +165,15 @@ export function roadNetwork(
     pts.map((p) => p.clone()),
     true,
   );
+  // The ring as it would be without the measured alignment.
+  const unaligned = pts.map((p) => p.clone());
+  surveyRing(unaligned, stretches);
+  // Measured first, so that the survey's fade starts on the measured road.
+  const aligned = alignRing(pts, align);
   const survey = surveyRing(pts, stretches);
   const ring = makePath("ring", pts, true);
+  ring.aligned = aligned;
+  ring.unaligned = unaligned;
   ring.survey = survey;
   ring.beat = beat;
   ring.rejoin = rejoin;
@@ -175,7 +184,7 @@ export function roadNetwork(
     0,
   );
   ring.northStation = ring.stations[north];
-  ring.sections = surveySections(ring, survey);
+  ring.sections = surveySections(ring, survey, aligned);
   const links = map.edges.map((edge) => {
     const c = new T.CatmullRomCurve3(edge.pts.map(vec));
     const points = c.getSpacedPoints(Math.ceil(c.getLength() / 3));
@@ -192,7 +201,10 @@ export function roadNetwork(
         : pts.reduce((a, b) => (flat(b, c) < flat(a, c) ? b : a)).y;
     return c;
   });
-  ring.slopes = surveySlopes(crossfalls(estimated, centers), survey);
+  ring.slopes = surveySlopes(
+    alignSlopes(crossfalls(estimated, centers), aligned),
+    survey,
+  );
   const bypass = links.find(({ id }) => id === "bypass");
   if (bypass) leave(ring, bypass);
   return { curve, ring, links, centers };

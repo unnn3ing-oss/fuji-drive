@@ -29,8 +29,14 @@ const { ring, links, centers } = roadNetwork(
     map,
     profile,
     JSON.parse(read("ring-survey.json")).stretches,
+    JSON.parse(read("ring-align.json")),
   ),
-  { ring: estimate } = roadNetwork(map, profile, []);
+  { ring: estimate } = roadNetwork(
+    map,
+    profile,
+    [],
+    JSON.parse(read("ring-align.json")),
+  );
 const span = new CatmullRomCurve3(
   map.bridge.map(([x, z]) => new Vector3(x, 0, z)),
 );

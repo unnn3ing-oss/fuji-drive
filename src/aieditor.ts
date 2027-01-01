@@ -126,17 +126,19 @@ export async function run() {
 
   // --- The road, the paint and the draft ------------------------------------
 
-  const [map, profile, survey] = await Promise.all(
-    ["world.json", "profile.json", "ring-survey.json"].map(async (name) => {
-      const res = await fetch(new URL(name, location.href));
-      if (!res.ok) throw new Error(`${name}：HTTP ${res.status}`);
-      return res.json();
-    }),
+  const [map, profile, survey, align] = await Promise.all(
+    ["world.json", "profile.json", "ring-survey.json", "ring-align.json"].map(
+      async (name) => {
+        const res = await fetch(new URL(name, location.href));
+        if (!res.ok) throw new Error(`${name}：HTTP ${res.status}`);
+        return res.json();
+      },
+    ),
   ).catch((e) => {
     say(`道路資料載入失敗：${e.message}`);
     throw e;
   });
-  const roads = buildRoads(map, profile, survey.stretches);
+  const roads = buildRoads(map, profile, survey.stretches, align);
   const paint = lanePaint(roads);
   /** The lanes as built, without any route: what stretches are chosen on. */
   const base = buildFlow(roads, []);
@@ -385,7 +387,7 @@ export async function run() {
     ramp = new Path2D(),
     lake = new Path2D();
   poly(lake, map.lake, true);
-  for (const q of roadSurface(map, profile, survey.stretches).quads)
+  for (const q of roadSurface(map, profile, survey.stretches, align).quads)
     poly(ground, q, true);
   const side = (w: number) =>
     roads.bridge.pts.map((p, i) => [

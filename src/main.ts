@@ -126,7 +126,7 @@ async function start() {
     worker.onerror = reject;
     worker.postMessage(new URL(".", location.href).href);
   });
-  const { map, profile, survey, dem, ground, roadside } = await data;
+  const { map, profile, survey, align, dem, ground, roadside } = await data;
   worker.terminate();
   if (param.has("bench")) return (await import("./bench")).run(map, dem, param);
   await stage(0.45, "啟動繪圖…");
@@ -158,6 +158,7 @@ async function start() {
     profile,
     ground,
     survey.stretches,
+    align,
     roadside,
   );
   await stage(0.9, "配置車流…");

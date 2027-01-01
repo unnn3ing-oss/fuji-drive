@@ -26,6 +26,7 @@ import {
   roadEdge,
   roadPoint,
   laneDividerAt,
+  widening,
 } from "./network";
 import { ringPaint } from "./ringpaint";
 import { beginPaint, endPaint } from "./paintrecord";
@@ -37,6 +38,7 @@ import {
   roadNetwork,
   type Profile,
 } from "./elevation";
+import type { Align } from "./ringalign";
 import {
   poleFrame,
   cableSpan,
@@ -85,6 +87,7 @@ export function build(
   profile: Profile,
   ground: ArrayBuffer,
   stretches: Stretch[],
+  align: Align,
   roadside?: ArrayBuffer,
   /** Keeps what was painted, for the checks. */
   taking = false,
@@ -122,7 +125,12 @@ export function build(
   land.position.y = -0.5;
   land.userData.far = true;
   scene.add(land);
-  const { curve, ring, links, centers } = roadNetwork(map, profile, stretches);
+  const { curve, ring, links, centers } = roadNetwork(
+    map,
+    profile,
+    stretches,
+    align,
+  );
   const { pts, side } = ring,
     n = pts.length,
     at = (i) => pts[(i + n) % n];
@@ -196,6 +204,11 @@ export function build(
   scene.add(new T.Mesh(roadPavement(under), asphalt));
   // Nothing stands on a carriageway or a junction surface.
   const paved = roadway([...paths, under], areas);
+  // The ring as it was before its alignment was measured. Trees still stand
+  // and draw their chance by it, and go only where the road has moved onto
+  // them.
+  const was = makePath("ring", ring.unaligned!, true);
+  const wasPaved = roadway([was, ...paths.slice(1), under], areas);
   const junction = (p) => centers.some((c, i) => flat(c, p) < [14, 12, 8][i]);
   const nearBridge = (p) =>
     [bridge.path, ...links].some((path) =>
@@ -207,7 +220,9 @@ export function build(
       idx = [];
     for (let i = 0; i < n; i++) {
       for (const w of [a, b]) {
-        const p = roadPoint(ring, i, w);
+        // Out with the paving where it was measured wider.
+        const out = Math.sign(w) * widening(ring, i, w);
+        const p = roadPoint(ring, i, w + out);
         uv.push((w + 3.7) / 7.4, i / 3);
         pos.push(p.x, p.y + y, p.z);
       }
@@ -294,7 +309,16 @@ export function build(
   );
   const start = closest(vec(-384, 0, -321)),
     end = closest(vec(500, 0, -293)); // the west mouth of the tunnel
-  const coast = lakeside(scene, pts, side, start, end, ring.slopes, ring.beat);
+  const coast = lakeside(
+    scene,
+    pts,
+    side,
+    start,
+    end,
+    ring.slopes,
+    ring.beat,
+    (i, w) => widening(ring, i, w),
+  );
   const gate = scenery(scene, paths, closest, inLake, model, profile.grid);
   const far = farHeight(new Uint16Array(dem));
   /** The ground as drawn: near the roads, the plain or the hills beyond. */
@@ -302,6 +326,16 @@ export function build(
     Math.max(gate.drawn(x, z) ?? -0.5, far(x, z));
   /** The state of chance in v0.5.6 where the ring's trees pass the museum. */
   const REJOIN_SEED = 1534637430;
+  /** And that just past the measured alignment (v0.5.17), likewise. */
+  const ALIGN_SEED = 1160391227;
+  const pastAligned =
+    ring.aligned!.reduce((last, a, i) => (a ? i : last), -1) + 1;
+  /** Ring points whose roadside tree is judged to be under a hill, or not,
+   * otherwise than before the alignment: the hills are built from the road's
+   * line. As the ring was (v0.5.17). */
+  const REHILLED = new Set([
+    2584, 2588, 2732, 2792, 2800, 2832, 2948, 3564, 3576, 3596,
+  ]);
   let seed = 72;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const chunks = new Map<string, any>(),
@@ -324,8 +358,9 @@ export function build(
     const s = 4 + random() * 7;
     if (r137.keepClear(x, z, s * 0.4)) return;
     if (model.height(x, z) < -0.3) return; // under water
-    if (paved(x, z, s * 0.36 + 0.3)) return; // the crown clears the road
+    if (wasPaved(x, z, s * 0.36 + 0.3)) return; // the crown clears the road
     if (
+      paved(x, z, s * 0.36 + 0.3) ||
       Math.abs(locateRamp(x, z)?.w ?? Infinity) < 8 ||
       besideWalk(x, z, 0.8) ||
       inPolygon(x, z, NORTH.apron)
@@ -393,7 +428,11 @@ export function build(
   // Where walks were surveyed a pole stands behind them, and moves along to
   // keep out of the drives. Where the real ones stand was not traced.
   function polePlace(i: number) {
-    if (!inSurvey(ring, i)) return poleFrame(pts[i], side[i]);
+    if (!inSurvey(ring, i))
+      return poleFrame(
+        pts[i].clone().addScaledVector(side[i], widening(ring, i, 1)),
+        side[i],
+      );
     for (const step of [0, 1, -1, 2, -2, 3, -3, 4, -4]) {
       const k = i + step;
       if (!inSurvey(ring, k)) continue;
@@ -464,6 +503,7 @@ export function build(
   const beat = ring.beat;
   for (let i = 0; i < n; i++) {
     const p = pts[i];
+    if (i === pastAligned) seed = ALIGN_SEED;
     // Past the replaced bend the trees draw from the same place as before.
     if (i === ring.rejoin) seed = REJOIN_SEED;
     for (let a = -2; a <= 2; a++)
@@ -473,12 +513,14 @@ export function build(
         );
     if (junction(p)) continue;
     if (beat[i] % 4 === 0) {
-      const t = p.clone().addScaledVector(side[i], 9 + random() * 18);
-      if (!nearBridge(t) && !gate.covered(t.x, t.z) && !southCovered(t.x, t.z))
-        tree(t.x, t.z);
+      const t = was.pts[i]
+        .clone()
+        .addScaledVector(was.side[i], 9 + random() * 18);
+      const under = gate.covered(t.x, t.z) !== REHILLED.has(i);
+      if (!nearBridge(t) && !under && !southCovered(t.x, t.z)) tree(t.x, t.z);
     }
     if (beat[i] % 2 === 0) {
-      const r = p.clone().addScaledVector(side[i], -4);
+      const r = p.clone().addScaledVector(side[i], -4 - widening(ring, i, -1));
       if (
         !nearBridge(r) &&
         !inSurvey(ring, i) &&
@@ -488,30 +530,60 @@ export function build(
         add(4, r.x, r.y + 0.28, r.z, 0.14, 0.8, 0.14);
     }
   }
-  for (const p of [bridge.path, ...links].flatMap((path) => path.pts))
-    for (let x = -2; x <= 2; x++)
-      for (let z = -2; z <= 2; z++)
-        roadCells.add(
-          [Math.floor(p.x / 6) + x, Math.floor(p.z / 6) + z].join(),
-        );
-  const safe = (x, z) =>
-    !roadCells.has([Math.floor(x / 6), Math.floor(z / 6)].join());
+  const beside = (cells: Set<string>, points: T.Vector3[]) => {
+    for (const p of points)
+      for (let x = -2; x <= 2; x++)
+        for (let z = -2; z <= 2; z++)
+          cells.add([Math.floor(p.x / 6) + x, Math.floor(p.z / 6) + z].join());
+    return cells;
+  };
+  const others = [bridge.path, ...links].flatMap((path) => path.pts);
+  // Each thing that stands takes the next of one run of chance: whether it
+  // does is judged by the road before its alignment was measured, so that
+  // none elsewhere changes. What the measured road has moved onto goes.
+  const oldCells = beside(beside(new Set(), ring.unaligned!), others);
+  beside(roadCells, others);
+  const cell = (x, z) => [Math.floor(x / 6), Math.floor(z / 6)].join();
+  const safe = (x, z) => !roadCells.has(cell(x, z));
+  const wasSafe = (x, z) => !oldCells.has(cell(x, z));
   // The bend by the museum of art moved the road off one house's plot and onto
   // another's: the one still draws, the other does not, and all the houses
   // after them keep their heights.
   const at1 = ([x, z], [a, b]) => Math.hypot(x - a, z - b) < 1;
+  // On the measured alignment these are judged otherwise than before it: the
+  // first still stands, the next drew their heights without standing, and the
+  // others did not stand at all.
+  const kept = [[-500, -453]],
+    stood = [
+      [1286, -529],
+      [1218, -579],
+    ],
+    absent = [
+      [667, -312],
+      [660, -261],
+      [-602, -332],
+      [-741, -277],
+      [-730, -299],
+    ];
+  const listed = (list: number[][], x, z) =>
+    list.some((p) => at1([x, z], p as [number, number]));
   for (let [x, z] of map.homes)
     if (at1([x, z], [1942, -105])) random();
+    else if (listed(stood, x, z)) random();
     else if (
-      safe(x, z) &&
+      !listed(absent, x, z) &&
+      wasSafe(x, z) &&
       // The mapped house at the south junction stands on level land above the
       // ring, which falls away beside it: no hillside.
-      (!gate.covered(x, z) || flat(vec(x, 0, z), centers[1]) < 60) &&
+      (listed(kept, x, z) ||
+        !gate.covered(x, z) ||
+        flat(vec(x, 0, z), centers[1]) < 60) &&
       !southCovered(x, z) &&
       Math.abs(z) < 2600 &&
       !(x > -490 && x < -320 && z > -400 && z < -210)
     ) {
       let h = at1([x, z], [1879, 292]) ? 5 : 3 + Math.floor(random() * 3) * 2;
+      if (!safe(x, z)) continue;
       const spots = [-4.5, 0, 4.5].flatMap((a) =>
         [-3.5, 0, 3.5].map((b): [number, number] => [x + a, z + b]),
       );
@@ -533,7 +605,7 @@ export function build(
   for (let i = 0; i < 10000; i++) {
     let x = random() * 9000 - 4500,
       z = random() * 6300 - 3000;
-    if (safe(x, z) && (z < -750 || z > 2300 || x < -3200 || x > 2350))
+    if (wasSafe(x, z) && (z < -750 || z > 2300 || x < -3200 || x > 2350))
       tree(x, z);
   }
   // Flower rows at Oishi Park, staggered to leave a walking path.
@@ -547,21 +619,21 @@ export function build(
     for (let i = 0; i < 108; i++) {
       const x = -467 + row * 3 + random() * 0.9,
         z = -366 + i + random() * 0.5;
-      if (inLake(x, z) || !safe(x, z) || Math.abs(x + 424) < 2) continue;
-      petals.setMatrixAt(
-        flowers,
-        matrix
-          .makeScale(0.91, 0.65 + random() * 0.35, 0.93)
-          .setPosition(x, model.height(x, z) - 0.15, z),
-      );
-      petals.setColorAt(
-        flowers++,
-        new T.Color().setHSL(
+      if (inLake(x, z) || !wasSafe(x, z) || Math.abs(x + 424) < 2) continue;
+      const tall = 0.65 + random() * 0.35,
+        colour = new T.Color().setHSL(
           0.705 + random() * 0.05,
           0.45,
           0.44 + random() * 0.24,
-        ),
+        );
+      if (!safe(x, z)) continue;
+      petals.setMatrixAt(
+        flowers,
+        matrix
+          .makeScale(0.91, tall, 0.93)
+          .setPosition(x, model.height(x, z) - 0.15, z),
       );
+      petals.setColorAt(flowers++, colour);
     }
   petals.count = flowers;
   scene.add(petals);

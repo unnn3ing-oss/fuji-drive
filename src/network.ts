@@ -7,6 +7,7 @@ import {
 // Road geometry that does not depend on rendering, so Node can test it.
 import * as T from "three/webgpu";
 import {
+  LEGACY_HALF_WIDTH,
   legacyCrossSection,
   northApproach,
   legacySections,
@@ -15,6 +16,7 @@ import {
   type CrossSection,
 } from "./crosssection";
 import type { Survey } from "./survey";
+import type { Aligned } from "./ringalign";
 
 // Metres above sea level, from the GSI elevation tiles.
 export const LAKE = 830.5;
@@ -31,6 +33,9 @@ export type Path = {
   slopes?: Crossfall[];
   northStation?: number; // Route 137, north bridge junction
   survey?: Survey; // stretches laid out from the road scan
+  /** The ring only: its measured alignment (ringalign.ts), and it without that. */
+  aligned?: (Aligned | undefined)[];
+  unaligned?: T.Vector3[];
   /** The ring only: see `ringPoints` in elevation.ts. */
   beat?: number[];
   rejoin?: number;
@@ -261,6 +266,17 @@ export function roadEdge(
     for (const element of left ? section.leftSide : section.rightSide)
       if (element.type === "sidewalk") width += element.widthM;
   return side * width;
+}
+
+/**
+ * How much further out than on the estimated road a thing beside it has to
+ * stand to clear the measured paving.
+ */
+export function widening(path: Pick<Path, "aligned">, i: number, side: number) {
+  const a = path.aligned?.[i];
+  return a
+    ? Math.max(0, (side > 0 ? a.pavedLeft : a.pavedRight) - LEGACY_HALF_WIDTH)
+    : 0;
 }
 
 /** Leftmost driving lane in the requested direction, in path coordinates. */

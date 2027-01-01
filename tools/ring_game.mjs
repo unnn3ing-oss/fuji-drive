@@ -23,7 +23,7 @@ const read = (name) => JSON.parse(readFileSync(name));
 const map = read("public/world.json"),
   profile = read("public/profile.json"),
   book = read("public/ring-survey.json");
-const { ring, centers } = roadNetwork(map, profile, book.stretches);
+const { ring, centers } = roadNetwork(map, profile, book.stretches, read("public/ring-align.json"));
 const n = ring.pts.length,
   road = map.road;
 

@@ -1,6 +1,7 @@
 // What the two top-view editors share: the view from above (north up) and the
 // road as the game builds it. No DOM.
 import { roadNetwork } from "./elevation";
+import type { Align } from "./ringalign";
 import { roadEdge, roadPoint } from "./network";
 import type { Stretch } from "./survey";
 
@@ -34,8 +35,13 @@ export function zoomAt(
 
 /** The pavement of the ring and link roads as quads, from the game's own
  * geometry. */
-export function roadSurface(map: any, profile: any, stretches: Stretch[]) {
-  const network = roadNetwork(map, profile, stretches);
+export function roadSurface(
+  map: any,
+  profile: any,
+  stretches: Stretch[],
+  align: Align,
+) {
+  const network = roadNetwork(map, profile, stretches, align);
   const quads: XZ[][] = [];
   for (const path of [network.ring, ...network.links]) {
     const edge = (side: number) =>
@@ -54,13 +60,21 @@ export function roadSurface(map: any, profile: any, stretches: Stretch[]) {
 }
 
 export async function loadRoad() {
-  const [map, profile, survey] = await Promise.all(
-    ["world.json", "profile.json", "ring-survey.json"].map(async (name) => {
-      const res = await fetch(new URL(name, location.href));
-      if (!res.ok) throw new Error(`${name}：HTTP ${res.status}`);
-      return res.json();
-    }),
+  const [map, profile, survey, align] = await Promise.all(
+    ["world.json", "profile.json", "ring-survey.json", "ring-align.json"].map(
+      async (name) => {
+        const res = await fetch(new URL(name, location.href));
+        if (!res.ok) throw new Error(`${name}：HTTP ${res.status}`);
+        return res.json();
+      },
+    ),
   );
   const stretches: Stretch[] = survey.stretches;
-  return { map, profile, stretches, ...roadSurface(map, profile, stretches) };
+  return {
+    map,
+    profile,
+    stretches,
+    align: align as Align,
+    ...roadSurface(map, profile, stretches, align),
+  };
 }

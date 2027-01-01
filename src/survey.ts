@@ -8,6 +8,7 @@
 // Node can test it.
 import * as T from "three/webgpu";
 import { rise, type Crossfall } from "./crossfall";
+import { alignedSection, type Aligned } from "./ringalign";
 import {
   LEGACY_HALF_WIDTH,
   type CrossSection,
@@ -232,40 +233,56 @@ export function surveySlopes(estimate: Crossfall[], survey: Survey) {
   });
 }
 
-/** The base section cut open, with one section for each surveyed point. */
-export function surveySections(path: Path, survey: Survey): RoadSection[] {
+/**
+ * The base section cut open, with one section for each point that is surveyed
+ * or on the measured alignment.
+ */
+export function surveySections(
+  path: Path,
+  survey: Survey,
+  aligned: (Aligned | undefined)[] = [],
+): RoadSection[] {
   const [base] = path.sections;
   const out: RoadSection[] = [];
   let from = 0;
-  for (const { stretch, from: first, to: last } of survey.runs) {
-    for (let i = first; i <= last; i++) {
-      const row = survey.rows[i];
-      if (!row?.k) continue;
-      const startS = path.stations[i];
-      if (from < startS)
-        out.push({
-          ...base,
-          id: base.id + ":" + out.length,
-          startS: from,
-          endS: startS,
-        });
-      from = path.stations[i + 1];
+  path.pts.forEach((_, i) => {
+    const row = survey.rows[i],
+      measured = aligned[i];
+    if (!row?.k && !measured) return;
+    const startS = path.stations[i];
+    if (from < startS)
       out.push({
         ...base,
-        id: `${stretch.id}:${i}`,
-        startS,
-        endS: from,
-        crossSection: blended(
-          northApproach(base.crossSection, northDistance(path, startS)),
-          row,
-        ),
-        evidence: stretch.evidence.filter(
-          ({ s }) => !s || (row.s >= s[0] && row.s <= s[1]),
-        ),
-        surveyed: true,
+        id: base.id + ":" + out.length,
+        startS: from,
+        endS: startS,
       });
-    }
-  }
+    from = path.stations[i + 1] ?? path.lengthM;
+    const own = measured
+      ? alignedSection(base.crossSection, measured)
+      : base.crossSection;
+    out.push({
+      ...base,
+      id: `${row?.k ? row.stretch.id : "align"}:${i}`,
+      startS,
+      endS: from,
+      crossSection: row?.k
+        ? blended(northApproach(own, northDistance(path, startS)), row)
+        : own,
+      evidence: row?.k
+        ? row.stretch.evidence.filter(
+            ({ s }) => !s || (row.s >= s[0] && row.s <= s[1]),
+          )
+        : [
+            {
+              field: "alignment",
+              source: "mms",
+              reference: "public/ring-align.json",
+            },
+          ],
+      surveyed: !!row?.k,
+    });
+  });
   out.push({ ...base, startS: from });
   return out;
 }

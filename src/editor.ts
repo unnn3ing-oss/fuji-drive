@@ -568,7 +568,9 @@ export async function run() {
     }
     for (const [l, was] of changed) {
       lanes ??= Object.entries(
-        buildFlow(buildRoads(road.map, road.profile, road.stretches)).lanes,
+        buildFlow(
+          buildRoads(road.map, road.profile, road.stretches, road.align),
+        ).lanes,
       ).map(([id, lane]): [string, number[][]] => [id, sampleOf(lane)]);
       for (const { lane, p } of carsOn(lanes, l.points, l.width, was))
         warnings.push({
@@ -1872,7 +1874,7 @@ export async function run() {
       if (param.has("check") && (window as any).__failPaint)
         throw new Error("check");
       layer = new BaseLayer(
-        collectPaint(road.map, road.profile, road.stretches),
+        collectPaint(road.map, road.profile, road.stretches, road.align),
       );
       held = E.readEdits(localStorage);
       stored = savedStored = held.data ?? fileStored;

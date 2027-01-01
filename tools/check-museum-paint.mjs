@@ -16,6 +16,7 @@ const { ring } = roadNetwork(
   read("public/world.json"),
   read("public/profile.json"),
   read("public/ring-survey.json").stretches,
+  read("public/ring-align.json"),
 );
 const museum = read("src/road-data/interchange.json");
 const { stretch } = ring.survey.runs[0];

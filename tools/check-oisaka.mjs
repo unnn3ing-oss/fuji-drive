@@ -22,7 +22,7 @@ const read = (name) => JSON.parse(readFileSync("public/" + name));
 const map = read("world.json"),
   profile = read("profile.json"),
   book = read("ring-survey.json");
-const { ring, links, centers } = roadNetwork(map, profile, book.stretches);
+const { ring, links, centers } = roadNetwork(map, profile, book.stretches, read("ring-align.json"));
 const bytes = readFileSync("public/ground.bin");
 const model = groundModel(
   profile.grid,

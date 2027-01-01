@@ -28,6 +28,7 @@ const { ring } = roadNetwork(
   read("public/world.json"),
   read("public/profile.json"),
   book.stretches,
+  read("public/ring-align.json"),
 );
 const { stretch } = ring.survey.runs[0],
   total = lengthOf(stretch),

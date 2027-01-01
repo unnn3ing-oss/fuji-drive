@@ -72,6 +72,10 @@ export function drawnHeight(tiles: Pick<Tile,"land">[]) {
 const REJUDGED = new Set([
   22879, 31654, 32326, 32327, 33662, 35063, 35064, 35682, 35740, 36356, 36411,
   36414, 37033, 37091, 38371, 59129, 61828, 65870, 76228, 82210,
+  // And since the ring was laid on its measured alignment from 大石公園 to
+  // index 500 (v0.5.18).
+  12677, 12678, 16481, 17152, 18499, 19175, 19849, 19853, 19858, 20534, 20539,
+  20554, 25419, 25421, 27267, 29287, 30637, 31314, 31989, 32660, 38089,
 ]);
 export function groundGeometry(
   model: GroundModel,

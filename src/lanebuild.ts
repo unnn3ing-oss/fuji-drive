@@ -5,6 +5,7 @@ import * as T from "three/webgpu";
 import ROUTES from "./road-data/ai-routes.json" with { type: "json" };
 import { validate, type Route } from "./airoutesdata";
 import { lift, roadNetwork } from "./elevation";
+import type { Align } from "./ringalign";
 import { flat, makePath, raiseDeck } from "./network";
 import { CROSSINGS, SIGNALS, setback } from "./rules";
 import { surveyedStop, type Stretch } from "./survey";
@@ -13,8 +14,13 @@ import { trafficModel } from "./traffic";
 /** The routes saved in the project. */
 export const projectRoutes = () => validate(ROUTES).routes;
 
-export function buildRoads(map: any, profile: any, stretches: Stretch[]) {
-  const network = roadNetwork(map, profile, stretches);
+export function buildRoads(
+  map: any,
+  profile: any,
+  stretches: Stretch[],
+  align: Align,
+) {
+  const network = roadNetwork(map, profile, stretches, align);
   const curve = new T.CatmullRomCurve3(
     map.bridge.map(([x, z]: number[]) => new T.Vector3(x, 0, z)),
   );
