@@ -1,0 +1,7 @@
+{
+ "note": "Places where the measurement of tools/ring_measure.py could not give the road's centre by itself. Each run is [s, w] points, w metres to the left of the measurement's reference line, picked by eye on the scan's intensity strips of tools/ring_strip.py; tools/ring_align.py takes them from the first s of a run to its last, as its `basis`. `lines`: the road runs several metres off the game's line and its painted edge lines went unread; midway between the two, each moved to the brightest place within 0.4 m where there is one. `edges`: one edge line is worn away and the kerbs were read only loosely (q 1 or 0 on a side); midway between the two edges of the asphalt, looked over by eye.",
+ "runs": [
+  {"basis": "lines", "points": [[7790, 3.49], [7800, 2.2], [7810, 1.08], [7820, -0.7], [7830, -2.21], [7840, -3.29], [7850, -3.87], [7860, -4.1], [7870, -4.02], [7880, -3.75]]},
+  {"basis": "edges", "points": [[8790, -0.75], [8800, -0.75], [8810, -0.65], [8820, -0.75], [8830, -0.8], [8840, -0.75], [8850, -0.67], [8860, -0.3]]}
+ ]
+}
