@@ -63,6 +63,7 @@ CHROMIUM="$(node -p "require('playwright').chromium.executablePath()")" URL=http
 | src/route137.ts | 北端路口東北方的國道 137 號：第二車道、路面字、擋土牆、攤販、標誌架。位置依街景照片與航照估計；距節點約 205 m 以內的標線依掃描。橘色車道線 165–190 m 間漸磨損，白虛線在掃描中約 233 m 才再清楚出現，遊戲從 193 m 畫起。「富士吉田」比實際近約 21 m，因遊戲的左車道較短。 |
 | src/roadpaint.ts | 日本道路標線幾何（虛實線、接合、導流帶、停止線、斑馬線、箭頭）。尺寸依二手資料，未對照標識令原圖；目前只有路口實線與引導線使用。 |
 | src/survey.ts、src/road-data/ring-survey.json | 依山梨縣車載掃描（MMS）重建的環湖路段，目前只有頂點 500–527（約 340 m）。s 為沿中心線的公尺數，w 為向左的公尺數；兩端各 15 m 漸變回推定道路。`riseAt` 同時供路面、碰撞、步行與地面使用，不要另寫高度。JSON 由 tools/survey_trace.py 產生，不要手改；看不到而推定的項目記在 evidence 與 seen。 |
+| public/ring-align.json、tools/ring_align.py、src/ringalign.ts、tools/check-align.mjs | 環湖索引約 317–500 的實測走向、高度、鋪面左右寬與橫坡（v0.5.18）；標線仍由推估程式跟著畫。JSON 由 ring_align.py 依 tools/survey-traces/ring/ 產生，不要手改；量測跟丟處另依 d-guides.json 人工讀的白線。每列記依據（lines、edges、estimated）。索引 308–316（s 約 6870–7040）實際是分隔雙線道，未採用、沿用推估。長崎隧道內掃描無衛星定位，絕對位置未驗證。在 surveyRing 之前套用，凡建環線者都要讀這個檔（roadNetwork、build 的 align 參數）。房屋、樹與花的亂數仍照舊路判定（world.ts 的 ALIGN_SEED、REHILLED 與房屋例外清單、ground.ts 的 REJUDGED），改這段走向要重查。 |
 | src/sidewalks.ts | 該路段的側溝、緣石、人行道、植栽帶、岔路口與標線的形狀，材質在 world.ts。植栽帶的土面高度與被灌木遮住的緣石高度為推定。 |
 | tools/check-survey.mjs、tools/survey_sections.py | 改測量路段後必跑（已含在 npm test）。除了比對追描資料，也比對直接從點雲讀出的 30 個橫斷面（tools/survey-traces/old-r21-sections.json），可抓出追描錯誤。新增路段時要另外補橫斷面。原始點雲不進版控。資料檔目前打包進主程式（340 m 約 60 kB），擴到更多路段前要改成另外載入。 |
 | src/tunnels.ts | 隧道洞口座標。tools/elevation.py 有同一份清單，需同步修改。 |
