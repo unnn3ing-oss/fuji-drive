@@ -177,6 +177,15 @@ for (const id of ["ringF", "ringB", "throughF", "inF", "north", "south"]) {
       const steepest = Math.max(Math.abs(leftSlope), Math.abs(rightSlope));
       most = Math.max(most, Math.atan(steepest / 100) + 0.005);
     }
+    // The same on the measured alignment.
+    const near = ring.aligned[k];
+    if (!row?.k && near && flat(ring.pts[k], l.pts[i]) < 4) {
+      const steepest = Math.max(
+        Math.abs(near.leftSlope),
+        Math.abs(near.rightSlope),
+      );
+      most = Math.max(most, Math.atan(steepest / 100) + 0.005);
+    }
     assert.ok(Number.isFinite(r) && Math.abs(r) <= most, `${id} ${i}: ${r}`);
   });
   assert.ok(

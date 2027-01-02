@@ -8,7 +8,7 @@ registerHooks({
   resolve: (name, context, next) =>
     next(/^\.{1,2}\/[a-z0-9/]+$/.test(name) ? name + ".ts" : name, context),
 });
-const { groundModel, lift, roadNetwork, steepest } =
+const { groundModel, lift, roadNetwork, steepest, toY } =
   await import("../src/elevation.ts");
 const { measuredFall } = await import("../src/crossfall.ts");
 const { surveyed } = await import("../src/survey.ts");
@@ -117,6 +117,12 @@ for (const path of [ring, bridge]) {
         furthest = Math.max(furthest, off);
         assert.ok(off < 0.07, `${path.id} ${i} at ${w}: ${off} m off the scan`);
       }
+    } else if (path.aligned?.[i]) {
+      // On its measured alignment the road leans as the scan does: often one
+      // way right across, and more steeply than the estimate.
+      const { crownPercent: crown, superelevationPercent: lean } = slope;
+      assert.ok(crown >= -1 && crown <= 2, `crown at ${i}: ${crown}`);
+      assert.ok(Math.abs(lean) + Math.abs(crown) < 6.8, "crossfall at " + i);
     } else assert.ok(slope.crownPercent >= 0 && slope.crownPercent <= 2);
     // The two ends of the bridge are no neighbours.
     if (!path.closed && !j) continue;
@@ -125,7 +131,11 @@ for (const path of [ring, bridge]) {
       // Where the scan rules, its own heights are compared above.
       const eased = scanAt(i) ? scanned(path.pts[i]).weight : 0;
       if (!measured && eased < 1)
-        assert.ok(Math.abs(delta(i)) <= 0.148001 + eased * 0.13);
+        assert.ok(
+          Math.abs(delta(i)) <=
+            (path.aligned?.[i] ? 0.25 : 0.148001 + eased * 0.13),
+          `edge rise from crossfall at ${i}: ${delta(i)}`,
+        );
       const step = Math.abs(delta(i) - delta(j));
       // The scan itself turns by up to 0.035 m in 3 m, and at the joins it
       // meets a crowned estimate.
@@ -189,7 +199,32 @@ const bores = TUNNELS.map((portals) => {
   const [a, b] = portals.map(closest).sort((m, n) => m - n);
   return ring.pts.slice(a, b + 1);
 });
+// A bore on the measured alignment has the floor the scan shows, which need not
+// run straight from one portal to the other: held to the scan itself.
+const trace = JSON.parse(
+  readFileSync("tools/survey-traces/ring/d-west-to-vertex-500.json", "utf8"),
+);
+const column = Object.fromEntries(trace.columns.map((c, k) => [c, k]));
+const scanHeights = trace.rows.map((r) => ({
+  x: r[column.x] + r[column.nx] * r[column.crown],
+  z: r[column.z] + r[column.nz] * r[column.crown],
+  y: toY(r[column.altitude]),
+}));
+let onScan = 0;
 for (const bore of bores) {
+  if (bore.every((p) => ring.aligned[ring.pts.indexOf(p)]?.k === 1)) {
+    onScan++;
+    for (const p of bore) {
+      const seen = scanHeights.reduce((a, b) =>
+        flat(b, p) < flat(a, p) ? b : a,
+      );
+      assert(
+        Math.abs(p.y - seen.y) < 0.06,
+        `tunnel floor ${p.y - seen.y} m off the scan at ${p.x},${p.z}`,
+      );
+    }
+    continue;
+  }
   const a = bore[0].y,
     b = bore.at(-1).y;
   bore.forEach((p, i) =>
@@ -199,6 +234,8 @@ for (const bore of bores) {
     ),
   );
 }
+// The Nagasaki tunnel, and no other so far.
+assert.equal(onScan, 1, "bores held to the scan");
 
 const raw = read("roadside.bin");
 const roadside = new Int16Array(raw.buffer, raw.byteOffset, raw.length / 2);
